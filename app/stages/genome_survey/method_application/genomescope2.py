@@ -122,10 +122,14 @@ def freeze_genomescope2_attempt(state: TopLevelState) -> StateUpdate:
     output_dir = working_dir / "output"
     summary_path = output_dir / "summary.txt"
     script_path = working_dir / "run_genomescope2.sh"
+    raw_histogram = shlex.quote(str(Path(output["kmer_hist_path"])))
+    model_histogram = shlex.quote(str(working_dir / "kmer_hist.filtered.tsv"))
+    # GenomeScope2 can produce NaN during model scoring for zero-frequency bins.
     script_path.write_text(
         "set -e\n"
         f"mkdir -p {shlex.quote(str(output_dir))}\n"
-        f"genomescope2 -i {shlex.quote(str(Path(output['kmer_hist_path'])))} "
+        f"awk '$1 != 0' {raw_histogram} > {model_histogram}\n"
+        f"genomescope2 -i {model_histogram} "
         f"-o {shlex.quote(str(output_dir))} -k {int(params['kmer_size'])} "
         f"-p {int(params.get('ploidy', 2))}\n"
         f"test -f {shlex.quote(str(summary_path))}\n",

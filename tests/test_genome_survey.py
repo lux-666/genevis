@@ -322,7 +322,7 @@ class GenomeSurveyStageTests(unittest.TestCase):
         genomescope.chmod(0o755)
         return bin_dir
 
-    def _indexed_genomescope_state(self, tmpdir: str):
+    def _indexed_genomescope_state(self, tmpdir: str, histogram: str = "1\t10\n"):
         state = initial_state(
             session_id="s1",
             input_manifest_ref="control/manifest.yaml",
@@ -339,7 +339,7 @@ class GenomeSurveyStageTests(unittest.TestCase):
         work_dir.mkdir(parents=True, exist_ok=True)
         sources = [
             (work_dir / "jellyfish_kmers.jf", GENOME_SURVEY_KMER_DB, "fake-jf\n"),
-            (work_dir / "kmer_hist.tsv", GENOME_SURVEY_KMER_HIST, "1\t10\n"),
+            (work_dir / "kmer_hist.tsv", GENOME_SURVEY_KMER_HIST, histogram),
         ]
         published = []
         for source, artifact_type, content in sources:
@@ -410,6 +410,31 @@ class GenomeSurveyStageTests(unittest.TestCase):
             self.assertIn(
                 "-p 2",
                 Path(attempt.script_path).read_text(encoding="utf-8"),
+            )
+
+    def test_genomescope2_excludes_zero_frequency_from_its_input(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            positive_rows = "1\t10\n2 5\n"
+            raw_histogram = f"0 1\n{positive_rows}"
+            state, _, histogram_artifact = self._indexed_genomescope_state(
+                tmpdir, raw_histogram
+            )
+            (Path(tmpdir) / "bin" / "genomescope2").write_text(
+                "#!/bin/sh\n"
+                "set -e\n"
+                'cp "$2" "$4/histogram_seen.tsv"\n'
+                'printf "genome_size\\t12345\\n" > "$4/summary.txt"\n',
+                encoding="utf-8",
+            )
+
+            result = build_genomescope2_graph().invoke(state)
+
+            output = result["stage_outputs"]["genome_survey"]
+            self.assertEqual(output["status"], "genomescope2_collected", output)
+            model_input = Path(output["genomescope2_output_dir"]) / "histogram_seen.tsv"
+            self.assertEqual(model_input.read_text(encoding="utf-8"), positive_rows)
+            self.assertEqual(
+                histogram_artifact.path.read_text(encoding="utf-8"), raw_histogram
             )
 
     def test_string_kmer_artifact_refs_are_rejected(self):
