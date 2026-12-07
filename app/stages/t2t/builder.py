@@ -8,6 +8,8 @@ from langgraph.graph.state import CompiledStateGraph
 from app.execution.lifecycle import CompiledMethodGraph
 from app.execution.method_outcomes import method_outcome_settlement_node
 from app.schemas.state import TopLevelState
+from app.stages.finishing.advisor import advisor_enabled
+from app.stages.finishing.workflow import build_stage as build_advisor_stage
 from app.stages.t2t.nodes import (
     T2T_ALIGNMENT_METHOD,
     apply_t2t_patches,
@@ -210,9 +212,6 @@ def build_baseline_stage() -> CompiledStateGraph[
 
 
 def build_stage() -> CompiledMethodGraph:
-    from app.stages.finishing.advisor import advisor_enabled
-    from app.stages.finishing.workflow import build_stage as build_advisor_stage
-
     graph = StateGraph(TopLevelState)
     graph.add_node("advisor", build_advisor_stage("t2t"))
     graph.add_node("baseline", build_baseline_stage())

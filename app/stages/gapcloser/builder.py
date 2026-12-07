@@ -4,6 +4,8 @@ from langgraph.graph import END, START, StateGraph
 
 from app.execution.lifecycle import CompiledMethodGraph
 from app.schemas.state import TopLevelState
+from app.stages.finishing.advisor import advisor_enabled
+from app.stages.finishing.workflow import build_stage as build_advisor_stage
 from app.stages.gapcloser.nodes import (
     build_gapcloser_graph,
     enter_gapcloser,
@@ -44,9 +46,6 @@ def build_baseline_stage() -> CompiledMethodGraph:
 
 
 def build_stage() -> CompiledMethodGraph:
-    from app.stages.finishing.advisor import advisor_enabled
-    from app.stages.finishing.workflow import build_stage as build_advisor_stage
-
     graph = StateGraph(TopLevelState)
     graph.add_node("advisor", build_advisor_stage("gapcloser"))
     graph.add_node("baseline", build_baseline_stage())

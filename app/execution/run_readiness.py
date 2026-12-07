@@ -122,9 +122,24 @@ def preflight_run_readiness(
     runner: Callable[..., Any] | None = None,
     llm_probe: Callable[[], None] | None = None,
 ) -> list[str]:
-    """Probe only this run's local method closure and mandatory LLM endpoint."""
+    """Check the executor, selected stage dependencies, local tools and LLM."""
 
     methods = _flatten_effective_methods(effective_methods)
+    try:
+        # Every public run uses SQLite and registers the same stage factories.
+        from langgraph.checkpoint.sqlite import SqliteSaver  # noqa: F401
+
+        from app.graph.builder import load_stage_builders
+
+        load_stage_builders()
+        if "assembly_review" in run_config.requested_stage_names():
+            from app.stages.assembly_review import notebook  # noqa: F401
+        if run_config.any_occurrence_allows_local_execution("t2t"):
+            from spoa import poa  # type: ignore[import-not-found]  # noqa: F401
+    except Exception as exc:
+        raise RunReadinessError(
+            f"workflow Python dependencies could not load: {type(exc).__name__}: {exc}"
+        ) from exc
     failures: list[str] = []
     try:
         # The dependency snapshot loads the same configuration even for an
@@ -132,7 +147,8 @@ def preflight_run_readiness(
         resolver = EnvResolver(config_path)
     except (FileNotFoundError, OSError, TypeError, ValueError) as exc:
         raise RunReadinessError(
-            f"dependency configuration is not ready: {exc}"
+            f"dependency configuration is not ready: {exc}. "
+            "Run 'gene-agent bootstrap' to check the host configuration."
         ) from exc
     try:
         review_database_projection = validate_review_databases(

@@ -11,6 +11,8 @@ from app.stages.base_polish.nodes import (
     open_adoption_gate,
 )
 from app.stages.base_polish.state import read_base_polish_stage_output as output
+from app.stages.finishing.advisor import advisor_enabled
+from app.stages.finishing.workflow import build_stage as build_advisor_stage
 
 
 def route(state: TopLevelState) -> str:
@@ -40,9 +42,6 @@ def build_baseline_stage() -> CompiledMethodGraph:
 
 
 def build_stage() -> CompiledMethodGraph:
-    from app.stages.finishing.advisor import advisor_enabled
-    from app.stages.finishing.workflow import build_stage as build_advisor_stage
-
     graph = StateGraph(TopLevelState)
     graph.add_node("advisor", build_advisor_stage("base_polish"))
     graph.add_node("baseline", build_baseline_stage())

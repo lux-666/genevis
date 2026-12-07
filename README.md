@@ -177,7 +177,9 @@ gene-agent validate --manifest /server/path/manifest.yaml --run-config /server/p
 
 命令按各自草稿所在目录解析相对路径，检查本机输入文件和阶段要求，在 stdout 返回 JSON。
 退出码 0 表示输入通过，1 表示输入有误，原因在 `error` 字段。校验无需 TTY，也不会创建运行目录。
-工具、数据库和 LLM 的就绪检查在正式启动时执行。
+正式启动时，CLI 和 TUI 在冻结输入前检查执行图所需的阶段模块、SQLite、已确定的本地工具、
+数据库和必需的 LLM 服务。计划包含 Assembly Review 时还会实际加载报告依赖和绘图后端。
+本地执行 T2T 时会检查 `pyspoa` 的 `poa` 接口。
 
 ```bash
 gene-agent run \

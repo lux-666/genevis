@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import json
+import os
 import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -19,7 +22,94 @@ from app.execution.run_readiness import (
     run_requires_llm,
 )
 from app.schemas.run_config import RunConfig
-from tests.busco_fixture import ensure_busco_lineage
+from tests.busco_fixture import ensure_busco_lineage, ensure_test_host_envs
+
+
+@pytest.mark.parametrize(
+    ("missing_module", "review", "should_start"),
+    [
+        ("nbformat", True, False),
+        ("nbformat", False, True),
+        ("matplotlib.backends.backend_agg", True, False),
+        ("app.stages.read_qc.builder", False, False),
+        ("app.stages.finishing.workflow", False, False),
+        ("langgraph.checkpoint.sqlite", False, False),
+    ],
+)
+def test_cli_checks_runtime_imports_before_freeze(
+    tmp_path: Path, missing_module: str, review: bool, should_start: bool
+) -> None:
+    envs = ensure_test_host_envs(tmp_path)
+    (tmp_path / "assembly.fa").write_text(">contig\nACGT\n", encoding="utf-8")
+    manifest = tmp_path / "manifest.yaml"
+    manifest.write_text(
+        "session_id: early-failure\n"
+        "user_metadata: {target_species: Fixture species}\n"
+        "assets: [{asset_type: assembly_fasta_registered, paths: [assembly.fa]}]\n",
+        encoding="utf-8",
+    )
+    config = tmp_path / "run.json"
+    config.write_text(
+        json.dumps(
+            {
+                "requested_stages": [
+                    {"stage": "assembly_review", "allow_local_execution": False}
+                ]
+                if review
+                else [],
+                "review_policy": {"max_blocked_seconds": 0},
+            }
+        ),
+        encoding="utf-8",
+    )
+    data_dir = tmp_path / "data"
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys; sys.modules[sys.argv.pop(1)] = None; "
+            "from app.entrypoints.run import main; sys.exit(main())",
+            missing_module,
+            "run",
+            "--manifest",
+            str(manifest),
+            "--run-config",
+            str(config),
+            "--data-dir",
+            str(data_dir),
+        ],
+        env={**os.environ, "GENE_AGENT_ENVS_CONFIG": str(envs)},
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+    )
+    if should_start:
+        assert result.returncode == 0, result.stderr
+        assert (data_dir / "runs/early-failure/control/frozen_inputs.json").is_file()
+        return
+    assert result.returncode == 1
+    assert "run preflight failed" in result.stderr
+    assert missing_module in result.stderr
+    assert not data_dir.exists()
+
+
+def test_pyspoa_required_when_local_t2t_is_requested(tmp_path, monkeypatch) -> None:
+    envs = ensure_test_host_envs(tmp_path)
+    monkeypatch.setitem(sys.modules, "spoa", None)
+    config = RunConfig.model_validate(
+        {"requested_stages": [{"stage": "t2t", "allow_local_execution": False}]}
+    )
+    assert (
+        preflight_run_readiness(
+            config, effective_methods={}, config_path=envs, llm_probe=lambda: None
+        )
+        == []
+    )
+    local = RunConfig.model_validate(
+        {"requested_stages": [{"stage": "t2t", "allow_local_execution": True}]}
+    )
+    with pytest.raises(RunReadinessError, match="spoa"):
+        preflight_run_readiness(local, effective_methods={}, config_path=envs)
 
 
 def test_llm_probe_requires_the_structured_response_contract() -> None:

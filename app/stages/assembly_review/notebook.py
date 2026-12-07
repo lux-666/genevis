@@ -25,31 +25,17 @@ from typing_extensions import TypedDict
 
 if TYPE_CHECKING:
     from matplotlib.axes import Axes
-    from matplotlib.collections import PolyCollection
     from matplotlib.figure import Figure
     from nbformat import NotebookNode
 
-try:
-    import matplotlib
+import matplotlib.pyplot as plt
+import nbformat
+import numpy as np
+from matplotlib.collections import PolyCollection
+from matplotlib.lines import Line2D
+from nbformat.v4 import new_code_cell, new_markdown_cell, new_notebook
 
-    matplotlib.use("Agg")
-
-    import matplotlib.pyplot as plt  # noqa: E402
-    import numpy as np  # noqa: E402
-    from matplotlib.collections import PolyCollection  # noqa: E402
-    from matplotlib.lines import Line2D  # noqa: E402
-except ModuleNotFoundError as exc:
-    _FIGURE_IMPORT_ERROR: ModuleNotFoundError | None = exc
-else:
-    _FIGURE_IMPORT_ERROR = None
-
-try:
-    import nbformat  # noqa: E402
-    from nbformat.v4 import new_code_cell, new_markdown_cell, new_notebook  # noqa: E402
-except ModuleNotFoundError as exc:
-    _NOTEBOOK_IMPORT_ERROR: ModuleNotFoundError | None = exc
-else:
-    _NOTEBOOK_IMPORT_ERROR = None
+plt.switch_backend("Agg")
 
 
 class _NewCell(Protocol):
@@ -64,16 +50,10 @@ class _WriteNotebook(Protocol):
     def __call__(self, notebook: NotebookNode, path: Path) -> object: ...
 
 
-def _notebook_api() -> tuple[_NewCell, _NewCell, _NewNotebook, _WriteNotebook]:
-    """Return typed callables after the optional nbformat import succeeds."""
-
-    _require_notebook_dependencies()
-    return (
-        cast(_NewCell, new_code_cell),
-        cast(_NewCell, new_markdown_cell),
-        cast(_NewNotebook, new_notebook),
-        cast(_WriteNotebook, nbformat.write),
-    )
+_new_code_cell = cast(_NewCell, new_code_cell)
+_new_markdown_cell = cast(_NewCell, new_markdown_cell)
+_new_notebook = cast(_NewNotebook, new_notebook)
+_write_notebook = cast(_WriteNotebook, nbformat.write)
 
 
 DISCLAIMER = (
@@ -108,26 +88,8 @@ _FIG_SIZE = (5.4, 4.6)  # uniform standalone figure size (inches)
 _SUMMARY_SIZE = (14.5, 9.0)  # multi-panel A–G summary
 
 
-def _require_figure_dependencies() -> None:
-    if _FIGURE_IMPORT_ERROR is not None:
-        raise RuntimeError(
-            "assembly_review comparative figure rendering requires matplotlib "
-            "and numpy. "
-            "Install them in the active environment before running assembly_review."
-        ) from _FIGURE_IMPORT_ERROR
-
-
-def _require_notebook_dependencies() -> None:
-    if _NOTEBOOK_IMPORT_ERROR is not None:
-        raise RuntimeError(
-            "assembly_review comparative notebook rendering requires nbformat. "
-            "Install it in the active environment before running assembly_review."
-        ) from _NOTEBOOK_IMPORT_ERROR
-
-
 def _apply_publication_style() -> None:
     """Set global rcParams for a clean, unified, Nature-style look."""
-    _require_figure_dependencies()
     plt.rcParams.update(
         {
             "font.family": "sans-serif",
@@ -708,7 +670,6 @@ analysis
 skips
     individual figures whose data is entirely empty instead.
     """
-    _require_figure_dependencies()
     _apply_publication_style()
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -1118,12 +1079,6 @@ def build_assembly_review_notebook(
     figures_relpaths: dict[str, str],
 ) -> NotebookNode:
     """Build the comparative NCBI metazoa human-review notebook for a session."""
-    (
-        new_code_cell_typed,
-        new_markdown_cell_typed,
-        new_notebook_typed,
-        _write_notebook_typed,
-    ) = _notebook_api()
     evidence_pack = evidence_pack or {}
     cells: list[NotebookNode] = []
 
@@ -1131,7 +1086,7 @@ def build_assembly_review_notebook(
         f"> **{NOTEBOOK_DISCLAIMER_1}**\n>\n> **{NOTEBOOK_DISCLAIMER_2}**"
     )
     cells.append(
-        new_markdown_cell_typed(
+        _new_markdown_cell(
             f"# Assembly Review — Comparative NCBI Notebook\n\n"
             f"Session: `{session_id}`\n\n"
             f"{disclaimer_block}"
@@ -1146,7 +1101,7 @@ def build_assembly_review_notebook(
             else "- No additional notes were recorded."
         )
         cells.append(
-            new_markdown_cell_typed(
+            _new_markdown_cell(
                 "## Comparative statistics unavailable\n\n"
                 "Related-species comparative statistics were not available for "
                 "this session.\n\n"
@@ -1154,64 +1109,61 @@ def build_assembly_review_notebook(
                 f"**Reminder**: {NOTEBOOK_DISCLAIMER_1}"
             )
         )
-        notebook = new_notebook_typed(cells=cells)
+        notebook = _new_notebook(cells=cells)
         return notebook
 
     cells.append(
-        new_markdown_cell_typed(
+        _new_markdown_cell(
             f"## Target assembly summary\n\n{_target_metrics_markdown(target_metrics)}"
         )
     )
     cells.append(
-        new_markdown_cell_typed(
+        _new_markdown_cell(
             "## Local NCBI snapshot provenance\n\n"
             f"{_source_provenance_markdown(statistics_pack.get('source', {}))}"
         )
     )
     cells.append(
-        new_markdown_cell_typed(
+        _new_markdown_cell(
             "## Related species cohort composition\n\n"
             f"{_cohort_composition_markdown(statistics_pack, figures_relpaths)}"
         )
     )
     cells.append(
-        new_markdown_cell_typed(
+        _new_markdown_cell(
             "## Distribution figures\n\n"
             f"{_distribution_figures_markdown(figures_relpaths)}"
         )
     )
-    cells.append(new_code_cell_typed(_code_cell_source(statistics_pack_relpath)))
+    cells.append(_new_code_cell(_code_cell_source(statistics_pack_relpath)))
     raw_target_position = statistics_pack.get("target_position", {})
     target_position = (
         raw_target_position if isinstance(raw_target_position, dict) else {}
     )
     cells.append(
-        new_markdown_cell_typed(
+        _new_markdown_cell(
             f"## Target vs related-species percentile summary\n\n"
             f"{_percentile_summary_markdown(target_position)}"
         )
     )
     cells.append(
-        new_markdown_cell_typed(
+        _new_markdown_cell(
             "## Selected related assemblies (display cohort)\n\n"
             f"{_display_cohort_markdown(statistics_pack)}"
         )
     )
     cells.append(
-        new_markdown_cell_typed(
+        _new_markdown_cell(
             "## Notes and limitations\n\n"
             f"{_notes_markdown(statistics_pack, evidence_pack)}"
         )
     )
 
-    return new_notebook_typed(cells=cells)
+    return _new_notebook(cells=cells)
 
 
 def write_notebook(notebook: NotebookNode, path: Path) -> None:
     """Write a notebook to disk, creating parent directories as needed."""
-    _new_code_cell, _new_markdown_cell, _new_notebook, write_notebook_typed = (
-        _notebook_api()
-    )
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    write_notebook_typed(notebook, path)
+    _write_notebook(notebook, path)

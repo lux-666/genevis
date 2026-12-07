@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from functools import partial
 from typing import TYPE_CHECKING, cast
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
@@ -30,6 +31,48 @@ if TYPE_CHECKING:
     from app.storage.frozen_inputs import FrozenInputBundle
 
 
+def load_stage_builders(
+    verified_inputs: FrozenInputBundle | None = None,
+) -> dict[
+    str,
+    Callable[[], CompiledStateGraph[TopLevelState, None, TopLevelState, TopLevelState]],
+]:
+    """Load the stage factories shared by startup preflight and graph construction."""
+    from app.stages.assembly.builder import build_stage as build_assembly_stage
+    from app.stages.assembly_dedup.builder import (
+        build_stage as build_assembly_dedup_stage,
+    )
+    from app.stages.assembly_review.builder import (
+        build_stage as build_assembly_review_stage,
+    )
+    from app.stages.base_polish.builder import build_stage as build_base_polish_stage
+    from app.stages.gapcloser.builder import build_stage as build_gapcloser_stage
+    from app.stages.genome_survey.builder import (
+        build_stage as build_genome_survey_stage,
+    )
+    from app.stages.hic_scaffolding.builder import (
+        build_stage as build_hic_scaffolding_stage,
+    )
+    from app.stages.inventory.builder import build_stage as build_inventory_stage
+    from app.stages.read_qc.builder import build_stage as build_read_qc_stage
+    from app.stages.t2t.builder import build_stage as build_t2t_stage
+
+    return {
+        "inventory_stage": partial(
+            build_inventory_stage, verified_inputs=verified_inputs
+        ),
+        "read_qc_stage": build_read_qc_stage,
+        "genome_survey_stage": build_genome_survey_stage,
+        "assembly_stage": build_assembly_stage,
+        "assembly_dedup_stage": build_assembly_dedup_stage,
+        "assembly_review_stage": build_assembly_review_stage,
+        "hic_scaffolding_stage": build_hic_scaffolding_stage,
+        "gapcloser_stage": build_gapcloser_stage,
+        "t2t_stage": build_t2t_stage,
+        "base_polish_stage": build_base_polish_stage,
+    }
+
+
 def build_graph(
     *,
     checkpointer: BaseCheckpointSaver[str] | None = None,
@@ -50,25 +93,6 @@ def build_graph(
     tests). ``backend`` and ``data_dir`` are otherwise passed to the
     factory so a CLI run can choose sqlite or memory persistence.
     """
-    from app.stages.assembly.builder import build_stage as build_assembly_stage
-    from app.stages.assembly_dedup.builder import (
-        build_stage as build_assembly_dedup_stage,
-    )
-    from app.stages.assembly_review.builder import (
-        build_stage as build_assembly_review_stage,
-    )
-    from app.stages.base_polish.builder import build_stage as build_base_polish_stage
-    from app.stages.gapcloser.builder import build_stage as build_gapcloser_stage
-    from app.stages.genome_survey.builder import (
-        build_stage as build_genome_survey_stage,
-    )
-    from app.stages.hic_scaffolding.builder import (
-        build_stage as build_hic_scaffolding_stage,
-    )
-    from app.stages.inventory.builder import build_stage as build_inventory_stage
-    from app.stages.read_qc.builder import build_stage as build_read_qc_stage
-    from app.stages.t2t.builder import build_stage as build_t2t_stage
-
     graph = StateGraph(TopLevelState)
     progress_boundary = projection_boundary or ProjectionBoundary()
 
@@ -160,51 +184,17 @@ def build_graph(
         return route_update
 
     graph.add_node("route_controller", operator_route_controller)
-    graph.add_node(
-        "inventory_stage", build_inventory_stage(verified_inputs=verified_inputs)
-    )
-    graph.add_node("read_qc_stage", build_read_qc_stage())
-    graph.add_node("genome_survey_stage", build_genome_survey_stage())
-    graph.add_node("assembly_stage", build_assembly_stage())
-    graph.add_node("assembly_dedup_stage", build_assembly_dedup_stage())
-    graph.add_node("assembly_review_stage", build_assembly_review_stage())
-    graph.add_node("hic_scaffolding_stage", build_hic_scaffolding_stage())
-    graph.add_node("gapcloser_stage", build_gapcloser_stage())
-    graph.add_node("t2t_stage", build_t2t_stage())
-    graph.add_node("base_polish_stage", build_base_polish_stage())
+    stage_builders = load_stage_builders(verified_inputs)
+    for node_name, build_stage in stage_builders.items():
+        graph.add_node(node_name, build_stage())
+        graph.add_edge(node_name, "route_controller")
 
     graph.add_edge(START, "route_controller")
     graph.add_conditional_edges(
         "route_controller",
         route_from_current_stage,
-        {
-            "inventory_stage": "inventory_stage",
-            "read_qc_stage": "read_qc_stage",
-            "genome_survey_stage": "genome_survey_stage",
-            "assembly_stage": "assembly_stage",
-            "assembly_dedup_stage": "assembly_dedup_stage",
-            "assembly_review_stage": "assembly_review_stage",
-            "hic_scaffolding_stage": "hic_scaffolding_stage",
-            "gapcloser_stage": "gapcloser_stage",
-            "t2t_stage": "t2t_stage",
-            "base_polish_stage": "base_polish_stage",
-            "end": END,
-        },
+        {**{name: name for name in stage_builders}, "end": END},
     )
-
-    for node_name in [
-        "inventory_stage",
-        "read_qc_stage",
-        "genome_survey_stage",
-        "assembly_stage",
-        "assembly_dedup_stage",
-        "assembly_review_stage",
-        "hic_scaffolding_stage",
-        "gapcloser_stage",
-        "t2t_stage",
-        "base_polish_stage",
-    ]:
-        graph.add_edge(node_name, "route_controller")
 
     resolved_checkpointer = (
         bound_checkpointer(checkpointer)
