@@ -23,7 +23,6 @@ from app.execution.method_outcomes import (
 from app.execution.method_runner import build_frozen_attempt
 from app.schemas.artifacts import (
     READ_QC_LONG_READ_AGGREGATE_STATS,
-    READ_QC_LONG_READ_STATS,
     READ_QC_LONG_READ_SUMMARY,
     ArtifactMeta,
 )
@@ -31,6 +30,7 @@ from app.schemas.state import StateUpdate, TopLevelState
 from app.stages.base import absolute_data_dir, stage_work_dir
 from app.stages.read_qc.constants import METHOD_NAME
 from app.stages.read_qc.method_application.support import (
+    collect_legacy_seqkit_stats,
     direct_read_set_dependency_refs,
     direct_read_set_provenance,
     fail_update,
@@ -117,7 +117,6 @@ def freeze_seqkit_attempt(state: TopLevelState) -> StateUpdate:
         input_dependencies = read_input_dependencies(state, output, input_paths)
     except ValueError as exc:
         return fail_update(state, f"SeqKit stats input dependency error: {exc}")
-    stats_path = working_dir / "seqkit_stats.tsv"
     aggregate_stats_path = working_dir / "aggregate_seqkit_stats.tsv"
     script_path = working_dir / "run_seqkit_stats.sh"
     input_args = " ".join(shlex.quote(str(path)) for path in input_paths)
@@ -126,10 +125,7 @@ def freeze_seqkit_attempt(state: TopLevelState) -> StateUpdate:
         aggregate_stats_path=aggregate_stats_path,
     )
     script_path.write_text(
-        "set -euo pipefail\n"
-        + f"seqkit stats -a -T {input_args} "
-        + f"> {shlex.quote(str(stats_path))}\n"
-        + aggregate_command,
+        "set -euo pipefail\n" + aggregate_command,
         encoding="utf-8",
     )
     script_path.chmod(0o755)
@@ -140,10 +136,7 @@ def freeze_seqkit_attempt(state: TopLevelState) -> StateUpdate:
         method_name=METHOD_NAME,
         script_path=script_path,
         working_dir=working_dir,
-        expected_outputs=[
-            stats_path,
-            aggregate_stats_path,
-        ],
+        expected_outputs=[aggregate_stats_path],
         env=output.get("env"),
         env_spec=env_spec,
         input_dependencies=input_dependencies,
@@ -152,16 +145,10 @@ def freeze_seqkit_attempt(state: TopLevelState) -> StateUpdate:
             "input_asset_refs": output.get("input_asset_refs") or [],
             "raw_long_reads_path": str(input_paths[0]),
             "raw_long_reads_paths": [str(path) for path in input_paths],
-            "stats_path": str(stats_path),
             "aggregate_stats_path": str(aggregate_stats_path),
         },
     )
-    return freeze_method_attempts(
-        state,
-        LIFECYCLE,
-        [attempt],
-        stage_updates={"stats_output_path": str(stats_path)},
-    )
+    return freeze_method_attempts(state, LIFECYCLE, [attempt])
 
 
 def collect_seqkit_artifacts(state: TopLevelState) -> StateUpdate:
@@ -172,30 +159,25 @@ def collect_seqkit_artifacts(state: TopLevelState) -> StateUpdate:
     if len(executions) != 1:
         return fail_update(state, "SeqKit stats requires exactly one execution attempt")
     attempt = executions[0].attempt
-    stats_path = Path(output["stats_output_path"])
-    stats_metadata = {
-        "attempt_id": attempt.attempt_id,
-        "input_asset_ref": output.get("input_asset_ref"),
-        "input_asset_refs": output.get("input_asset_refs") or [],
-        "format": "tsv",
-        "tool": "seqkit",
-    }
-    published_stats = publish_or_recover_work_artifact(
-        state.get("data_dir", "data"),
-        attempt.session_id,
-        stats_path,
-        stage="read_qc",
-        method_name=METHOD_NAME,
-        artifact_type=READ_QC_LONG_READ_STATS,
-        metadata=stats_metadata,
-    )
-    stats_path = published_stats.path
     aggregate_stats = attempt.metadata.get("aggregate_stats_path")
     if not isinstance(aggregate_stats, str) or not aggregate_stats:
         return fail_update(
             state,
             "SeqKit stats requires a direct whole-read-set aggregate",
         )
+    stats_metadata: dict[str, object] = {
+        "attempt_id": attempt.attempt_id,
+        "input_asset_ref": output.get("input_asset_ref"),
+        "input_asset_refs": output.get("input_asset_refs") or [],
+        "format": "tsv",
+        "tool": "seqkit",
+    }
+    legacy_stats = collect_legacy_seqkit_stats(
+        state.get("data_dir", "data"),
+        attempt.session_id,
+        attempt.metadata.get("stats_path"),
+        stats_metadata,
+    )
     aggregate_metadata = {
         **stats_metadata,
         "aggregation": "whole_read_set_direct_input_stream",
@@ -218,8 +200,9 @@ def collect_seqkit_artifacts(state: TopLevelState) -> StateUpdate:
         metadata=aggregate_metadata,
     )
     summary = parse_seqkit_summary(
-        stats_path,
-        aggregate_stats_path=published_aggregate.path,
+        published_aggregate.path,
+        input_count=len(attempt.input_dependencies),
+        sequence_format_hint=output.get("format"),
     )
     summary_source = Path(attempt.working_dir) / "read_qc_summary.json"
     summary_source.write_text(
@@ -259,14 +242,9 @@ def collect_seqkit_artifacts(state: TopLevelState) -> StateUpdate:
         metadata=summary_metadata,
     )
     summary_path = published_summary.path
+    stats_path = legacy_stats.file_path if legacy_stats else published_aggregate.path
     artifacts = [
-        ArtifactMeta.from_file(
-            stats_path,
-            stage="read_qc",
-            method_name=METHOD_NAME,
-            artifact_type=READ_QC_LONG_READ_STATS,
-            metadata=stats_metadata,
-        ),
+        *([legacy_stats] if legacy_stats else []),
         ArtifactMeta.from_file(
             published_aggregate.path,
             stage="read_qc",

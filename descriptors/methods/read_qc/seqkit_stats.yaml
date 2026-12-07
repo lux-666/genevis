@@ -8,8 +8,8 @@ required_inputs:
     description: "Registered CycloneSEQ FASTQ or FASTQ.gz long-read input."
 expected_outputs:
   - name: read_stats
-    type: read_qc.long_read_stats
-    description: "Tabular SeqKit stats output."
+    type: read_qc.long_read_aggregate_stats
+    description: "One SeqKit TSV row calculated across the entire read set."
 review_rules:
   - read_stats_artifact_exists
 human_review_triggers:
