@@ -12,6 +12,7 @@ from app.execution.database_resolution import (
     resolve_busco_parameters,
     resolve_ncbi_reference,
     resolve_ncbi_reference_dir,
+    validate_review_databases,
 )
 from app.execution.dependency_snapshot import (
     FrozenDependencyResolver,
@@ -440,6 +441,31 @@ def test_host_check_without_species_validates_multiple_ncbi_references(
     )
 
 
+def test_review_uses_one_read_per_candidate_even_if_the_selected_files_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lineage = ensure_busco_lineage(tmp_path / "busco")
+    resolver, metazoa, plants = _multi_reference_resolver(tmp_path, lineage)
+    reads: list[Path] = []
+    read_bytes = Path.read_bytes
+
+    def read_then_replace(path: Path) -> bytes:
+        contents = read_bytes(path)
+        if path.suffix == ".tsv":
+            reads.append(path.parent)
+            if path.parent == metazoa:
+                path.write_bytes(contents.replace(b"Solea ovata", b"Other species"))
+        return contents
+
+    monkeypatch.setattr(Path, "read_bytes", read_then_replace)
+    projection = validate_review_databases(
+        _run_config(), resolver, species_name="Solea ovata"
+    )
+    assert sorted(reads) == sorted([metazoa, plants])
+    assert projection["related_species_reference_dir"] == str(metazoa)
+    assert projection["busco_parameters"]["lineage_name"] == lineage.name
+
+
 def test_species_name_does_not_require_one_snapshot_match(tmp_path: Path) -> None:
     lineage = ensure_busco_lineage(tmp_path / "busco")
     ncbi_root = tmp_path / "ncbi"
@@ -584,12 +610,7 @@ def test_frozen_ncbi_snapshot_identity_rejects_replacement(tmp_path: Path) -> No
     )
     snapshot = capture_dependency_snapshot(config_path=envs)
     frozen = FrozenDependencyResolver(snapshot)
-    with patch(
-        "app.reference.ncbi.validate_reference_snapshot",
-        wraps=validate_reference_snapshot,
-    ) as validate:
-        assert resolve_ncbi_reference_dir(frozen) == str(ncbi.resolve())
-    validate.assert_called_once_with(ncbi)
+    assert resolve_ncbi_reference_dir(frozen) == str(ncbi.resolve())
 
     changed = "accession\tchanged\n"
     (ncbi / "Metazoa.ncbi.tsv").write_text(changed, encoding="utf-8")

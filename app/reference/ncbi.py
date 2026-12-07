@@ -118,41 +118,30 @@ def _load_reference_snapshot(
     return provenance, tables, None
 
 
-def _prepare_reference_pack(
+def _tables_for_pack(
     species_name: str | None,
-    *,
     reference_dir: Path,
     sources: dict[str, str],
     base: dict[str, Any],
-) -> (
-    tuple[
-        dict[str, Any],
-        str,
-        list[dict[str, str]],
-        dict[str, set[str]],
-    ]
-    | None
-):
-    """Populate the failure/target prefix shared by both evidence packs."""
-
-    if not species_name or not str(species_name).strip():
+) -> _ReferenceTables | None:
+    if not species_name or not species_name.strip():
         base["notes"].append("target_species_not_provided")
         return None
-    provenance, tables, provenance_error = _load_reference_snapshot(
-        reference_dir, sources
-    )
+    provenance, tables, error = _load_reference_snapshot(reference_dir, sources)
     base["source"] = provenance
-    if provenance_error:
-        base["notes"].append(provenance_error)
-        return None
-    assert tables is not None
-    target = _resolve_target(str(species_name), tables.ranked_lineage_by_taxid)
+    if error:
+        base["notes"].append(error)
+    return tables
+
+
+def _set_pack_target(
+    species_name: str | None, base: dict[str, Any], tables: _ReferenceTables
+) -> dict[str, Any]:
+    target = _resolve_target(species_name or "", tables.ranked_lineage_by_taxid)
     base["target"] = target
-    canonical = target["canonical_scientific_name"]
-    if not canonical:
+    if not target["canonical_scientific_name"]:
         base["notes"].append("target_species_unresolved")
-        return None
-    return target, canonical, tables.rows, tables.lineage_by_taxid
+    return target
 
 
 def validate_reference_snapshot(reference_dir: Path | str) -> dict[str, Any]:
@@ -169,7 +158,10 @@ def validate_reference_snapshot(reference_dir: Path | str) -> dict[str, Any]:
 def reference_snapshot_sha256(reference_dir: Path | str) -> str:
     """Hash the verified source-file identity for dependency freezing."""
 
-    provenance = validate_reference_snapshot(reference_dir)
+    return _snapshot_identity(validate_reference_snapshot(reference_dir))
+
+
+def _snapshot_identity(provenance: dict[str, Any]) -> str:
     files = provenance.get("files")
     if not isinstance(files, dict):
         raise ValueError("reference source identity is unavailable")
@@ -226,15 +218,20 @@ def build_related_species_evidence_pack(
     reference_dir = Path(reference_dir)
     sources = _reference_sources(reference_dir)
     base = _empty_pack(species_name, sources)
-    prepared = _prepare_reference_pack(
-        species_name,
-        reference_dir=reference_dir,
-        sources=sources,
-        base=base,
-    )
-    if prepared is None:
+    tables = _tables_for_pack(species_name, reference_dir, sources, base)
+    if tables is None:
         return base
-    target, canonical, rows, lineage_by_taxid = prepared
+    return _match_species(species_name, base, tables)
+
+
+def _match_species(
+    species_name: str | None, base: dict[str, Any], tables: _ReferenceTables
+) -> dict[str, Any]:
+    target = _set_pack_target(species_name, base, tables)
+    canonical = target["canonical_scientific_name"]
+    if not canonical:
+        return base
+    rows, lineage_by_taxid = tables.rows, tables.lineage_by_taxid
 
     exact = _select_evidence(
         [
@@ -294,15 +291,14 @@ def build_related_species_statistics_pack(
     reference_dir = Path(reference_dir)
     sources = _reference_sources(reference_dir)
     base = _empty_statistics_pack(species_name, sources, target_metrics)
-    prepared = _prepare_reference_pack(
-        species_name,
-        reference_dir=reference_dir,
-        sources=sources,
-        base=base,
-    )
-    if prepared is None:
+    tables = _tables_for_pack(species_name, reference_dir, sources, base)
+    if tables is None:
         return base
-    target, canonical, rows, lineage_by_taxid = prepared
+    target = _set_pack_target(species_name, base, tables)
+    canonical = target["canonical_scientific_name"]
+    if not canonical:
+        return base
+    rows, lineage_by_taxid = tables.rows, tables.lineage_by_taxid
 
     seen_taxids: set[str] = set()
     tier_rows: dict[str, list[dict[str, str]]] = {}
@@ -403,6 +399,42 @@ def species_name_from_metadata(metadata: dict[str, Any]) -> str | None:
     return None
 
 
+@dataclass(frozen=True)
+class SpeciesReferenceEvidence:
+    pack: dict[str, Any]
+    taxonomy_terms: tuple[str, ...]
+
+
+def read_species_reference(
+    reference_dir: Path,
+    species_name: str | None,
+    *,
+    expected_sha256: str | None = None,
+) -> SpeciesReferenceEvidence:
+    """Check the snapshot identity and match species using the same parsed bytes."""
+    sources = _reference_sources(reference_dir)
+    provenance, tables, error = _load_reference_snapshot(reference_dir, sources)
+    if error is not None:
+        raise ValueError(error)
+    assert tables is not None
+    if (
+        expected_sha256 is not None
+        and _snapshot_identity(provenance) != expected_sha256
+    ):
+        raise ValueError("NCBI reference snapshot changed after dependency freeze")
+    pack = _empty_pack(species_name, provenance)
+    if not species_name or not species_name.strip():
+        pack["notes"].append("target_species_not_provided")
+        return SpeciesReferenceEvidence(pack, ())
+    pack = _match_species(species_name, pack, tables)
+    terms = (
+        _target_taxonomy_terms(species_name, tables)
+        if pack["status"] == "available"
+        else ()
+    )
+    return SpeciesReferenceEvidence(pack, terms)
+
+
 def resolve_busco_lineage_for_species(
     species_name: str,
     *,
@@ -410,21 +442,21 @@ def resolve_busco_lineage_for_species(
     configured_lineages: set[str],
 ) -> str:
     """Resolve one configured BUSCO lineage from verified related-species data."""
+    evidence = read_species_reference(Path(reference_dir), species_name)
+    return busco_lineage_from_evidence(evidence, configured_lineages)
 
-    pack = build_related_species_evidence_pack(
-        species_name,
-        reference_dir=reference_dir,
-    )
+
+def busco_lineage_from_evidence(
+    evidence: SpeciesReferenceEvidence, configured_lineages: set[str]
+) -> str:
+    pack = evidence.pack
+    species_name = pack["target"]["input_name"]
     if pack["status"] != "available":
         notes = ", ".join(pack.get("notes") or ["no related-species evidence"])
         raise ValueError(
             f"cannot resolve BUSCO lineage for species {species_name!r}: {notes}"
         )
-    taxonomy_terms = _verified_target_taxonomy_terms(
-        species_name,
-        reference_dir=reference_dir,
-    )
-    taxonomy = {_normalise(term) for term in taxonomy_terms}
+    taxonomy = {_normalise(term) for term in evidence.taxonomy_terms}
     if _PLANT_TAXONOMY_MARKERS & taxonomy:
         if _PLANT_BUSCO_LINEAGE not in configured_lineages:
             raise ValueError(
@@ -468,21 +500,10 @@ def _busco_lineage_family(name: str) -> str:
     return _normalise(name).partition("_odb")[0]
 
 
-def _verified_target_taxonomy_terms(
-    species_name: str,
-    *,
-    reference_dir: Path | str,
+def _target_taxonomy_terms(
+    species_name: str, tables: _ReferenceTables
 ) -> tuple[str, ...]:
     """Return common full-lineage taxonomy for exact or same-genus rows."""
-
-    root = Path(reference_dir)
-    _provenance, tables, error = _load_reference_snapshot(
-        root,
-        _reference_sources(root),
-    )
-    if error is not None:
-        raise ValueError(error)
-    assert tables is not None
     target = _normalise(species_name)
     taxids = [
         _value(row, "Organism Taxonomic ID")
