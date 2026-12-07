@@ -255,11 +255,11 @@ class AssemblyReviewStatisticsIntegrationTests(unittest.TestCase):
                     return_value=large_pack,
                 ),
                 patch(
-                    "app.stages.assembly_review.statistics.render_statistics_figures",
+                    "app.stages.assembly_review.notebook.render_statistics_figures",
                     return_value={},
                 ),
                 patch(
-                    "app.stages.assembly_review.statistics.build_assembly_review_notebook",
+                    "app.stages.assembly_review.notebook.build_assembly_review_notebook",
                     return_value=nbformat.v4.new_notebook(),
                 ),
             ):
