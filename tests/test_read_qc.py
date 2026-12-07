@@ -5,7 +5,6 @@ from __future__ import annotations
 import csv
 import inspect
 import json
-import math
 import os
 import subprocess
 import tempfile
@@ -753,7 +752,8 @@ class ReadQCSeqKitStageTests(unittest.TestCase):
                 json.loads(line) for line in artifact_index.read_text().splitlines()
             ]
             artifact_types = {event["artifact_type"] for event in artifact_events}
-            self.assertIn("read_qc.long_read_stats", artifact_types)
+            self.assertIn("read_qc.long_read_aggregate_stats", artifact_types)
+            self.assertNotIn("read_qc.long_read_stats", artifact_types)
             self.assertIn("read_qc.long_read_summary", artifact_types)
             self.assertIn("command.stdout", artifact_types)
             self.assertIn("command.stderr", artifact_types)
@@ -795,70 +795,38 @@ class ReadQCSeqKitStageTests(unittest.TestCase):
                 audit["artifact_index"]["reachable_record_count"], 2
             )
 
-    def test_multi_file_quality_summary_weights_by_bases_before_read_count(self):
+    def test_summary_uses_ont_aggregate_quality_without_per_file_stats(self):
         from app.stages.read_qc.method_application.support import parse_seqkit_summary
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            stats_path = Path(tmpdir) / "seqkit_stats.tsv"
-            stats_path.write_text(
-                "file\tnum_seqs\tsum_len\tmin_len\tavg_len\tmax_len\tN50\tQ20(%)\tQ30(%)\tAvgQual\n"
-                "long.fastq\t1\t1000\t1000\t1000\t1000\t1000\t90\t80\t30\n"
-                "short.fastq\t9\t90\t10\t10\t10\t10\t10\t5\t12\n",
-                encoding="utf-8",
-            )
             aggregate_path = Path(tmpdir) / "aggregate_seqkit_stats.tsv"
             aggregate_path.write_text(
-                "file\tformat\tnum_seqs\tsum_len\tmin_len\tavg_len\tmax_len"
-                "\tN50\tQ20(%)\tQ30(%)\tAvgQual\n"
-                "-\tFASTQ\t10\t1090\t10\t109\t1000\t1000"
-                "\t83.394495\t73.807339\t22.127400\n",
+                "file\tformat\tnum_seqs\tsum_len\tavg_len\tQ20(%)\tQ30(%)\n"
+                "-\tFASTQ\t5516977\t146133400261\t26487.9\t69\t37\n",
                 encoding="utf-8",
             )
 
-            summary = parse_seqkit_summary(
-                stats_path,
-                aggregate_stats_path=aggregate_path,
-            )
+            summary = parse_seqkit_summary(aggregate_path, input_count=4)
 
-        self.assertEqual(summary["n50"], 1000)
-        self.assertAlmostEqual(
-            summary["q20_percent"], ((90 * 1000) + (10 * 90)) / 1090, places=5
-        )
-        self.assertAlmostEqual(
-            summary["q30_percent"], ((80 * 1000) + (5 * 90)) / 1090, places=5
-        )
-        expected_avg_qual = -10 * math.log10(
-            ((1000 * (10 ** (-30 / 10))) + (90 * (10 ** (-12 / 10)))) / 1090
-        )
-        self.assertAlmostEqual(summary["avg_qual"], expected_avg_qual, places=2)
-        self.assertNotAlmostEqual(summary["avg_qual"], ((30 * 1000) + (12 * 90)) / 1090)
+        self.assertEqual(summary["files"], 4)
+        self.assertEqual(summary["num_seqs"], 5_516_977)
+        self.assertEqual(summary["sum_len"], 146_133_400_261)
+        self.assertEqual(summary["q20_percent"], 69.0)
+        self.assertEqual(summary["q30_percent"], 37.0)
 
     def test_multi_file_summary_uses_whole_read_set_aggregate_n50(self):
         from app.stages.read_qc.method_application.support import parse_seqkit_summary
 
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
-            per_file_stats = root / "seqkit_stats.tsv"
             aggregate_stats = root / "aggregate_seqkit_stats.tsv"
             header = "file\tnum_seqs\tsum_len\tmin_len\tavg_len\tmax_len\tN50\n"
-            # A has 100 reads of length 100; B has one read of length 1000.
-            # The aggregate 50% base threshold is crossed by the 100 bp reads,
-            # so the true N50 is 100, not B's per-file N50 of 1000.
-            per_file_stats.write_text(
-                header
-                + "A.fastq\t100\t10000\t100\t100\t100\t100\n"
-                + "B.fastq\t1\t1000\t1000\t1000\t1000\t1000\n",
-                encoding="utf-8",
-            )
             aggregate_stats.write_text(
                 header + "-\t101\t11000\t100\t108.91\t1000\t100\n",
                 encoding="utf-8",
             )
 
-            summary = parse_seqkit_summary(
-                per_file_stats,
-                aggregate_stats_path=aggregate_stats,
-            )
+            summary = parse_seqkit_summary(aggregate_stats, input_count=2)
 
         self.assertEqual(summary["files"], 2)
         self.assertEqual(summary["num_seqs"], 101)
@@ -870,20 +838,14 @@ class ReadQCSeqKitStageTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
-            stats = root / "seqkit_stats.tsv"
             aggregate = root / "aggregate_seqkit_stats.tsv"
             header = "file\tnum_seqs\tsum_len\tmin_len\tavg_len\tmax_len\tN50\n"
-            stats.write_text(
-                header
-                + "reads.fastq\t964731\t21165397525\t1\t21939.2\t100000\t30000\n",
-                encoding="utf-8",
-            )
             aggregate.write_text(
                 header + "-\t964731\t21165397525\t1\t21939.2\t100000\t30000\n",
                 encoding="utf-8",
             )
 
-            summary = parse_seqkit_summary(stats, aggregate_stats_path=aggregate)
+            summary = parse_seqkit_summary(aggregate, input_count=1)
 
         self.assertEqual(summary["avg_len"], 21939.2)
 
@@ -969,51 +931,34 @@ class ReadQCSeqKitStageTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
-            per_file_stats = root / "seqkit_stats.tsv"
             aggregate_stats = root / "aggregate_seqkit_stats.tsv"
             header = "file\tnum_seqs\tsum_len\tmin_len\tavg_len\tmax_len\tN50\n"
-            per_file_stats.write_text(
-                header
-                + "A.fastq\t100\t10000\t100\t100\t100\t100\n"
-                + "B.fastq\t1\t1000\t1000\t1000\t1000\t1000\n",
-                encoding="utf-8",
-            )
             aggregate_stats.write_text(header, encoding="utf-8")
 
             with self.assertRaisesRegex(DataLayoutError, "exactly one row"):
-                parse_seqkit_summary(
-                    per_file_stats,
-                    aggregate_stats_path=aggregate_stats,
-                )
+                parse_seqkit_summary(aggregate_stats, input_count=2)
 
-    def test_summary_rejects_per_file_only_fallback(self):
+    def test_summary_rejects_inconsistent_aggregate_totals(self):
         from app.stages.read_qc.method_application.support import parse_seqkit_summary
         from app.storage.paths import DataLayoutError
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            stats = Path(tmpdir) / "seqkit_stats.tsv"
-            stats.write_text(
-                "file\tnum_seqs\tsum_len\nreads.fastq\t1\t4\n",
-                encoding="utf-8",
-            )
-            with self.assertRaisesRegex(
-                DataLayoutError,
-                "aggregate stats are required",
+            aggregate = Path(tmpdir) / "aggregate_seqkit_stats.tsv"
+            header = "file\tnum_seqs\tsum_len\tavg_len\n"
+            for row, error in (
+                ("-\t0\t4\t0\n", "invalid read totals"),
+                ("-\t1\t4\t7\n", "avg_len"),
             ):
-                parse_seqkit_summary(stats)
+                with self.subTest(row=row):
+                    aggregate.write_text(header + row, encoding="utf-8")
+                    with self.assertRaisesRegex(DataLayoutError, error):
+                        parse_seqkit_summary(aggregate, input_count=1)
 
     def test_fasta_seqkit_quality_metrics_are_not_applicable(self):
         from app.domains.parameter_recommendation.facts import build_canonical_facts
         from app.stages.read_qc.method_application.support import parse_seqkit_summary
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            stats_path = Path(tmpdir) / "fasta_stats.tsv"
-            stats_path.write_text(
-                "file\tformat\tnum_seqs\tsum_len\tmin_len\tavg_len\tmax_len"
-                "\tN50\tQ20(%)\tQ30(%)\tAvgQual\n"
-                "reads.fasta\tFASTA\t1\t100\t100\t100\t100\t100\t0\t0\t0\n",
-                encoding="utf-8",
-            )
             aggregate_path = Path(tmpdir) / "fasta_aggregate.tsv"
             aggregate_path.write_text(
                 "file\tformat\tnum_seqs\tsum_len\tmin_len\tavg_len\tmax_len"
@@ -1021,9 +966,7 @@ class ReadQCSeqKitStageTests(unittest.TestCase):
                 "-\tFASTA\t1\t100\t100\t100\t100\t100\t0\t0\t0\n",
                 encoding="utf-8",
             )
-            summary = parse_seqkit_summary(
-                stats_path, aggregate_stats_path=aggregate_path
-            )
+            summary = parse_seqkit_summary(aggregate_path, input_count=1)
 
         self.assertIsNone(summary["q20_percent"])
         self.assertIsNone(summary["q30_percent"])
@@ -1047,12 +990,7 @@ class ReadQCSeqKitStageTests(unittest.TestCase):
         )
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
-            per_file_stats = root / "seqkit_stats.tsv"
             aggregate_stats = root / "aggregate_seqkit_stats.tsv"
-            per_file_stats.write_text(
-                header + "reads.fastq\tFASTQ\t0\t0\t0\t0.0\t0\t0\t\t\t\n",
-                encoding="utf-8",
-            )
 
             for raw_quality_cells in ("\t\t\t", "\t0\t0.0\t0"):
                 with self.subTest(raw_quality_cells=raw_quality_cells):
@@ -1063,10 +1001,7 @@ class ReadQCSeqKitStageTests(unittest.TestCase):
                         + "\n",
                         encoding="utf-8",
                     )
-                    summary = parse_seqkit_summary(
-                        per_file_stats,
-                        aggregate_stats_path=aggregate_stats,
-                    )
+                    summary = parse_seqkit_summary(aggregate_stats, input_count=1)
                     self.assertEqual(summary["q20_percent"], 0.0)
                     self.assertEqual(summary["q30_percent"], 0.0)
                     self.assertEqual(summary["avg_qual"], 0.0)
@@ -1080,19 +1015,15 @@ class ReadQCSeqKitStageTests(unittest.TestCase):
         )
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
-            per_file_stats = root / "seqkit_stats.tsv"
             aggregate_stats = root / "aggregate_seqkit_stats.tsv"
-            per_file_stats.write_text(
-                header + "reads.fasta\t\t0\t0\t0\t0.0\t0\t0\t0\t0.0\t0.00\n",
-                encoding="utf-8",
-            )
             aggregate_stats.write_text(
                 header + "-\t\t0\t0\t0\t0.0\t0\t0\t0\t0.0\t0.00\n",
                 encoding="utf-8",
             )
             summary = parse_seqkit_summary(
-                per_file_stats,
-                aggregate_stats_path=aggregate_stats,
+                aggregate_stats,
+                input_count=1,
+                sequence_format_hint="fasta",
             )
 
         self.assertIsNone(summary["q20_percent"])
@@ -1382,6 +1313,7 @@ class ReadQCSeqKitStageTests(unittest.TestCase):
             self.assertIn(str(fq2), stats_script_text)
             self.assertIn("seqkit seq", stats_script_text)
             self.assertIn("seqkit stats -a -T -", stats_script_text)
+            self.assertEqual(stats_script_text.count("seqkit stats -a -T"), 1)
             artifact_events = [
                 json.loads(line)
                 for line in (Path(result["data_dir"]) / "artifacts" / "index.jsonl")
@@ -1499,7 +1431,8 @@ class ReadQCSeqKitStageTests(unittest.TestCase):
             )
             filter_script_text = filter_script.read_text(encoding="utf-8")
             self.assertIn("seqkit seq -m 1000", filter_script_text)
-            self.assertIn("seqkit stats -a -T", filter_script_text)
+            self.assertIn("seqkit stats -a -T -", filter_script_text)
+            self.assertEqual(filter_script_text.count("seqkit stats -a -T"), 1)
             post_filter_summary_ref = Path(read_qc["post_filter_summary_artifact_ref"])
             self.assertTrue(post_filter_summary_ref.exists())
             post_filter_summary = json.loads(
@@ -1534,6 +1467,7 @@ class ReadQCSeqKitStageTests(unittest.TestCase):
             ]
             artifact_types = {event["artifact_type"] for event in artifact_events}
             self.assertIn("read_qc.filtered_long_reads", artifact_types)
+            self.assertNotIn("read_qc.long_read_stats", artifact_types)
             self.assertNotIn("read_qc.filtered_long_reads.fofn", artifact_types)
             post_filter_aggregate = next(
                 event
@@ -1882,8 +1816,10 @@ class ReadQCSeqKitStageTests(unittest.TestCase):
             self.assertEqual(result["supervision_state"], "failed_terminal")
             self.assertIn("seqkit", result["last_error"])
             paths = SessionPaths.from_run_dir(result["data_dir"])
-            stats_dir = paths.workflow_step_artifacts_dir("step-001-read_qc", "read_qc")
-            self.assertFalse((stats_dir / "seqkit_stats.tsv").exists())
+            stats_dir = paths.workflow_step_artifact_path(
+                "step-001-read_qc", "read_qc", "outputs", "seqkit_stats"
+            )
+            self.assertFalse((stats_dir / "aggregate_seqkit_stats.tsv").exists())
             ledger_events = [
                 json.loads(line)
                 for line in (Path(result["data_dir"]) / "ledger" / "events.jsonl")
@@ -2236,13 +2172,15 @@ class Phase4ReadQCSmokeTests(unittest.TestCase):
                 script_path = work_dir / "seqkit_stats/run_seqkit_stats.sh"
                 self.assertTrue(script_path.exists())
                 script_text = script_path.read_text(encoding="utf-8")
-                expected_work_output = work_dir / "seqkit_stats/seqkit_stats.tsv"
+                expected_work_output = (
+                    work_dir / "seqkit_stats/aggregate_seqkit_stats.tsv"
+                )
                 self.assertIn(str(expected_work_output), script_text)
                 # And the script must NOT carry the bare relative form
                 # that would resolve from the runner's cwd.
                 self.assertNotIn(
                     " > out/runs/s1/work/steps/step-001-read_qc/read_qc/"
-                    "seqkit_stats/seqkit_stats.tsv",
+                    "seqkit_stats/aggregate_seqkit_stats.tsv",
                     script_text,
                 )
             finally:
@@ -2294,9 +2232,11 @@ class Phase4ReadQCRealSmokeTests(unittest.TestCase):
             artifact_dir = SessionPaths(tmpdir, session_id).workflow_step_artifacts_dir(
                 "step-001-read_qc", "read_qc"
             )
-            stats = artifact_dir / "outputs" / "seqkit_stats" / "seqkit_stats.tsv"
+            stats = (
+                artifact_dir / "outputs" / "seqkit_stats" / "aggregate_seqkit_stats.tsv"
+            )
             summary = artifact_dir / "outputs" / "seqkit_stats" / "read_qc_summary.json"
-            self.assertTrue(stats.exists(), f"seqkit_stats.tsv missing at {stats}")
+            self.assertTrue(stats.exists(), f"aggregate SeqKit TSV missing at {stats}")
             self.assertTrue(
                 summary.exists(), f"read_qc_summary.json missing at {summary}"
             )

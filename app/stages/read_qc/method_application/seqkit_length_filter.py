@@ -25,7 +25,6 @@ from app.execution.method_runner import build_frozen_attempt
 from app.schemas.artifacts import (
     READ_QC_FILTERED_LONG_READS,
     READ_QC_LONG_READ_AGGREGATE_STATS,
-    READ_QC_LONG_READ_STATS,
     READ_QC_LONG_READ_SUMMARY,
     READ_QC_READ_SET_MANIFEST,
     ArtifactMeta,
@@ -40,6 +39,7 @@ from app.stages.read_qc.constants import (
     METHOD_NAME,
 )
 from app.stages.read_qc.method_application.support import (
+    collect_legacy_seqkit_stats,
     fail_update,
     filtered_long_reads_path,
     parse_seqkit_summary,
@@ -145,7 +145,6 @@ def freeze_length_filter_attempt(state: TopLevelState) -> StateUpdate:
         )
         for index, input_path in enumerate(input_paths, start=1)
     ]
-    post_filter_stats_path = working_dir / "post_filter_seqkit_stats.tsv"
     post_filter_aggregate_stats_path = (
         working_dir / "post_filter_aggregate_seqkit_stats.tsv"
     )
@@ -163,12 +162,7 @@ def freeze_length_filter_attempt(state: TopLevelState) -> StateUpdate:
         aggregate_stats_path=post_filter_aggregate_stats_path,
     )
     script_path.write_text(
-        "set -euo pipefail\n"
-        + "\n".join(commands)
-        + "\n"
-        + f"seqkit stats -a -T {filtered_args} "
-        + f"> {shlex.quote(str(post_filter_stats_path))}\n"
-        + aggregate_command,
+        "set -euo pipefail\n" + "\n".join(commands) + "\n" + aggregate_command,
         encoding="utf-8",
     )
     script_path.chmod(0o755)
@@ -185,7 +179,6 @@ def freeze_length_filter_attempt(state: TopLevelState) -> StateUpdate:
         working_dir=working_dir,
         expected_outputs=[
             *filtered_paths,
-            post_filter_stats_path,
             post_filter_aggregate_stats_path,
         ],
         env=output.get("env"),
@@ -200,7 +193,6 @@ def freeze_length_filter_attempt(state: TopLevelState) -> StateUpdate:
             "raw_long_reads_paths": [str(path) for path in input_paths],
             "filtered_long_reads_path": str(filtered_paths[0]),
             "filtered_long_reads_paths": [str(path) for path in filtered_paths],
-            "post_filter_stats_path": str(post_filter_stats_path),
             "post_filter_aggregate_stats_path": str(post_filter_aggregate_stats_path),
             "thresholds": {**thresholds, "resolved_min_len": resolved_min_len},
         },
@@ -219,7 +211,6 @@ def collect_length_filter_artifacts(state: TopLevelState) -> StateUpdate:
         )
     attempt = executions[0].attempt
     paths = [Path(path) for path in attempt.metadata["filtered_long_reads_paths"]]
-    stats_path = Path(attempt.metadata["post_filter_stats_path"])
     thresholds = dict(attempt.metadata["thresholds"])
     # ``resolved_min_len`` is an execution cursor detail (one value per input
     # lane), not part of the public summary contract.  Keep it on the attempt
@@ -312,25 +303,6 @@ def collect_length_filter_artifacts(state: TopLevelState) -> StateUpdate:
         artifact_type=READ_QC_READ_SET_MANIFEST,
         metadata=read_set_metadata,
     )
-    stats_metadata = {
-        "attempt_id": attempt.attempt_id,
-        "input_asset_ref": output.get("input_asset_ref"),
-        "input_asset_refs": output.get("input_asset_refs") or [],
-        "read_set": "post_filter",
-        "format": "tsv",
-        "thresholds": summary_thresholds,
-        "tool": "seqkit",
-    }
-    published_stats = publish_or_recover_work_artifact(
-        state.get("data_dir", "data"),
-        attempt.session_id,
-        stats_path,
-        stage="read_qc",
-        method_name=METHOD_NAME,
-        artifact_type=READ_QC_LONG_READ_STATS,
-        metadata=stats_metadata,
-    )
-    stats_path = published_stats.path
     aggregate_stats = attempt.metadata.get("post_filter_aggregate_stats_path")
     if not isinstance(aggregate_stats, str) or not aggregate_stats:
         return fail_update(
@@ -340,6 +312,21 @@ def collect_length_filter_artifacts(state: TopLevelState) -> StateUpdate:
     direct_input_refs = [
         published.ref.model_dump(mode="json") for published in published_reads
     ]
+    stats_metadata: dict[str, object] = {
+        "attempt_id": attempt.attempt_id,
+        "input_asset_ref": output.get("input_asset_ref"),
+        "input_asset_refs": output.get("input_asset_refs") or [],
+        "read_set": "post_filter",
+        "format": "tsv",
+        "thresholds": summary_thresholds,
+        "tool": "seqkit",
+    }
+    legacy_stats = collect_legacy_seqkit_stats(
+        state.get("data_dir", "data"),
+        attempt.session_id,
+        attempt.metadata.get("post_filter_stats_path"),
+        stats_metadata,
+    )
     aggregate_metadata = {
         **stats_metadata,
         "aggregation": "whole_read_set_direct_input_stream",
@@ -360,8 +347,9 @@ def collect_length_filter_artifacts(state: TopLevelState) -> StateUpdate:
         metadata=aggregate_metadata,
     )
     summary = parse_seqkit_summary(
-        stats_path,
-        aggregate_stats_path=published_aggregate.path,
+        published_aggregate.path,
+        input_count=len(paths),
+        sequence_format_hint=output.get("format"),
     )
     summary_source = Path(attempt.working_dir) / "post_filter_read_qc_summary.json"
     summary_source.write_text(
@@ -406,6 +394,7 @@ def collect_length_filter_artifacts(state: TopLevelState) -> StateUpdate:
         artifact_type=READ_QC_LONG_READ_SUMMARY,
         metadata=summary_metadata,
     ).path
+    stats_path = legacy_stats.file_path if legacy_stats else published_aggregate.path
     artifacts = [
         *[
             ArtifactMeta.from_file(
@@ -417,13 +406,7 @@ def collect_length_filter_artifacts(state: TopLevelState) -> StateUpdate:
             )
             for path in paths
         ],
-        ArtifactMeta.from_file(
-            stats_path,
-            stage="read_qc",
-            method_name=METHOD_NAME,
-            artifact_type=READ_QC_LONG_READ_STATS,
-            metadata=stats_metadata,
-        ),
+        *([legacy_stats] if legacy_stats else []),
         ArtifactMeta.from_file(
             published_aggregate.path,
             stage="read_qc",

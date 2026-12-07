@@ -8,15 +8,18 @@ import shlex
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
+from app.schemas.artifacts import READ_QC_LONG_READ_STATS, ArtifactMeta
 from app.schemas.execution import ArtifactInputDependency, InputDependency
 from app.schemas.manifest import _detect_format
 from app.schemas.state import StateUpdate, TopLevelState
+from app.stages.read_qc.constants import METHOD_NAME
 from app.stages.read_qc.state import (
     ReadQCStageCursor,
     SeqkitSummaryJson,
     read_read_qc_stage_output,
     update_read_qc_stage_output,
 )
+from app.storage.artifacts import publish_or_recover_work_artifact
 from app.storage.paths import DataLayoutError
 
 
@@ -145,27 +148,41 @@ def seqkit_aggregate_length_commands(
     return f"seqkit seq {input_args} | seqkit stats -a -T - > {quoted_aggregate}\n"
 
 
+def collect_legacy_seqkit_stats(
+    data_dir: str,
+    session_id: str,
+    stats_path: object,
+    metadata: dict[str, object],
+) -> ArtifactMeta | None:
+    """Keep the original artifact set when collecting an older frozen script."""
+    if not isinstance(stats_path, str) or not stats_path:
+        return None
+    published = publish_or_recover_work_artifact(
+        data_dir,
+        session_id,
+        stats_path,
+        stage="read_qc",
+        method_name=METHOD_NAME,
+        artifact_type=READ_QC_LONG_READ_STATS,
+        metadata=metadata,
+    )
+    return ArtifactMeta.from_file(
+        published.path,
+        stage="read_qc",
+        method_name=METHOD_NAME,
+        artifact_type=READ_QC_LONG_READ_STATS,
+        metadata=metadata,
+    )
+
+
 def parse_seqkit_summary(
-    stats_path: Path,
+    aggregate_stats_path: Path,
     *,
-    aggregate_stats_path: Path | None = None,
+    input_count: int,
+    sequence_format_hint: str | None = None,
 ) -> SeqkitSummaryJson:
-    """Parse SeqKit statistics, preferring the whole-read-set aggregate row.
+    """Parse the single SeqKit row measured over the whole read set."""
 
-    ``seqkit stats`` writes one row for each input path. Those per-file rows
-    are retained as a diagnostic artifact.  The supplied aggregate is generated
-    directly from the exact input read set and is the sole source for every
-    reported aggregate metric.  Per-file rows are used only for invariants.
-    """
-
-    if aggregate_stats_path is None:
-        raise DataLayoutError(
-            "SeqKit direct whole-read-set aggregate stats are required"
-        )
-    with stats_path.open("r", encoding="utf-8") as handle:
-        per_file_rows = list(csv.DictReader(handle, delimiter="\t"))
-    if not per_file_rows:
-        raise DataLayoutError("SeqKit per-input stats must contain at least one row")
     with aggregate_stats_path.open("r", encoding="utf-8") as handle:
         aggregate_rows = list(csv.DictReader(handle, delimiter="\t"))
     if len(aggregate_rows) != 1:
@@ -173,14 +190,35 @@ def parse_seqkit_summary(
             "SeqKit whole-read-set aggregate stats must contain exactly one row"
         )
     aggregate_row = aggregate_rows[0]
-    aggregate_format_hint = _common_sequence_format(per_file_rows)
-    aggregate_summary: SeqkitSummaryJson = {
-        "files": len(per_file_rows),
-        "num_seqs": parse_int(aggregate_row.get("num_seqs")),
-        "sum_len": parse_int(aggregate_row.get("sum_len")),
-        "total_bases": parse_int(aggregate_row.get("sum_len")),
+    num_seqs = parse_int(aggregate_row.get("num_seqs"))
+    sum_len = parse_int(aggregate_row.get("sum_len"))
+    avg_len = parse_float(aggregate_row.get("avg_len"))
+    if (
+        num_seqs is None
+        or sum_len is None
+        or num_seqs < 0
+        or sum_len < 0
+        or (num_seqs == 0 and sum_len != 0)
+    ):
+        raise DataLayoutError("SeqKit whole-read-set aggregate has invalid read totals")
+    expected_avg_len = sum_len / num_seqs if num_seqs else 0.0
+    if avg_len is None or not math.isclose(
+        avg_len,
+        expected_avg_len,
+        rel_tol=0.0,
+        abs_tol=0.05 + math.ulp(expected_avg_len),
+    ):
+        raise DataLayoutError(
+            "SeqKit whole-read-set aggregate invariant failed: "
+            f"avg_len={avg_len!r}, expected {expected_avg_len!r}"
+        )
+    return {
+        "files": input_count,
+        "num_seqs": num_seqs,
+        "sum_len": sum_len,
+        "total_bases": sum_len,
         "min_len": parse_int(aggregate_row.get("min_len")),
-        "avg_len": parse_float(aggregate_row.get("avg_len")),
+        "avg_len": avg_len,
         "max_len": parse_int(aggregate_row.get("max_len")),
         "n50": parse_int(row_value(aggregate_row, "N50", "n50")),
         "q20_percent": quality_value(
@@ -188,84 +226,22 @@ def parse_seqkit_summary(
             "Q20(%)",
             "q20_percent",
             "Q20",
-            sequence_format_hint=aggregate_format_hint,
+            sequence_format_hint=sequence_format_hint,
         ),
         "q30_percent": quality_value(
             aggregate_row,
             "Q30(%)",
             "q30_percent",
             "Q30",
-            sequence_format_hint=aggregate_format_hint,
+            sequence_format_hint=sequence_format_hint,
         ),
         "avg_qual": quality_value(
             aggregate_row,
             "AvgQual",
             "avg_qual",
-            sequence_format_hint=aggregate_format_hint,
+            sequence_format_hint=sequence_format_hint,
         ),
     }
-    _validate_aggregate_invariants(per_file_rows, aggregate_summary)
-    return aggregate_summary
-
-
-def _validate_aggregate_invariants(
-    per_file_rows: list[dict[str, str]],
-    aggregate: SeqkitSummaryJson,
-) -> None:
-    """Fail closed when direct aggregate totals contradict retained rows."""
-
-    expected_num_seqs = sum_ints(row.get("num_seqs") for row in per_file_rows)
-    expected_sum_len = sum_ints(row.get("sum_len") for row in per_file_rows)
-    per_file_min_lens = [parse_int(row.get("min_len")) for row in per_file_rows]
-    per_file_max_lens = [parse_int(row.get("max_len")) for row in per_file_rows]
-    expected_min_len = min(
-        (value for value in per_file_min_lens if value is not None),
-        default=None,
-    )
-    expected_max_len = max(
-        (value for value in per_file_max_lens if value is not None),
-        default=None,
-    )
-    expected: dict[str, float | int | None] = {
-        "num_seqs": expected_num_seqs,
-        "sum_len": expected_sum_len,
-        "min_len": expected_min_len,
-        "max_len": expected_max_len,
-        "avg_len": (
-            expected_sum_len / expected_num_seqs
-            if expected_num_seqs and expected_sum_len is not None
-            else (0.0 if expected_num_seqs == 0 and expected_sum_len == 0 else None)
-        ),
-        "q20_percent": weighted_quality_average(
-            per_file_rows, "Q20(%)", "q20_percent", "Q20"
-        ),
-        "q30_percent": weighted_quality_average(
-            per_file_rows, "Q30(%)", "q30_percent", "Q30"
-        ),
-        "avg_qual": weighted_phred_average(per_file_rows, "AvgQual", "avg_qual"),
-    }
-    for key, expected_value in expected.items():
-        actual_value = aggregate.get(key)
-        if isinstance(expected_value, float):
-            if (
-                actual_value is None
-                or not isinstance(actual_value, (float, int))
-                or not math.isclose(
-                    actual_value,
-                    expected_value,
-                    rel_tol=0.0 if key == "avg_len" else 1e-6,
-                    abs_tol=0.05 if key == "avg_len" else 0.01,
-                )
-            ):
-                raise DataLayoutError(
-                    "SeqKit whole-read-set aggregate invariant failed: "
-                    f"{key}={actual_value!r}, expected {expected_value!r}"
-                )
-        elif actual_value != expected_value:
-            raise DataLayoutError(
-                "SeqKit whole-read-set aggregate invariant failed: "
-                f"{key}={actual_value!r}, expected {expected_value!r}"
-            )
 
 
 def row_value(row: dict[str, str], *keys: str) -> str | None:
@@ -285,7 +261,7 @@ def quality_value(
     *keys: str,
     sequence_format_hint: str | None = None,
 ) -> float | None:
-    """Normalize one SeqKit quality metric across aggregate and per-file rows.
+    """Normalize one SeqKit quality metric in the aggregate row.
 
     SeqKit 2.13.0 reports an empty FASTQ read set with zero quality values,
     while retained TSVs can also contain blank quality cells from older runs.
@@ -293,21 +269,12 @@ def quality_value(
     inapplicable, including for an empty FASTA input.
     """
 
-    sequence_format = _sequence_format(row) or sequence_format_hint
+    sequence_format = _sequence_format(row) or (sequence_format_hint or "").lower()
     if sequence_format == "fasta":
         return None
     if parse_int(row.get("num_seqs")) == 0 and parse_int(row.get("sum_len")) == 0:
         return 0.0
     return parse_float(row_value(row, *keys))
-
-
-def _common_sequence_format(rows: Iterable[dict[str, str]]) -> str | None:
-    """Infer the aggregate format only when every retained row agrees."""
-
-    formats = [_sequence_format(row) for row in rows]
-    if not formats or formats[0] is None:
-        return None
-    return formats[0] if all(value == formats[0] for value in formats[1:]) else None
 
 
 def _sequence_format(row: dict[str, str]) -> str | None:
@@ -326,47 +293,3 @@ def _sequence_format(row: dict[str, str]) -> str | None:
     if source.endswith((".fq", ".fastq")):
         return "fastq"
     return None
-
-
-def sum_ints(values: Iterable[str | None]) -> int | None:
-    parsed = [parse_int(value) for value in values]
-    return (
-        sum(value for value in parsed if value is not None)
-        if any(value is not None for value in parsed)
-        else None
-    )
-
-
-def weighted_quality_average(rows: list[dict[str, str]], *keys: str) -> float | None:
-    weighted: list[tuple[float, int]] = []
-    normalized_values: list[float | None] = []
-    for row in rows:
-        value = quality_value(row, *keys)
-        normalized_values.append(value)
-        count = parse_int(row.get("sum_len")) or parse_int(row.get("num_seqs"))
-        if value is not None and count is not None and count > 0:
-            weighted.append((value, count))
-    if weighted:
-        return sum(value * count for value, count in weighted) / sum(
-            count for _, count in weighted
-        )
-    return next((value for value in normalized_values if value is not None), None)
-
-
-def weighted_phred_average(rows: list[dict[str, str]], *keys: str) -> float | None:
-    """Combine SeqKit AvgQual values through their per-base error rates."""
-
-    weighted_errors: list[tuple[float, int]] = []
-    normalized_values: list[float | None] = []
-    for row in rows:
-        quality = quality_value(row, *keys)
-        normalized_values.append(quality)
-        bases = parse_int(row.get("sum_len"))
-        if quality is not None and bases is not None and bases > 0:
-            weighted_errors.append((10 ** (-quality / 10), bases))
-    if not weighted_errors:
-        return next((value for value in normalized_values if value is not None), None)
-    mean_error = sum(error * bases for error, bases in weighted_errors) / sum(
-        bases for _, bases in weighted_errors
-    )
-    return -10 * math.log10(mean_error) if mean_error > 0 else None
