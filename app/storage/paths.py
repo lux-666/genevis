@@ -29,7 +29,7 @@ def _resolved(path: str | Path) -> Path:
     return Path(path).expanduser().resolve(strict=False)
 
 
-def _validate_session_id(session_id: str) -> str:
+def validate_session_id(session_id: str) -> str:
     if not isinstance(session_id, str) or not session_id.strip():
         raise DataLayoutError("session_id must be a non-empty string")
     if session_id != session_id.strip():
@@ -72,7 +72,7 @@ class SessionPaths:
 
     def __init__(self, data_root: str | Path, session_id: str) -> None:
         object.__setattr__(self, "data_root", _resolved(data_root))
-        object.__setattr__(self, "session_id", _validate_session_id(session_id))
+        object.__setattr__(self, "session_id", validate_session_id(session_id))
 
     @classmethod
     def from_run_dir(cls, run_dir: str | Path) -> "SessionPaths":
@@ -90,7 +90,7 @@ class SessionPaths:
 
     def require_session_id(self, session_id: str) -> None:
         """Fail when a caller's session ID disagrees with the run root."""
-        if _validate_session_id(session_id) != self.session_id:
+        if validate_session_id(session_id) != self.session_id:
             raise DataLayoutError(
                 f"session_id {session_id!r} does not match run root {self.session_id!r}"
             )

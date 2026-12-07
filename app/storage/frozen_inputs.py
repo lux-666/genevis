@@ -41,7 +41,7 @@ from app.schemas.run_config import (
     RunConfig,
     canonicalize_run_config_paths,
 )
-from app.storage.paths import SessionPaths, ensure_run_layout
+from app.storage.paths import SessionPaths, ensure_run_layout, validate_session_id
 
 FROZEN_INPUTS_SCHEMA_VERSION = 1
 INPUT_MANIFEST_SCHEMA_VERSION = 1
@@ -229,13 +229,11 @@ def canonicalize_input_declarations(
 
     manifest_owners: dict[str, tuple[int, int, str]] = {}
     declarations: dict[str, dict[str, Any]] = {}
-    for entry_ordinal, (asset, entry) in enumerate(
-        zip(canonical_manifest.assets, inferred, strict=True)
-    ):
+    for entry in inferred:
+        entry_ordinal = entry.manifest_entry_ordinal
+        asset = canonical_manifest.assets[entry_ordinal]
         for path_ordinal, fact in enumerate(entry.path_facts):
-            canonical_path = str(
-                Path(fact.canonical_path).expanduser().resolve(strict=False)
-            )
+            canonical_path = fact.canonical_path
             manifest_owners[canonical_path] = (
                 entry_ordinal,
                 path_ordinal,
@@ -508,6 +506,7 @@ def prepare_session_inputs(
 
     try:
         manifest = _load_manifest_draft(manifest_draft)
+        validate_session_id(manifest.session_id)
         run_config = _load_run_config_draft(run_config_draft)
         declarations = canonicalize_input_declarations(manifest, run_config)
         if not declarations.manifest_report["valid"]:
@@ -527,7 +526,7 @@ def prepare_session_inputs(
         )
     except FrozenInputValidationError:
         raise
-    except (ValidationError, ValueError) as exc:
+    except (ValueError, RuntimeError) as exc:
         raise FrozenInputValidationError(
             f"input preparation failed validation: {exc}"
         ) from exc

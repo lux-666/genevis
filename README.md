@@ -169,6 +169,16 @@ contig 模板也不预填 assembler 或 Assembly 参数：Assembly 会在 QC/sur
 
 ### 4. Start the run
 
+TUI 或外部 agent 填完草稿后，可以单独校验这两个文件。
+
+```bash
+gene-agent validate --manifest /server/path/manifest.yaml --run-config /server/path/run_config.json
+```
+
+命令按各自草稿所在目录解析相对路径，检查本机输入文件和阶段要求，在 stdout 返回 JSON。
+退出码 0 表示输入通过，1 表示输入有误，原因在 `error` 字段。校验无需 TTY，也不会创建运行目录。
+工具、数据库和 LLM 的就绪检查在正式启动时执行。
+
 ```bash
 gene-agent run \
   --manifest /server/path/manifest.yaml \

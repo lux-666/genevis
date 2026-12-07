@@ -67,26 +67,27 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "'gene-agent tui' for conversational intake and planning."
         ),
     )
-    subparsers = parser.add_subparsers(
-        dest="command",
-        metavar="{run,rerun-assembly,tui,bootstrap,inspect,storage-audit,resume,review}",
-    )
+    subparsers = parser.add_subparsers(dest="command")
 
     run_parser = subparsers.add_parser(
         "run",
         help="Start a deterministic workflow from structured input files",
     )
-    run_parser.add_argument(
-        "--manifest",
-        required=True,
-        help="Path to the input manifest YAML/JSON file",
+    validate_parser = subparsers.add_parser(
+        "validate",
+        help="Check input drafts and emit JSON without starting a session",
     )
-    run_parser.add_argument(
-        "--run-config",
-        dest="run_config",
-        required=True,
-        help="Path to the deterministic run-config JSON file",
-    )
+    for command in (run_parser, validate_parser):
+        command.add_argument(
+            "--manifest",
+            required=True,
+            help="Path to the input manifest YAML/JSON file",
+        )
+        command.add_argument(
+            "--run-config",
+            required=True,
+            help="Path to the deterministic run-config JSON file",
+        )
     run_parser.add_argument(
         "--data-dir",
         required=True,
@@ -1672,14 +1673,13 @@ def _run_bootstrap(args: argparse.Namespace) -> int:
     conformance_packages: set[str] = set() if update_requested else {"juicer"}
 
     print(f"Checking configuration: {config_path}")
-    existing_issues = verify_envs_yaml(config_path) if config_path.exists() else []
     interactive = bool(getattr(sys.stdin, "isatty", lambda: False)())
     effective_apply = False
     needs_initialization = (
         not config_path.exists()
         or interactive
         or update_requested
-        or any("placeholder" in issue for issue in existing_issues)
+        or any("placeholder" in issue for issue in verify_envs_yaml(config_path))
     )
     if needs_initialization:
         try:
@@ -1932,6 +1932,27 @@ def _run_bootstrap(args: argparse.Namespace) -> int:
 def main(argv: list[str] | None = None) -> int:
     """CLI main entry."""
     args = _parse_args(argv)
+    if args.command == "validate":
+        from app.storage.frozen_inputs import prepare_session_inputs
+
+        try:
+            prepared = prepare_session_inputs(
+                manifest_draft=args.manifest, run_config_draft=args.run_config
+            )
+        except (OSError, ValueError) as exc:
+            print(json.dumps({"valid": False, "error": str(exc)}, ensure_ascii=False))
+            return 1
+        print(
+            json.dumps(
+                {
+                    "valid": True,
+                    "session_id": prepared.manifest.session_id,
+                    "warnings": prepared.declarations.manifest_report["warnings"],
+                },
+                ensure_ascii=False,
+            )
+        )
+        return 0
     # Parse first so an explicit bootstrap config selects its own project .env;
     # every other command derives the same single source from the active mapping.
     if args.command == "bootstrap" and args.config:
