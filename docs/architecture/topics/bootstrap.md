@@ -85,7 +85,7 @@ Bootstrap 验证已声明范围，不证明所有可能工作流的安装完整�
 
 唯一隐式 dotenv 来源是活动主机映射所选项目旁的 `.env`：默认 `config/envs.yaml` 对应仓库根 `.env`；显式或 `GENE_AGENT_ENVS_CONFIG` 指向其他 `config/` 下路径时，对应那个项目根 `.env`。调用者当前目录的 `.env` 绝不是备用来源。已导出的变量仍通过 setdefault 加载保持优先。
 
-Bootstrap 探测活动机器映射声明的每个包和方法。另行地，运行最终确认并通过 TTY 检查后，结构化 run 和 TUI 仅对规范有效方法闭包及该工作流必需 LLM/数据库服务做只读就绪探测。同一闭包随后冻结到依赖快照；运行专属探测失败不创建会话。
+Bootstrap 探测活动机器映射声明的每个包和方法。正式启动另有面向本次运行的只读检查，覆盖执行器和当前计划需要的依赖。检查失败会在发布冻结输入前返回。[整次运行就绪边界](../reference/execution-lifecycle.md#whole-run-readiness-boundary)
 
 选定闭包内每个本地可执行方法，都必须通过活动配置解析到非空 `required_tools` 和/或 `package_tools` 声明。方法级项可覆盖阶段级声明，阶段级需求仍是合法用户配置。只有默认 Conda 目标或解析为空的需求集合必须拒绝，避免配置遗漏变为零工具通过。
 

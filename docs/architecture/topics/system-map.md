@@ -71,7 +71,7 @@ Gene Agent 是可持久恢复的基因组工作流协调器。两个公共启动
 
 ## 持久事实的所有者
 
-checkpoint 是恢复游标，不是工作流数据库。当前逻辑文件通过 `resource_refs` 传递；原始输入身份属于资产注册表；不可变正文与输出文件属于产物；产物索引证明身份和字节；Ledger 记录因果事件及 occurrence/method/attempt 与规范会话终态单例。组装交付历史是绑定 occurrence 的 Ledger 事实，不是可变资源标签。共享 review 状态投影决定当前能否提交决策，或必须先恢复已有意图。报告只是可选的操作者视图。新增事实的归属见[数据与存储](data-and-storage.md)。
+checkpoint 是恢复游标，不是工作流数据库。当前逻辑文件通过 `resource_refs` 传递；原始输入身份属于资产注册表；不可变正文与输出文件属于产物；产物索引证明身份和字节；Ledger 记录因果事件及 occurrence/method/attempt 与规范会话终态单例。组装交付历史是绑定 occurrence 的 Ledger 事实，不是可变资源标签。共享 review 状态投影决定当前能否提交决策，或必须先恢复已有意图。会话进度和轨迹报告供操作者查看。各生物学阶段发布的分析报告、统计数据与基础图按阶段产物登记。新增事实的归属见[数据与存储](data-and-storage.md)。
 
 <a id="current-product-boundary"></a>
 
@@ -80,6 +80,14 @@ checkpoint 是恢复游标，不是工作流数据库。当前逻辑文件通过
 阶段注册表包括 Inventory、Read QC、Genome Survey、Assembly、Assembly Dedup、Assembly Review、Hi-C Scaffolding、GapCloser、T2T Finishing 和 Base Polish。操作者计划编译为不可变 occurrence；注册表顺序只指导注册和展示，不决定运行时后继。GapCloser 按 `gapcloser.route` 在 HiFi 无纠错和 ONT+Racon 之间选择；Base Polish 按 `base_polish.read_platform` 选择 HiFi 或 ONT 的 minimap2/Racon 预设。字段省略时两者保持旧的完整纯 HiFi 约束，并产出成对证据。两者的采用/沿用动作共用持久门禁，遵循[等待模式矩阵](review-and-resume.md#foreground-review-policy)。精确的 occurrence、Review 绑定及输入支持规则见[运行时编排](runtime-orchestration.md)和[阶段契约](../reference/stage-contracts.md)。
 
 真实运行通过 `gene-agent run --manifest PATH --run-config PATH --data-dir PATH` 启动；`gene-agent tui` 是可选对话入口，两者使用同一冻结会话执行器。文件所有权、TTY、RunConfig 和冻结语义由运行数据与运行时文档定义。其他公共命令用于检查、审计、评审、恢复或 bootstrap。生产方法以 CLI 所在主机的本地子进程执行；服务器运行意味着在服务器检出目录启动同一 CLI，不存在代理内 SSH 或调度器 Runner。
+
+### 操作入口与分析交付
+
+熟练用户和批量任务直接提交 manifest 与 RunConfig。没有 Codex 等外部 agent 的服务器可以使用项目自带的 TUI 采集和确认配置。TUI 首次生成阶段计划需要配置的 LLM。已有配置文件可以直接走 CLI，分析阶段所需的模型由本次运行的推荐策略决定。[TUI 与规划](tui-and-planning.md)
+
+MCP 属于规划中的操作入口。用户的 agent 可以通过它提交配置、启动分析、查询状态和取得产物。目标是同一份确认后的输入遵循相同的预检、冻结和执行语义。[当前启动编排缺口](../reference/conformance.md#shared-run-start)
+
+项目负责生物学计算、可复用的结构化结果和供人快速查看的基础图。以 Assembly Review 为例，项目确定近缘比较对象、计算组装指标，并将比较数据和来源写入 `related_species_statistics_pack.json`。用户可以查看 N50 分布、BUSCO 比较等基础图，也可以直接取用统计结果，自行或交给 agent 重绘、做跨运行比较或进一步分析。[Assembly Review 交付契约](../reference/stage-contracts.md#6-assembly-review)
 
 <a id="navigate-by-edge"></a>
 

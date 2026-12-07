@@ -70,7 +70,7 @@ None  -> 尚未回答阶段序列；询问阶段选择
 
 精确冻结文件、发布顺序、哈希、幂等性和崩溃行为见[运行数据契约](../reference/data-contract.md)。部分完成或无效的冻结必须拒绝，不能静默重建输入。
 
-最终确认并通过 TTY 检查后，TUI 为固定阶段计算唯一规范的有效本地方法闭包，并捕获延迟 Assembly 所需的完整已配置候选范围。只读就绪检查探测固定闭包及必需 LLM 端点；Assembly 选定方法后再做该方法预检。发布所需检查通过后才保存依赖快照；就绪失败不创建会话。Bootstrap 仍是覆盖所有已配置方法的机器级诊断。冻结后执行器从快照解析依赖，不读取后来修改的 `config/envs.yaml`。
+最终确认并通过 TTY 检查后，TUI 调用与 CLI 相同的预检。失败时保留可编辑草稿，冻结输入尚未发布。成功后冻结依赖快照，供执行器解析依赖。当前两个入口分别编排这些调用。[整次运行就绪边界](../reference/execution-lifecycle.md#whole-run-readiness-boundary) · [启动编排缺口](../reference/conformance.md#shared-run-start)
 
 整次运行冻结不生成所有未来方法命令。规划期共享事实采集由声明的延迟 Assembly 范围推导：本地 Assembly 在可获得时需要规范化 `read_type`，并且必须有 manifest 基因组大小先验或位于其前方的本地 Genome Survey；否则规划和冻结校验拒绝。各阶段之后再创建[方法执行](execution.md)所述更窄的方法尝试冻结。
 

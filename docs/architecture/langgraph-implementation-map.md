@@ -216,6 +216,8 @@ Assembly 路线选择也使用共享 StructuredRecommender 调用/解析边界�
 
 ## Assembly / Dedup 验证边界
 
+入口开发沿用 `v0.1.0-alpha.5`（`d04f046`）作为 Assembly 和 purge_dups 的回归基线。下表按方法列出已有覆盖。改动启动入口时，用相同 manifest 和 RunConfig 核对冻结计划、候选交付和恢复行为。已有服务器批次的结果可按原运行的输入、方法和产物归入对应行，新增验证集中在改动触及的路径。
+
 各方法共享冻结输入、方法确认、参数审批、执行生命周期和候选交接。`tests/test_assembly_dedup_parent_recovery.py` 从默认 `assembly_route: auto` 开始，覆盖人工方法确认、参数审批之间的 SQLite 关闭重开及 CLI 恢复；多文件含空格路径，工具只执行一次。fixture 验证不代表工具版本适配、组装质量或服务器分离进程验收。
 
 | 方法 | 已接入输入模式 | 代码验证与知识覆盖 | 仍待真实验收 |

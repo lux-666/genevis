@@ -22,6 +22,12 @@
 
 阶段工具、已实现能力与待实现设计集中维护在[阶段总表](../langgraph-implementation-map.md#stage-capabilities)。本页记录具体的能力缺口及关闭条件，不维护样本运行历史。GapCloser、T2T、Base Polish 的代码实现与真实工具适用边界分别说明；工具退出成功、无候选保留源不等于质量改善。Assembly 各方法及 Dedup 的方法覆盖见[实现地图](../langgraph-implementation-map.md#assembly-dedup-validation-map)。
 
+<a id="shared-run-start"></a>
+
+### 确认配置后的启动编排
+
+结构化 CLI 的 `_run` 和 TUI 的 `_freeze_and_execute` 各自调用输入准备、运行预检、冻结和 `execute_frozen_session`。调整检查顺序时要同时改两处。目标是 CLI 和 TUI 将确认后的声明交给同一个启动函数，TUI 继续负责草稿和交互。相同配置在满足各自终端条件时应得到相同的预检结论、冻结计划和阶段交付。该改动可用已有 CLI、TUI 和预检测试验收，MCP 可以后续接入。
+
 <a id="gapcloser-representative-sample-acceptance-and-noisy-read-routes"></a>
 
 ### GapCloser 代表性样本验收与含噪读段路线

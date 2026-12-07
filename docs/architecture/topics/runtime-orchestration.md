@@ -32,7 +32,7 @@ gene-agent run --manifest PATH --run-config PATH --data-dir PATH
 
 RunConfig 拥有字面 occurrence 序列。规划推荐永远不会变成校验规则，也不会静默插入或重排 Review。可复用 Review 的精确位置和生产者绑定契约见[阶段契约](../reference/stage-contracts.md)。
 
-`gene-agent tui` 是使用同一冻结发布和执行器的可选对话输入/规划入口。其他公共子命令为 `inspect`、`storage-audit`、`resume`、`review` 和 `bootstrap`。
+`gene-agent validate --manifest PATH --run-config PATH` 独立校验输入草稿并输出 JSON。正式启动时，`run` 在冻结前执行本次计划的就绪检查。`gene-agent tui` 提供可选的交互采集和规划。`rerun-assembly` 可复用已有运行的 Read QC 结果。其他公共命令包括 `inspect`、`storage-audit`、`resume`、`review` 和 `bootstrap`。
 
 `execute_frozen_session` 校验冻结控制文档，取得每会话执行锁和活动 `FrozenExecutionLease`，创建 Ledger 会话，构建小型 `TopLevelState`，把运行配置值投影到所属阶段游标，使用所得执行器拥有的 `FrozenInputBundle` 构建父图，并以 session ID 作为 LangGraph thread ID 调用。Inventory 校验和资产注册消费已经验证的内存 manifest、RunConfig、规范声明和运行所属路径，不重新打开未经校验的控制文件。该 bundle 是闭包上下文，不是图通道或 checkpoint 载荷。新进程在建图前再次校验冻结事务；这是数据契约定义的可信本地操作者模型下的运行一致性检查。公共 run 始终使用 SQLite。结构化新运行全部阶段等待为 0 时允许无 TTY；存在非零等待时必须连接真实 stdin/stdout TTY，否则失败且不发布冻结输入。TUI 是交互入口，确认草稿后仍要求 TTY；冻结后共用同一执行器。已冻结的阻塞 checkpoint 通过 `inspect`、`review`、`resume` 人工恢复，不重启自动循环。
 
@@ -42,7 +42,7 @@ RunConfig 拥有字面 occurrence 序列。规划推荐永远不会变成校验�
 
 ## 统一交互执行
 
-已接受的新运行边界有两个不同的冻结前生产者，但冻结后只有一条执行路径：
+当前两处入口分别编排预检和冻结，随后调用同一执行器。目标是在配置确认后就汇合，见[启动编排缺口](../reference/conformance.md#shared-run-start)。
 
 ```text
 结构化运行文件 -> 校验 -> freeze --+
