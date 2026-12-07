@@ -12,6 +12,13 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Protocol
 
+from app.reference.ncbi import (
+    MATCHING_TIER_RANK,
+    SpeciesReferenceEvidence,
+    busco_lineage_from_evidence,
+    discover_reference_snapshots,
+    read_species_reference,
+)
 from app.schemas.run_config import (
     BuscoRunParameters,
     RunConfig,
@@ -70,32 +77,44 @@ def resolve_busco_parameters(
     version, and provenance come exclusively from the host registry.
     """
 
+    evidence = None
+    if species_name is not None:
+        if related_species_reference_dir:
+            try:
+                evidence = read_species_reference(
+                    Path(related_species_reference_dir), species_name
+                )
+            except (OSError, TypeError, ValueError) as exc:
+                raise DatabaseResolutionError(
+                    f"NCBI reference failed integrity validation: {exc}"
+                ) from exc
+        else:
+            _, _, evidence = _select_ncbi_reference(resolver, species_name)
+    return _busco_parameters(run_config, resolver, evidence)
+
+
+def _busco_parameters(
+    run_config: RunConfig,
+    resolver: DatabaseResolver,
+    evidence: SpeciesReferenceEvidence | None,
+) -> dict[str, Any]:
     registry = _require_registry(resolver)
     request = _busco_request(run_config)
     busco_registry = getattr(registry, "busco", None)
     if busco_registry is None:
         raise DatabaseResolutionError("databases.busco is not configured")
-    logical_name: str | None = None
-    if species_name is not None:
-        from app.reference.ncbi import resolve_busco_lineage_for_species
-
-        reference_dir = related_species_reference_dir or resolve_ncbi_reference_dir(
-            resolver, species_name=species_name
-        )
+    if evidence is None:
+        logical_name = str(getattr(busco_registry, "default_lineage", "")).strip()
+    else:
         try:
-            derived_lineage = resolve_busco_lineage_for_species(
-                species_name,
-                reference_dir=reference_dir,
-                configured_lineages=set(busco_registry.lineages),
+            logical_name = busco_lineage_from_evidence(
+                evidence, set(busco_registry.lineages)
             )
-        except (OSError, TypeError, ValueError) as exc:
+        except ValueError as exc:
             raise DatabaseResolutionError(
                 "input_manifest.user_metadata.target_species cannot resolve a "
                 f"unique installed BUSCO lineage: {exc}"
             ) from exc
-        logical_name = derived_lineage
-    if logical_name is None:
-        logical_name = str(getattr(busco_registry, "default_lineage", "")).strip()
     if not logical_name:
         raise DatabaseResolutionError("BUSCO logical lineage is empty")
 
@@ -145,19 +164,18 @@ def resolve_ncbi_reference(
 ) -> tuple[str, str]:
     """Select the snapshot with the best available related-species evidence."""
 
+    name, path, _ = _select_ncbi_reference(resolver, species_name)
+    return name, path
+
+
+def _select_ncbi_reference(
+    resolver: DatabaseResolver, species_name: str | None
+) -> tuple[str, str, SpeciesReferenceEvidence]:
     registry = _require_registry(resolver)
     ncbi = getattr(registry, "ncbi", None)
     reference_root = str(getattr(ncbi, "reference_dir", "")).strip()
     if not reference_root:
         raise DatabaseResolutionError("databases.ncbi.reference_dir is empty")
-
-    from app.reference.ncbi import (
-        MATCHING_TIER_RANK,
-        build_related_species_evidence_pack,
-        discover_reference_snapshots,
-        reference_snapshot_sha256,
-        validate_reference_snapshot,
-    )
 
     root = canonical_database_path(reference_root, resolver)
     try:
@@ -167,33 +185,27 @@ def resolve_ncbi_reference(
             f"NCBI reference root failed discovery: {exc}"
         ) from exc
 
-    matches: list[tuple[int, int, str, Path]] = []
+    matches: list[tuple[int, int, str, Path, SpeciesReferenceEvidence]] = []
     failures: list[str] = []
+    expected_hashes = getattr(resolver, "ncbi_manifest_sha256s", {})
     for name, path in sorted(references.items()):
         try:
-            expected_hashes = getattr(resolver, "ncbi_manifest_sha256s", {})
-            expected_hash = (
-                expected_hashes.get(name)
+            evidence = read_species_reference(
+                path,
+                species_name,
+                expected_sha256=expected_hashes.get(name)
                 if isinstance(expected_hashes, Mapping)
-                else None
+                else None,
             )
-            if expected_hash is None:
-                validate_reference_snapshot(path)
-            elif reference_snapshot_sha256(path) != expected_hash:
-                raise ValueError(
-                    "NCBI reference snapshot changed after dependency freeze"
-                )
         except (OSError, TypeError, ValueError) as exc:
             raise DatabaseResolutionError(
                 f"NCBI reference {name!r} failed integrity validation: {exc}"
             ) from exc
 
         if species_name is None:
-            matches.append((0, 0, str(name), path))
+            matches.append((0, 0, name, path, evidence))
             continue
-        pack = build_related_species_evidence_pack(
-            str(species_name), reference_dir=path
-        )
+        pack = evidence.pack
         if pack.get("status") == "available":
             mode = str(pack.get("matching_mode") or "")
             records = pack.get("selected_records")
@@ -201,8 +213,9 @@ def resolve_ncbi_reference(
                 (
                     MATCHING_TIER_RANK.get(mode, len(MATCHING_TIER_RANK)),
                     -len(records) if isinstance(records, list) else 0,
-                    str(name),
+                    name,
                     path,
+                    evidence,
                 )
             )
         else:
@@ -217,8 +230,10 @@ def resolve_ncbi_reference(
             "or same-order evidence in the configured NCBI references; "
             f"reference results={'; '.join(failures)}"
         )
-    _rank, _record_count, name, path = min(matches)
-    return name, str(path.resolve(strict=False))
+    _rank, _record_count, name, path, evidence = min(
+        matches, key=lambda match: match[:3]
+    )
+    return name, str(path.resolve(strict=False)), evidence
 
 
 def resolve_ncbi_reference_dir(
@@ -297,12 +312,9 @@ def validate_review_databases(
 
     if "assembly_review" not in run_config.requested_stage_names():
         return {}
-    _ncbi_name, ncbi = resolve_ncbi_reference(resolver, species_name=species_name)
-    busco = resolve_busco_parameters(
-        run_config,
-        resolver,
-        species_name=species_name,
-        related_species_reference_dir=ncbi,
+    _name, ncbi, evidence = _select_ncbi_reference(resolver, species_name)
+    busco = _busco_parameters(
+        run_config, resolver, evidence if species_name is not None else None
     )
     return {
         "busco_parameters": busco,
