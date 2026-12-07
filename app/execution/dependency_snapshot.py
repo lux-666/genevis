@@ -167,12 +167,10 @@ def capture_dependency_snapshot(
 ) -> DependencySnapshot:
     """Capture resolved environments and packages from active machine config.
 
-    This reads only ``envs.yaml`` and declared package paths.  It never reads a
-    ``.env`` file and serializes only typed environment/package fields, so
-    secrets cannot enter the resulting manifest. With no explicit scope, every
-    configured stage and method is captured for compatibility. A freeze caller
-    supplies the confirmed scope; unconfigured names correctly use the frozen
-    default instead of creating a synthetic override.
+    Assembly Review also captures the identity of configured NCBI snapshots.
+    With no explicit scope, every configured stage and method is captured for
+    compatibility. A freeze caller supplies the confirmed scope. Unconfigured
+    names use the frozen default.
 
     Package filesystem outcomes are recorded for audit. Conda environment
     probes inside snapshot capture remain opt-in via ``probe_environments``;
@@ -246,7 +244,14 @@ def capture_dependency_snapshot(
                     )
                 }
             )
-        databases = resolver.databases
+        # Only Assembly Review consumes the BUSCO registry and NCBI snapshots.
+        databases = (
+            resolver.databases
+            if selected_stage_scope is None
+            or "assembly_review" in selected_stage_scope
+            or any(name.startswith("assembly_review.") for name in method_names)
+            else None
+        )
     except (FileNotFoundError, OSError, ValueError, TypeError) as exc:
         raise DependencySnapshotError(
             f"could not capture dependency configuration from {source}: {exc}"

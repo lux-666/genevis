@@ -279,7 +279,7 @@ class GraphRoutingTests(unittest.TestCase):
                 }
 
             with patch(
-                "app.graph.builder.build_gapcloser_stage",
+                "app.stages.gapcloser.builder.build_stage",
                 return_value=fail_with_skip,
             ):
                 result = build_graph(

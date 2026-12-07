@@ -24,20 +24,6 @@ from app.graph.checkpointer import (
 )
 from app.graph.routing import route_controller, route_from_current_stage
 from app.schemas.state import StateUpdate, TopLevelState
-from app.stages.assembly.builder import build_stage as build_assembly_stage
-from app.stages.assembly_dedup.builder import build_stage as build_assembly_dedup_stage
-from app.stages.assembly_review.builder import (
-    build_stage as build_assembly_review_stage,
-)
-from app.stages.base_polish.builder import build_stage as build_base_polish_stage
-from app.stages.gapcloser.builder import build_stage as build_gapcloser_stage
-from app.stages.genome_survey.builder import build_stage as build_genome_survey_stage
-from app.stages.hic_scaffolding.builder import (
-    build_stage as build_hic_scaffolding_stage,
-)
-from app.stages.inventory.builder import build_stage as build_inventory_stage
-from app.stages.read_qc.builder import build_stage as build_read_qc_stage
-from app.stages.t2t.builder import build_stage as build_t2t_stage
 from app.workflow import TERMINAL_STAGE
 
 if TYPE_CHECKING:
@@ -64,6 +50,25 @@ def build_graph(
     tests). ``backend`` and ``data_dir`` are otherwise passed to the
     factory so a CLI run can choose sqlite or memory persistence.
     """
+    from app.stages.assembly.builder import build_stage as build_assembly_stage
+    from app.stages.assembly_dedup.builder import (
+        build_stage as build_assembly_dedup_stage,
+    )
+    from app.stages.assembly_review.builder import (
+        build_stage as build_assembly_review_stage,
+    )
+    from app.stages.base_polish.builder import build_stage as build_base_polish_stage
+    from app.stages.gapcloser.builder import build_stage as build_gapcloser_stage
+    from app.stages.genome_survey.builder import (
+        build_stage as build_genome_survey_stage,
+    )
+    from app.stages.hic_scaffolding.builder import (
+        build_stage as build_hic_scaffolding_stage,
+    )
+    from app.stages.inventory.builder import build_stage as build_inventory_stage
+    from app.stages.read_qc.builder import build_stage as build_read_qc_stage
+    from app.stages.t2t.builder import build_stage as build_t2t_stage
+
     graph = StateGraph(TopLevelState)
     progress_boundary = projection_boundary or ProjectionBoundary()
 

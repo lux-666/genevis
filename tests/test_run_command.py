@@ -458,6 +458,48 @@ class AttachedProgressTests(unittest.TestCase):
         )
 
 
+class ValidateCommandTests(unittest.TestCase):
+    def test_agent_can_correct_an_input_draft_without_starting_a_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            manifest = root / "manifest.yaml"
+            config = root / "run.json"
+            config.write_text('{"requested_stages":[]}', encoding="utf-8")
+            (root / "reads.fq").write_text("@r1\nACGT\n+\n!!!!\n", encoding="utf-8")
+            argv = [
+                "validate",
+                "--manifest",
+                str(manifest),
+                "--run-config",
+                str(config),
+            ]
+            draft = {
+                "session_id": "draft",
+                "assets": [{"asset_type": "raw_long_reads", "paths": ["reads.fq"]}],
+            }
+            with (
+                patch("app.entrypoints.run._load_dotenv_without_override") as dotenv,
+                patch("app.storage.frozen_inputs.freeze_session_inputs") as freeze,
+                patch("app.entrypoints.run.execute_frozen_session") as execute,
+            ):
+                draft["assets"][0]["format"] = "fasta"
+                manifest.write_text(json.dumps(draft), encoding="utf-8")
+                code, stdout, _ = _capture_call(run_entry.main, argv)
+                self.assertEqual(code, 1)
+                self.assertIn("declared format conflicts", json.loads(stdout)["error"])
+                draft["assets"][0]["format"] = "fastq"
+                manifest.write_text(json.dumps(draft), encoding="utf-8")
+                code, stdout, _ = _capture_call(run_entry.main, argv)
+                self.assertEqual(code, 0)
+                result = json.loads(stdout)
+                self.assertTrue(result["valid"])
+                self.assertEqual(result["session_id"], "draft")
+                self.assertIn("platform unknown", result["warnings"][0])
+                dotenv.assert_not_called()
+                freeze.assert_not_called()
+                execute.assert_not_called()
+
+
 class RunHandlerTests(unittest.TestCase):
     def test_manifest_identity_owns_paths_and_sqlite_dispatch(self):
         prepared = _prepared_inputs(requested_stages=["assembly"])

@@ -171,17 +171,15 @@ def resolve_ncbi_reference(
     failures: list[str] = []
     for name, path in sorted(references.items()):
         try:
-            validate_reference_snapshot(path)
             expected_hashes = getattr(resolver, "ncbi_manifest_sha256s", {})
             expected_hash = (
                 expected_hashes.get(name)
                 if isinstance(expected_hashes, Mapping)
                 else None
             )
-            if (
-                expected_hash is not None
-                and reference_snapshot_sha256(path) != expected_hash
-            ):
+            if expected_hash is None:
+                validate_reference_snapshot(path)
+            elif reference_snapshot_sha256(path) != expected_hash:
                 raise ValueError(
                     "NCBI reference snapshot changed after dependency freeze"
                 )

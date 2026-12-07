@@ -258,7 +258,7 @@ def test_entry_rejection_records_failure_without_dispatching_stage(tmp_path):
             "s1", "t2t", "step-001-t2t", name, "skipped", reason="fixture skip"
         )
     stage = Mock(side_effect=AssertionError("consumer must not run"))
-    with patch("app.graph.builder.build_t2t_stage", return_value=stage):
+    with patch("app.stages.t2t.builder.build_stage", return_value=stage):
         graph = build_graph(backend="memory", data_dir=str(run_dir))
         result = graph.invoke(state, {"configurable": {"thread_id": "s1"}})
     assert result["supervision_state"] == "failed_terminal"

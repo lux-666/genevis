@@ -362,7 +362,7 @@ class DurableResumeTests(unittest.TestCase):
                 )
 
             with patch(
-                "app.graph.builder.build_base_polish_stage", return_value=downstream
+                "app.stages.base_polish.builder.build_stage", return_value=downstream
             ):
                 graph = _build_frozen_graph(run_dir)
                 try:

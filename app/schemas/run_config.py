@@ -556,13 +556,6 @@ class RunConfig(BaseModel):
         return self
 
     @model_validator(mode="after")
-    def _require_busco_for_assembly_review(self) -> "RunConfig":
-        # BUSCO database identity is host-owned.  An omitted review block,
-        # or an omitted BUSCO block within it, receives executor defaults at
-        # stage entry; no database path is copied into the run config.
-        return self
-
-    @model_validator(mode="after")
     def _require_local_execution_for_approved_filter(self) -> "RunConfig":
         if (
             self.read_qc

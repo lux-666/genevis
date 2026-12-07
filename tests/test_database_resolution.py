@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
+import yaml
 from pydantic import ValidationError
 
 from app.execution.database_resolution import (
@@ -540,6 +542,31 @@ def test_database_paths_are_relative_to_env_config(tmp_path: Path) -> None:
     assert resolve_ncbi_reference_dir(resolver) == str(ncbi.resolve())
 
 
+def test_qc_freeze_skips_reference_io_and_review_captures_identity(
+    tmp_path: Path,
+) -> None:
+    lineage = ensure_busco_lineage(tmp_path / "busco")
+    ncbi = tmp_path / "ncbi"
+    ncbi.mkdir()
+    _write_reference_files(ncbi)
+    config_path = tmp_path / "envs.yaml"
+    config_path.write_text(yaml.safe_dump(_config(lineage, ncbi)), encoding="utf-8")
+    with patch(
+        "app.reference.ncbi.discover_reference_snapshots",
+        side_effect=AssertionError("QC should not open the reference directory"),
+    ):
+        qc = capture_dependency_snapshot(
+            config_path=config_path, stages=["read_qc"], methods=[]
+        )
+    assert qc.databases is None
+    assert qc.ncbi_manifest_sha256s == {}
+    review = capture_dependency_snapshot(
+        config_path=config_path, stages=["assembly_review"], methods=[]
+    )
+    assert review.databases is not None
+    assert "metazoa" in review.ncbi_manifest_sha256s
+
+
 def test_frozen_ncbi_snapshot_identity_rejects_replacement(tmp_path: Path) -> None:
     lineage = ensure_busco_lineage(tmp_path / "busco")
     ncbi = tmp_path / "ncbi"
@@ -557,7 +584,12 @@ def test_frozen_ncbi_snapshot_identity_rejects_replacement(tmp_path: Path) -> No
     )
     snapshot = capture_dependency_snapshot(config_path=envs)
     frozen = FrozenDependencyResolver(snapshot)
-    assert resolve_ncbi_reference_dir(frozen) == str(ncbi.resolve())
+    with patch(
+        "app.reference.ncbi.validate_reference_snapshot",
+        wraps=validate_reference_snapshot,
+    ) as validate:
+        assert resolve_ncbi_reference_dir(frozen) == str(ncbi.resolve())
+    validate.assert_called_once_with(ncbi)
 
     changed = "accession\tchanged\n"
     (ncbi / "Metazoa.ncbi.tsv").write_text(changed, encoding="utf-8")
