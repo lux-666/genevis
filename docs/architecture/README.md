@@ -24,6 +24,8 @@
 flowchart LR
     operator["操作者"] --> run["结构化 gene-agent run"]
     operator --> tui["可选 TUI 与规划"]
+    agent["用户的 agent"] -.-> mcp["MCP（规划中）"]
+    mcp -.-> run
     run --> freeze["整次运行输入冻结"]
     tui --> freeze
     freeze --> orchestration["运行时编排"]
@@ -37,7 +39,9 @@ flowchart LR
     resume --> orchestration
 ```
 
-图中包含两个独立冻结边界：结构化公共 `run` 入口和可选 TUI 都会冻结整次运行的 manifest、运行配置和依赖快照；随后，可执行方法在 `Runner` 启动前冻结某一次精确尝试。不可混淆这两个生命周期。
+实线表示当前实现。CLI 和 TUI 已经共用整次运行的预检、冻结和执行函数，两处仍分别编排调用顺序。目标是让 TUI 确认后的配置和未来 MCP 提交的配置都交给 CLI 使用的同一个启动函数。[启动编排缺口](reference/conformance.md#shared-run-start)
+
+整次运行冻结 manifest、运行配置和依赖快照。进入具体方法后，系统在 `Runner` 启动前另行冻结这一次尝试。
 
 <a id="topic-router"></a>
 
