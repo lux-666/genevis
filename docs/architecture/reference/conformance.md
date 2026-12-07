@@ -26,7 +26,11 @@
 
 ### 确认配置后的启动编排
 
-结构化 CLI 的 `_run` 和 TUI 的 `_freeze_and_execute` 各自调用输入准备、运行预检、冻结和 `execute_frozen_session`。调整检查顺序时要同时改两处。目标是 CLI 和 TUI 将确认后的声明交给同一个启动函数，TUI 继续负责草稿和交互。相同配置在满足各自终端条件时应得到相同的预检结论、冻结计划和阶段交付。该改动可用已有 CLI、TUI 和预检测试验收，MCP 可以后续接入。
+结构化 CLI 的 `_run` 和 TUI 的 `_freeze_and_execute` 各自调用输入准备、运行预检、冻结和 `execute_frozen_session`。调整检查顺序时要同时改两处。目标是 CLI 和 TUI 将确认后的声明交给同一个启动函数，TUI 继续负责草稿和交互。相同配置在满足各自终端条件时应得到相同的预检结论、冻结计划和阶段交付。该改动可用已有 CLI、TUI 和预检测试验收。
+
+### 本机 agent 的 CLI 操作说明
+
+公共 CLI 已支持草稿校验、启动、状态查询和恢复。面向用户 agent 的操作 Skill 待补。首个验收场景复用 alpha.5 的 Assembly / Dedup 配置与已有运行记录，让 agent 校验同一份草稿、识别运行终态或阻塞原因，并在已完成的批次中定位最终采用的组装及其来源。这组操作可以直接在原运行所在主机完成。[Assembly / Dedup 验证基线](../langgraph-implementation-map.md#assembly-dedup-validation-map)
 
 <a id="gapcloser-representative-sample-acceptance-and-noisy-read-routes"></a>
 
