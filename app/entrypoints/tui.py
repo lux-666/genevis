@@ -847,10 +847,6 @@ def _freeze_and_execute(draft: Any, plan: Any) -> int:
         )
     except RunReadinessError as exc:
         print(f"error: 本次运行启动前预检失败：{exc}", file=sys.stderr)
-        print(
-            "本次选定的方法或 LLM 尚未就绪；请修正配置，必要时先运行 bootstrap。",
-            file=sys.stderr,
-        )
         return 1
     except DependencySnapshotError as exc:
         print(f"error: 无法冻结本次运行输入：{exc}", file=sys.stderr)
