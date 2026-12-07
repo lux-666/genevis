@@ -169,7 +169,7 @@ contig 模板也不预填 assembler 或 Assembly 参数：Assembly 会在 QC/sur
 
 ### 4. Start the run
 
-TUI 或外部 agent 填完草稿后，可以单独校验这两个文件。
+TUI 或同一主机上的 agent 填完草稿后，可以用本机 CLI 单独校验这两个文件。
 
 ```bash
 gene-agent validate --manifest /server/path/manifest.yaml --run-config /server/path/run_config.json
@@ -188,7 +188,7 @@ gene-agent run \
   --data-dir /server/path/data
 ```
 
-新运行需要 stdin/stdout 都连接真实 TTY。计划顺序、重复 occurrence、本地执行授权和
+结构化运行的所有评审等待均为零时可无 TTY 启动。其他等待配置要求 stdin/stdout 都连接真实 TTY。计划顺序、重复 occurrence、本地执行授权和
 gate 行为来自已验证并冻结的 RunConfig，README 不维护它们的第二份精确说明。
 
 ### 5. Inspect or recover
