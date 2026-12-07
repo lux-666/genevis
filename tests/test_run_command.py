@@ -10,6 +10,7 @@ import os
 import sqlite3
 import tempfile
 import unittest
+from importlib import import_module
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -1009,8 +1010,16 @@ class PublicRunSQLiteIntegrationTests(unittest.TestCase):
                     "app.entrypoints.run._interactive_gate_loop",
                     side_effect=_leave_blocked,
                 ),
-                patch.dict(os.environ, {"GENE_AGENT_ENVS_CONFIG": str(envs)}),
+                patch.dict(
+                    os.environ,
+                    {
+                        "GENE_AGENT_ENVS_CONFIG": str(envs),
+                        "MPLCONFIGDIR": str(root / "matplotlib"),
+                    },
+                ),
             ):
+                # A first-time font cache logs independently of the CLI under test.
+                import_module("app.stages.assembly_review.notebook")
                 code, stdout, stderr = _capture_call(
                     run_entry.main,
                     [

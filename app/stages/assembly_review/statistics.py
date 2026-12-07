@@ -34,11 +34,6 @@ from app.schemas.state import (
 from app.stages.assembly_review.method_application.support import (
     write_json_artifact as _write_json_artifact,
 )
-from app.stages.assembly_review.notebook import (
-    build_assembly_review_notebook,
-    render_statistics_figures,
-    write_notebook,
-)
 from app.stages.assembly_review.state import (
     AssemblyEvalSignalCursor,
     AssemblyReviewCursor,
@@ -210,6 +205,12 @@ def build_related_species_statistics_and_notebook(
     session_id = state["session_id"]
     figures_dir = stage_artifacts_dir(state, "assembly_review", "figures")
     work_figures_dir = stage_work_dir(state, "assembly_review", "figures")
+    from app.stages.assembly_review.notebook import (
+        build_assembly_review_notebook,
+        render_statistics_figures,
+        write_notebook,
+    )
+
     figure_sources = render_statistics_figures(
         statistics_pack,
         work_figures_dir,
