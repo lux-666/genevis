@@ -81,11 +81,15 @@ checkpoint 是恢复游标，不是工作流数据库。当前逻辑文件通过
 
 真实运行通过 `gene-agent run --manifest PATH --run-config PATH --data-dir PATH` 启动；`gene-agent tui` 是可选对话入口，两者使用同一冻结会话执行器。文件所有权、TTY、RunConfig 和冻结语义由运行数据与运行时文档定义。其他公共命令用于检查、审计、评审、恢复或 bootstrap。生产方法以 CLI 所在主机的本地子进程执行；服务器运行意味着在服务器检出目录启动同一 CLI，不存在代理内 SSH 或调度器 Runner。
 
+<a id="local-cli-agents"></a>
+
 ### 操作入口与分析交付
 
 熟练用户和批量任务直接提交 manifest 与 RunConfig。没有 Codex 等外部 agent 的服务器可以使用项目自带的 TUI 采集和确认配置。TUI 首次生成阶段计划需要配置的 LLM。已有配置文件可以直接走 CLI，分析阶段所需的模型由本次运行的推荐策略决定。[TUI 与规划](tui-and-planning.md)
 
-MCP 属于规划中的操作入口。用户的 agent 可以通过它提交配置、启动分析、查询状态和取得产物。目标是同一份确认后的输入遵循相同的预检、冻结和执行语义。[当前启动编排缺口](../reference/conformance.md#shared-run-start)
+本 alpha 采用本机 CLI + Skill。agent 与 `gene-agent` 在同一台工作站或服务器上运行，agent 通过本机 shell 调用公共命令，并以当前用户的文件权限读取输入和产物。跨主机操控和 MCP 服务均在本 alpha 范围之外。
+
+计划提供一份面向操作者的 Skill，指导 agent 从现有模板填写 manifest 和 RunConfig，用 `validate` 校验草稿，用 `run` 启动，用 `inspect --json` 读取状态，并按运行记录定位阶段产物。字段约束由 CLI 校验，方法选择和分析结果由阶段实现负责。Skill 保留用户配置的评审等待策略，遇到人工决定时呈现待选动作，根据用户决定使用既有的评审或恢复命令。[运行与评审语义](runtime-orchestration.md#public-entry-boundary)
 
 项目负责生物学计算、可复用的结构化结果和供人快速查看的基础图。以 Assembly Review 为例，项目确定近缘比较对象、计算组装指标，并将比较数据和来源写入 `related_species_statistics_pack.json`。用户可以查看 N50 分布、BUSCO 比较等基础图，也可以直接取用统计结果，自行或交给 agent 重绘、做跨运行比较或进一步分析。[Assembly Review 交付契约](../reference/stage-contracts.md#6-assembly-review)
 
