@@ -793,23 +793,15 @@ def _freeze_and_execute(draft: Any, plan: Any) -> int:
     from app.entrypoints.ask_planner import build_run_config_payload
     from app.entrypoints.run import (
         _foreground_review_available,
-        execute_frozen_session,
+        start_prepared_run,
     )
     from app.entrypoints.tui_intake import (
         materialize_manifest_draft,
         save_tui_session_draft,
     )
     from app.execution.dependency_snapshot import DependencySnapshotError
-    from app.execution.run_readiness import (
-        RunReadinessError,
-        effective_method_closure,
-        preflight_run_readiness,
-    )
-    from app.storage.frozen_inputs import (
-        FrozenInputError,
-        freeze_session_inputs,
-        prepare_session_inputs,
-    )
+    from app.execution.run_readiness import RunReadinessError
+    from app.storage.frozen_inputs import prepare_session_inputs
     from app.storage.paths import SessionPaths
 
     if not _foreground_review_available():
@@ -821,29 +813,26 @@ def _freeze_and_execute(draft: Any, plan: Any) -> int:
         return 1
 
     paths = SessionPaths(draft.data_dir, draft.session_id)
+
+    def mark_started() -> None:
+        nonlocal draft
+        draft = draft.model_copy(update={"lifecycle": "frozen"})
+        save_tui_session_draft(draft)
+        print(f"\n已冻结本次运行输入：{paths.frozen_inputs_path}")
+        draft = draft.model_copy(update={"lifecycle": "running"})
+        save_tui_session_draft(draft)
+
     try:
         prepared = prepare_session_inputs(
             manifest_draft=materialize_manifest_draft(draft),
             run_config_draft=build_run_config_payload(plan),
         )
-        effective_methods = effective_method_closure(
-            prepared.run_config,
-            selected_methods=plan.selected_methods or {},
-        )
-        from app.reference.ncbi import species_name_from_metadata
-
-        species_name = species_name_from_metadata(
-            getattr(prepared.manifest, "user_metadata", {})
-        )
-        readiness_kwargs: dict[str, Any] = {"effective_methods": effective_methods}
-        if species_name is not None:
-            readiness_kwargs["species_name"] = species_name
-        preflight_run_readiness(prepared.run_config, **readiness_kwargs)
-        freeze_session_inputs(
+        result = start_prepared_run(
             paths,
-            prepared_inputs=prepared,
+            prepared,
             parent_session_id=draft.parent_session_id,
-            selected_methods=effective_methods,
+            selected_methods=plan.selected_methods,
+            on_frozen=mark_started,
         )
     except RunReadinessError as exc:
         print(f"error: 本次运行启动前预检失败：{exc}", file=sys.stderr)
@@ -855,22 +844,10 @@ def _freeze_and_execute(draft: Any, plan: Any) -> int:
             file=sys.stderr,
         )
         return 1
-    except (FrozenInputError, OSError, ValueError) as exc:
+    except (OSError, ValueError) as exc:
         print(f"error: 无法冻结本次运行输入：{exc}", file=sys.stderr)
         return 1
 
-    draft = draft.model_copy(update={"lifecycle": "frozen"})
-    save_tui_session_draft(draft)
-    print(f"\n已冻结本次运行输入：{paths.frozen_inputs_path}")
-    draft = draft.model_copy(update={"lifecycle": "running"})
-    save_tui_session_draft(draft)
-
-    result = execute_frozen_session(
-        draft.session_id,
-        draft.data_dir,
-        checkpointer="sqlite",
-        interactive_gate=True,
-    )
     lifecycle = _lifecycle_after_execution(draft, result)
     save_tui_session_draft(draft.model_copy(update={"lifecycle": lifecycle}))
     return result

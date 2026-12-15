@@ -542,6 +542,7 @@ class RunHandlerTests(unittest.TestCase):
             {
                 "prepared_inputs": prepared,
                 "selected_methods": {},
+                "parent_session_id": None,
             },
         )
         execute.assert_called_once_with(
@@ -553,6 +554,7 @@ class RunHandlerTests(unittest.TestCase):
         readiness.assert_called_once_with(
             prepared.run_config,
             effective_methods={},
+            species_name=None,
         )
 
     def test_structured_run_reuses_canonical_closure_for_readiness_and_freeze(self):
@@ -593,6 +595,7 @@ class RunHandlerTests(unittest.TestCase):
         readiness.assert_called_once_with(
             prepared.run_config,
             effective_methods=effective,
+            species_name=None,
         )
         self.assertEqual(freeze.call_args.kwargs["selected_methods"], effective)
 

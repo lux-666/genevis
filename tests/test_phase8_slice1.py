@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 from app.control.errors import ResumeValidationError
 from app.control.resume import normalize_resume_review_request
-from app.knowledge.packs import load_knowledge_pack
+from app.knowledge.packs import load_assembly_route_knowledge
 from app.review.application import (
     ReviewApplicationIdentity,
     load_verified_review_application,
@@ -79,74 +79,33 @@ class Phase8SchemaTests(unittest.TestCase):
 
 
 class KnowledgePackTests(unittest.TestCase):
-    def test_load_route_selector_context_full(self):
-        ctx = load_knowledge_pack(
-            "route_selector",
-            strict=False,
-            include_actions=True,
-            required_files=(),
-        )
-
-        self.assertIn("hifi", ctx["allowed_actions"])
-        self.assertIn("Assembly Method and Route Advice", ctx["skill_text"])
-        self.assertNotIn("cases", ctx)
-
-    def test_load_route_selector_context_missing(self):
-        ctx = load_knowledge_pack(
-            "does_not_exist",
-            strict=False,
-            include_actions=True,
-            required_files=(),
-        )
-
-        self.assertEqual(
-            ctx,
-            {
-                "rules": {},
-                "skill": None,
-                "skill_text": None,
-                "strategies": {},
-                "allowed_actions": [],
-            },
-        )
-
     def test_load_route_selector_context_cwd_independent(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             old_cwd = os.getcwd()
             try:
                 os.chdir(tmpdir)
-                ctx = load_knowledge_pack(
-                    "route_selector",
-                    strict=False,
-                    include_actions=True,
-                    required_files=(),
-                )
+                ctx = load_assembly_route_knowledge()
             finally:
                 os.chdir(old_cwd)
 
         self.assertIn("hifi", ctx["rules"]["routes"])
+        self.assertIn("hifi", ctx["allowed_actions"])
         self.assertIn("Assembly Method and Route Advice", ctx["skill_text"])
 
-    def test_load_route_selector_context_partial(self):
+    def test_missing_route_prompt_is_a_missing_runtime_resource(self):
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir) / "assembly"
-            pack = root / "partial_pack"
+            root = Path(tmpdir)
+            pack = root / "knowledge_packs" / "assembly" / "route_selector"
             pack.mkdir(parents=True)
             (pack / "rules.yaml").write_text(
-                "allowed_actions:\n  - choose\n",
+                "allowed_actions: [hifi]\n",
                 encoding="utf-8",
             )
-            ctx = load_knowledge_pack(
-                "partial_pack",
-                root=root,
-                strict=False,
-                include_actions=True,
-                required_files=(),
-            )
-
-        self.assertEqual(ctx["allowed_actions"], ["choose"])
-        self.assertIsNone(ctx["skill_text"])
-        self.assertNotIn("cases", ctx)
+            with (
+                patch("app.knowledge.packs.descriptors_root", return_value=root),
+                self.assertRaisesRegex(FileNotFoundError, "SKILL.md"),
+            ):
+                load_assembly_route_knowledge()
 
 
 class InputProfilerTests(unittest.TestCase):

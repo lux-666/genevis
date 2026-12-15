@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import unittest
 
+from app.control.workflow_plan import workflow_steps_from_run_config
+from app.schemas.run_config import RunConfig
+from app.schemas.state import initial_state
 from app.stages.assembly_review.routing import (
     route_after_busco,
     route_after_comparison,
@@ -65,6 +68,54 @@ def stage_state(stage: str, status: str, **fields: object) -> dict:
 
 
 class RoutingFailureContractTests(unittest.TestCase):
+    def test_assembly_parameter_diagnosis_follows_the_frozen_review_target(self):
+        for stages, expected_route in (
+            (["assembly", "assembly_review"], "parameter_quality_gate"),
+            (
+                ["assembly", "assembly_dedup", "assembly_review"],
+                "related_species_sanity_check",
+            ),
+            (
+                ["assembly", "hic_scaffolding", "assembly_review"],
+                "related_species_sanity_check",
+            ),
+        ):
+            with self.subTest(stages=stages):
+                config = RunConfig.model_validate(
+                    {
+                        "requested_stages": [
+                            {
+                                "stage": stage,
+                                "allow_local_execution": stage != "hic_scaffolding",
+                            }
+                            for stage in stages
+                        ],
+                    }
+                )
+                steps = workflow_steps_from_run_config(config)
+                state = initial_state(
+                    session_id="session",
+                    input_manifest_ref="control/manifest.yaml",
+                    data_dir="/unused",
+                    workflow_steps=steps,
+                )
+                state.update(
+                    current_stage="assembly_review",
+                    workflow_step_index=len(steps) - 1,
+                    entered_workflow_step_index=len(steps) - 1,
+                    stage_outputs={
+                        "assembly": {"parameter_attempts": [{}]},
+                        "assembly_review": {
+                            "signals": [
+                                {"status": "available", "signal_name": "quast"}
+                            ],
+                        },
+                    },
+                )
+                self.assertEqual(
+                    route_after_parameter_quality_gate(state), expected_route
+                )
+
     def test_assembly_review_routes_shared_failures_to_fail(self):
         routers = (
             route_after_plan_metrics,

@@ -16,6 +16,7 @@ import re
 import shlex
 import shutil
 import sys
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
@@ -49,6 +50,7 @@ from app.schemas.state import (
 )
 from app.storage.ledger import Ledger
 from app.storage.paths import DataLayoutError, SessionPaths, locate_session_data_dir
+from app.version import __version__
 
 if TYPE_CHECKING:
     from app.review.base import ResumeReviewRequest
@@ -67,6 +69,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "'gene-agent tui' for conversational intake and planning."
         ),
     )
+    parser.add_argument("--version", action="version", version=__version__)
     subparsers = parser.add_subparsers(dest="command")
 
     run_parser = subparsers.add_parser(
@@ -328,9 +331,7 @@ def _run(args: argparse.Namespace) -> int:
     """Preflight, freeze, and execute one deterministic structured run."""
 
     from app.storage.frozen_inputs import (
-        FrozenInputError,
         FrozenInputValidationError,
-        freeze_session_inputs,
         prepare_session_inputs,
     )
 
@@ -366,40 +367,60 @@ def _run(args: argparse.Namespace) -> int:
                 file=sys.stderr,
             )
             return 1
-        from app.execution.run_readiness import (
-            effective_method_closure,
-            preflight_run_readiness,
-        )
 
-        effective_methods = effective_method_closure(prepared.run_config)
-        from app.reference.ncbi import species_name_from_metadata
+        def announce_rerun() -> None:
+            print(
+                f"Starting {paths.session_id} with read QC from {source_session}",
+                flush=True,
+            )
 
-        species_name = species_name_from_metadata(
-            getattr(prepared.manifest, "user_metadata", {})
-        )
-        readiness_kwargs: dict[str, Any] = {"effective_methods": effective_methods}
-        if species_name is not None:
-            readiness_kwargs["species_name"] = species_name
-        preflight_run_readiness(prepared.run_config, **readiness_kwargs)
-        freeze_session_inputs(
+        return start_prepared_run(
             paths,
-            prepared_inputs=prepared,
-            selected_methods=effective_methods,
-            **(
-                {"parent_session_id": source_session}
-                if source_session is not None
-                else {}
-            ),
+            prepared,
+            parent_session_id=source_session,
+            on_frozen=announce_rerun if source_session is not None else None,
         )
-    except (DataLayoutError, FrozenInputError, OSError, ValueError) as exc:
+    except (OSError, ValueError) as exc:
         print(f"error: run preflight failed: {exc}", file=sys.stderr)
         return 1
 
-    if source_session is not None:
-        print(
-            f"Starting {paths.session_id} with read QC from {source_session}",
-            flush=True,
-        )
+
+def start_prepared_run(
+    paths: SessionPaths,
+    prepared: PreparedSessionInputs,
+    *,
+    parent_session_id: str | None = None,
+    selected_methods: Mapping[str, str | Sequence[str]] | None = None,
+    on_frozen: Callable[[], None] | None = None,
+) -> int:
+    """Preflight, freeze, and execute inputs confirmed through either entrypoint."""
+    from app.execution.run_readiness import (
+        effective_method_closure,
+        preflight_run_readiness,
+    )
+    from app.reference.ncbi import species_name_from_metadata
+    from app.storage.frozen_inputs import freeze_session_inputs
+
+    effective_methods = effective_method_closure(
+        prepared.run_config, selected_methods=selected_methods
+    )
+    species_name = species_name_from_metadata(
+        getattr(prepared.manifest, "user_metadata", {})
+    )
+    preflight_run_readiness(
+        prepared.run_config,
+        effective_methods=effective_methods,
+        species_name=species_name,
+    )
+    freeze_session_inputs(
+        paths,
+        prepared_inputs=prepared,
+        selected_methods=effective_methods,
+        parent_session_id=parent_session_id,
+    )
+    if on_frozen is not None:
+        on_frozen()
+
     try:
         return execute_frozen_session(
             paths.session_id,

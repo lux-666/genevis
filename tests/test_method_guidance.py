@@ -11,10 +11,7 @@ from app.domains.assembly.constants import (
     HIFIASM_METHOD,
     HIFIASM_ONT_METHOD,
 )
-from app.domains.assembly.method_guidance import (
-    DEFAULT_GUIDANCE_PATH,
-    load_method_guidance,
-)
+from app.domains.assembly.method_guidance import load_method_guidance
 
 
 def _write_guidance(tmp_path: Path, body: str) -> Path:
@@ -26,7 +23,6 @@ def _write_guidance(tmp_path: Path, body: str) -> Path:
 def test_checked_in_guidance_loads_and_covers_mvp_areas():
     registry = load_method_guidance()
 
-    assert DEFAULT_GUIDANCE_PATH.exists()
     assert set(registry.by_id) == {
         "flye.disjointigs.coverage.v1",
         "flye.overlaps.connectivity.v1",

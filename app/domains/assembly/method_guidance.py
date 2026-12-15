@@ -15,17 +15,9 @@ from typing import Any, Final
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.configuration import descriptors_root
 from app.domains.assembly.constants import ASSEMBLY_CANDIDATES
 
-_PROJECT_ROOT = Path(__file__).resolve().parents[3]
-DEFAULT_GUIDANCE_PATH: Final = (
-    _PROJECT_ROOT
-    / "descriptors"
-    / "knowledge_packs"
-    / "assembly"
-    / "parameter_recommender"
-    / "guidance.yaml"
-)
 KNOWN_GUIDANCE_METHODS: Final = frozenset(ASSEMBLY_CANDIDATES)
 
 
@@ -87,12 +79,18 @@ class MethodGuidanceRegistry:
     by_id: Mapping[str, MethodGuidance]
 
     @classmethod
-    def load(cls, path: str | Path = DEFAULT_GUIDANCE_PATH) -> "MethodGuidanceRegistry":
+    def load(cls, path: str | Path | None = None) -> "MethodGuidanceRegistry":
         """Load and validate a guidance document."""
 
-        guidance_path = Path(path)
-        if not guidance_path.exists():
-            raise FileNotFoundError(f"Method guidance not found: {guidance_path}")
+        guidance_path = (
+            Path(path)
+            if path is not None
+            else descriptors_root()
+            / "knowledge_packs"
+            / "assembly"
+            / "parameter_recommender"
+            / "guidance.yaml"
+        )
         raw: Any = yaml.safe_load(guidance_path.read_text(encoding="utf-8")) or {}
         document = _GuidanceDocument.model_validate(raw)
         records = tuple(
@@ -128,9 +126,7 @@ class MethodGuidanceRegistry:
             raise ValueError(f"Unknown guidance_id: {guidance_id}") from exc
 
 
-def load_method_guidance(
-    path: str | Path = DEFAULT_GUIDANCE_PATH,
-) -> MethodGuidanceRegistry:
+def load_method_guidance(path: str | Path | None = None) -> MethodGuidanceRegistry:
     """Load the structured method-guidance registry."""
 
     return MethodGuidanceRegistry.load(path)

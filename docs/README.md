@@ -50,7 +50,10 @@ docs/README.md
 | 事项 | 权威来源 |
 |---|---|
 | 文档政策与变更控制 | [`architecture/reference/governance.md`](architecture/reference/governance.md) |
-| 架构契约与当前实现状态 | [`architecture/README.md`](architecture/README.md) |
+| 子系统如何配合，去哪里读设计 | [架构地图与专题导航](architecture/README.md#topic-router) |
+| 某个字段、阶段或生命周期的精确约定 | [参考契约注册表](architecture/README.md#reference-registry) |
+| 当前已实现哪些能力、可复用哪些组件 | [实现地图与阶段总表](architecture/langgraph-implementation-map.md#stage-capabilities) |
+| 哪些能力尚待验证、怎样验收 | [架构一致性与关闭条件](architecture/reference/conformance.md#open-gaps) |
 | Python 依赖 | [`../pyproject.toml`](../pyproject.toml) |
 | 公共 CLI | [`../app/entrypoints/run.py`](../app/entrypoints/run.py) |
 | 阶段注册 | [`../app/workflow.py`](../app/workflow.py) |

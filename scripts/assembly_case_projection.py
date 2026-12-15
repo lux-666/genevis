@@ -1,4 +1,4 @@
-"""Explicit v5 graph selections to cases; no inferred stages or graph edges."""
+"""Maintenance tool that projects explicit v5 graph selections into Assembly cases."""
 
 from __future__ import annotations
 

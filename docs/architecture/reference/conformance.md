@@ -22,15 +22,20 @@
 
 阶段工具、已实现能力与待实现设计集中维护在[阶段总表](../langgraph-implementation-map.md#stage-capabilities)。本页记录具体的能力缺口及关闭条件，不维护样本运行历史。GapCloser、T2T、Base Polish 的代码实现与真实工具适用边界分别说明；工具退出成功、无候选保留源不等于质量改善。Assembly 各方法及 Dedup 的方法覆盖见[实现地图](../langgraph-implementation-map.md#assembly-dedup-validation-map)。
 
-<a id="shared-run-start"></a>
+### 本机 CLI 的只读规划与机器响应
 
-### 确认配置后的启动编排
+a6 已分发 CLI、操作 Skill 和模板，已具备草稿校验、共享启动与状态查询。下一版先验收[规划输入与候选探测](../topics/tui-and-planning.md#readonly-plan)和[版本化响应](data-contract.md#cli-plan-response)，随后让同版本 Skill 调用通过验收的接口。仓库内的现有操作说明及安装包示例应只使用该版本实际提供的命令。
 
-结构化 CLI 的 `_run` 和 TUI 的 `_freeze_and_execute` 各自调用输入准备、运行预检、冻结和 `execute_frozen_session`。调整检查顺序时要同时改两处。目标是 CLI 和 TUI 将确认后的声明交给同一个启动函数，TUI 继续负责草稿和交互。相同配置在满足各自终端条件时应得到相同的预检结论、冻结计划和阶段交付。该改动可用已有 CLI、TUI 和预检测试验收。
+| 验收场景 | 可观察结果 |
+|---|---|
+| 原始 HiFi 到 `assembly_dedup` | Read QC → 按基因组大小先验决定是否需要 Genome Survey → Assembly → Dedup。最后一步是指定终点，组装方法待上游证据确认。 |
+| 已有组装 FASTA 到同一终点 | 注册外部组装，沿兼容路线进入 Dedup，输出保留外部来源；不重跑 Assembly。 |
+| 目录包含原始 reads 和已有组装，两者均可作为起点 | 返回 `clarification_required`，agent 询问采用哪个起点。确认前没有启动记录。 |
+| 一个兼容候选在目标 Conda 环境中无法执行 | 即使 shell 能定位工具文件，也报告对应候选不可用并说明环境原因；展示其余候选。必要阶段全部可行候选均不可用时返回 `blocked`。 |
 
-### 本机 agent 的 CLI 操作说明
+CLI 契约测试从 stdout 解析单个 JSON 并校验 schema、状态与退出码，包含无效 manifest、探测失败和只读路径。校验与规划均不冻结会话或处理样本。让环境在规划成功后发生变化，验证正式启动仍在冻结前发现错误。帮助示例使用实际 parser 验证。
 
-公共 CLI 已支持草稿校验、启动、状态查询和恢复。面向用户 agent 的操作 Skill 待补。首个验收场景复用 alpha.5 的 Assembly / Dedup 配置与已有运行记录，让 agent 校验同一份草稿、识别运行终态或阻塞原因，并在已完成的批次中定位最终采用的组装及其来源。这组操作可以直接在原运行所在主机完成。[Assembly / Dedup 验证基线](../langgraph-implementation-map.md#assembly-dedup-validation-map)
+独立分发验收在检出目录外运行已安装的 wheel 与匹配的 Skill。让 Codex 分别处理上表前三种用户请求，记录调用轨迹、澄清问题、是否遵守授权与评审等待策略，以及运行后是否从持久记录定位所采用的 FASTA 和来源。已有 alpha.5 Assembly / Dedup 批次可用于结果核对，沿用 a6 的安装与 CLI 验收。[方法验证基线](../langgraph-implementation-map.md#assembly-dedup-validation-map) · [分发验收](../../deployment/README.md)
 
 <a id="gapcloser-representative-sample-acceptance-and-noisy-read-routes"></a>
 
@@ -78,6 +83,32 @@ GapCloser 通过 `gapcloser.route` 选择 `hifi_no_error_correction`（PacBio Hi
 - 当前证据：`app/knowledge/assembly_cases.py`、`tests/test_assembly_case_consumption.py` 及 Git 忽略的本地 `descriptors/knowledge_packs/assembly/cases/`。
 - 契约所有者：[Assembly 案例消费](casepack.md)。
 - 关闭条件：为已交付案例补齐经来源核验的状态绑定，验证软件包和实际外部工具检索在方法与参数请求中的表现，再将推荐结果与软件测试分开测量。案例库维护以案例文件本身为准。
+
+<a id="assembly-parameter-evaluation"></a>
+
+### Assembly 参数推荐的真实效果与配对消融
+
+现有基线可以验证空 L2 参数的冻结与执行。推荐对真实样本的增量收益仍待验证。按下表收集证据，作业终态、冻结命令和测量结果保存在各自的运行产物中。[参数顾问契约](recommendation-policy.md#parameter-advisor)
+
+| 核查 | 完成条件 |
+|---|---|
+| Hifiasm 参数是否生效 | 记录实际执行节点的版本与二进制哈希，用冻结命令核对 HiFi、ONT 的组装路径。对 `--low-het` 分别核查参数解析与算法使用位置。单参数开关对照须隔离缓存，比较主产物。 |
+| 三个 ONT 样本的有效覆盖度 | 对白符跳虫、辐射小鬼伞和黑腹果蝇各自实际进入组装的 FASTQ，固定剪切、质量过滤条件，一次扫描统计 1、5、10 kb 下的保留 reads、碱基数与相对 1 kb 的碱基保留率。用保留碱基数除以有来源的单倍体基因组大小估算覆盖度，单独核实果蝇运行所用 54.8 Mb 先验。 |
+| 六组实验的参数消融 | 完成三物种各一组 HiFi 和 ONT 实验并核对终态、QUAST/BUSCO 和候选产物。每组配对运行 `assembly.parameter_advisor = deterministic_baseline`，固定实际组装器、输入、先验、线程、工具与评估版本。逐对报告质量差值和成本。 |
+
+若配对结果出现可诊断的差异，再检验[Assembly 内部迭代](../topics/review-and-resume.md#assembly-quality-retry)。规则搜索与 LLM 从同一首轮候选开始，使用相同证据、可调参数范围、候选和失败重试额度、线程及核时上限。双方均可提前停止。共享首轮给双方记同样的成本。实验按分配核数乘实际运行时长统计组装、失败恢复和评估成本，启动前检查余量并按剩余时间限制本机子进程。记录墙钟时间、决策理由、预期和实测差值、最终采纳及总核时。保留首轮且达到质量目标也算有效决策。
+
+### Assembly 内部迭代的实现验收
+
+现有 Assembly 只有执行失败重试。实现[候选与失败重试预算](stage-contracts.md#assembly-attempt-budget)时，复用 `app/stages/assembly/parameters/workflow.py` 的尝试链、`app/stages/quast.py` 的报告校验和 `app/llm/transaction.py` 的响应恢复。参考 `tests/test_dedup_recommendation_loop.py` 验证历史候选与审批，重点补齐下列场景。
+
+| 场景 | 验收结果 |
+|---|---|
+| 单轮与多轮 | 旧配置与显式单轮的执行、失败恢复及依赖一致。多轮可在无参考 FASTA、无外部 Review 的计划中运行，选定方法和输入保持一致。 |
+| 提前停止、参数重复、候选额度耗尽 | 仅继续时调用参数顾问。每轮只产生一份采纳或重跑请求。核对有效参数去重、跨轮共享的失败重试额度及历史候选交付。 |
+| 人工、零等待与倒计时 | 分别验证人工确认、自动执行有效决定、人工接管及超时行为。零等待仍调用 Reviewer。 |
+| 模型失败与恢复 | 两次模型调用分别注入失败，零等待也须暂停。恢复仅重试失败调用。审批或执行已完成时回放证据，核对启动次数、额度和最终交付。 |
+| 工具异常与产物保留 | 组装失败、QUAST 预检后损坏、报告无效分别验证。核对评估独立重试、缺测标记、历史候选哈希及日志。外部 Review 只复用与目标及评估条件匹配的完整报告。 |
 
 <a id="dedup-advisor-real-tool-acceptance"></a>
 

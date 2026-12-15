@@ -24,10 +24,11 @@
 flowchart LR
     operator["操作者"] --> run["结构化 gene-agent run"]
     operator --> tui["可选 TUI 与规划"]
-    skill["本机 CLI 操作 Skill（规划中）"] -.-> agent["同一主机上的用户 agent"]
+    skill["本机 CLI 操作 Skill"] -.-> agent["同一主机上的用户 agent"]
     agent --> run
-    run --> freeze["整次运行输入冻结"]
-    tui --> freeze
+    run --> start["共享运行启动"]
+    tui --> start
+    start --> freeze["整次运行输入冻结"]
     freeze --> orchestration["运行时编排"]
     orchestration --> stage["编译后的阶段子图"]
     stage --> execution["方法执行"]
@@ -39,7 +40,7 @@ flowchart LR
     resume --> orchestration
 ```
 
-本机 agent 通过 shell 调用与操作者相同的 CLI。虚线表示计划提供给 agent 的操作说明。CLI 和 TUI 已经共用预检、冻结和执行函数，目标是把两处的调用顺序也收进同一个启动函数。[操作入口与分析交付](topics/system-map.md#local-cli-agents) · [启动编排缺口](reference/conformance.md#shared-run-start)
+本机 agent 依据操作 Skill，通过 shell 调用与操作者相同的 CLI。CLI 和 TUI 将确认且校验后的配置交给同一个启动函数。[操作入口与分析交付](topics/system-map.md#local-cli-agents) · [统一交互执行](topics/runtime-orchestration.md#unified-interactive-execution)
 
 整次运行冻结 manifest、运行配置和依赖快照。进入具体方法后，系统在 `Runner` 启动前另行冻结这一次尝试。
 
@@ -50,11 +51,12 @@ flowchart LR
 | 问题 | 入口 | 按需继续 |
 |---|---|---|
 | 整个系统是什么？ | [`topics/system-map.md`](topics/system-map.md) | 该页链接的运行时、数据与阶段契约 |
+| 目录和目标如何变成阶段草稿？ | [本机 agent 与 Skill](topics/system-map.md#local-cli-agents) | [只读规划（规划中）](topics/tui-and-planning.md#readonly-plan)、[机器响应契约](reference/data-contract.md#cli-plan-response) |
 | 结构化文件或 TUI 请求如何成为一次运行？ | [`topics/tui-and-planning.md`](topics/tui-and-planning.md) | [`topics/runtime-orchestration.md`](topics/runtime-orchestration.md)、冻结数据契约 |
 | 父图如何路由？ | [`topics/runtime-orchestration.md`](topics/runtime-orchestration.md) | 阶段契约与评审/恢复 |
 | 命令如何冻结、执行和收集？ | [`topics/execution.md`](topics/execution.md) | 执行生命周期与执行证据 |
 | 每种事实存放在哪里？ | [`topics/data-and-storage.md`](topics/data-and-storage.md) | 数据、资源与证据契约 |
-| 人工关卡如何安全恢复？ | [`topics/review-and-resume.md`](topics/review-and-resume.md) | 数据契约与运行时编排 |
+| 评审如何采纳候选、恢复或提出重试？ | [评审与恢复](topics/review-and-resume.md) | [Assembly 内部迭代（规划中）](topics/review-and-resume.md#assembly-quality-retry) |
 | 方法参数如何提出并获批？ | [`topics/parameter-recommendation.md`](topics/parameter-recommendation.md) | 参数与执行契约 |
 | bootstrap 负责什么？ | [`topics/bootstrap.md`](topics/bootstrap.md) | 描述符与治理契约 |
 | AutoHiC 路径有什么不同？ | [`topics/autohic.md`](topics/autohic.md) | 参数、执行与资源契约 |

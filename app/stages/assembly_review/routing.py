@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import Literal
 
+from app.control.workflow_plan import current_workflow_step, workflow_step_by_id
 from app.schemas.state import TopLevelState
 from app.stages.assembly_review.state import (
     AssemblyReviewCursor,
@@ -85,15 +86,20 @@ def route_after_parameter_quality_gate(state: TopLevelState) -> QualityGateRoute
     if is_terminal_failure(ar_out.get("status")):
         return "fail"
     assembly_out = (state.get("stage_outputs") or {}).get("assembly") or {}
-    if assembly_out.get("parameter_attempts"):
-        if ar_out.get("parameter_quality_checked"):
-            return "related_species_sanity_check"
-        # Only enter quality gate if metrics are available (not pending/unconfigured)
-        if _has_available_review_metrics(ar_out):
-            return "parameter_quality_gate"
-        # Pending/unconfigured metrics -> skip gate, continue to human review
+    if (
+        ar_out.get("parameter_quality_checked")
+        or not assembly_out.get("parameter_attempts")
+        or not _has_available_review_metrics(ar_out)
+    ):
         return "related_species_sanity_check"
-    return "related_species_sanity_check"
+    step = current_workflow_step(state)
+    target = step.get("review_target") if step is not None else None
+    if target is None:
+        return "related_species_sanity_check"
+    producer = workflow_step_by_id(state, target["producer_step_id"])
+    if producer["stage"] != "assembly":
+        return "related_species_sanity_check"
+    return "parameter_quality_gate"
 
 
 def route_from_evaluation(state: TopLevelState) -> EvaluationRoute:

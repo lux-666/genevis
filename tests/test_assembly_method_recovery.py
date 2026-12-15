@@ -244,9 +244,11 @@ def test_response_replay_uses_frozen_contract_and_published_winner(
         "app.stages.assembly.nodes._route_selector_payload",
         lambda *args, **kwargs: pytest.fail("must reuse published model request"),
     )
-    result = _recommend_route_with_decision_boundary(
-        state, {}, {"allowed_actions": ["ont"], "skill_text": "new skill"}
+    monkeypatch.setattr(
+        "app.stages.assembly.nodes.load_assembly_route_knowledge",
+        lambda: pytest.fail("must reuse published route rules and system prompt"),
     )
+    result = _recommend_route_with_decision_boundary(state, {})
     if mismatch:
         assert result["source"] == "llm_unavailable"
         assert "binding mismatch" in result["uncertainty_notes"][0]
@@ -269,7 +271,7 @@ def test_corrupt_request_blocks_new_retrieval_and_model_call(tmp_path, monkeypat
         "app.stages.assembly.nodes.make_assembly_decision",
         lambda *args, **kwargs: pytest.fail("must not call model after corruption"),
     )
-    result = _recommend_route_with_decision_boundary(state, {}, {})
+    result = _recommend_route_with_decision_boundary(state, {})
     assert result["source"] == "llm_unavailable"
     assert "recovery failed" in result["uncertainty_notes"][0]
 
@@ -324,7 +326,7 @@ def test_empty_response_is_persisted_and_replayed_without_another_model_call(
 
     model = EmptyModel()
     monkeypatch.setattr("app.stages.assembly.decision.build_chat_model", lambda: model)
-    first = _recommend_route_with_decision_boundary(state, {}, {})
+    first = _recommend_route_with_decision_boundary(state, {})
     assert first["source"] == "llm_unavailable"
     assert first["model_response_ref"] is not None
     recovered = _recover_assembly_method_artifact(
@@ -342,7 +344,7 @@ def test_empty_response_is_persisted_and_replayed_without_another_model_call(
     persisted = response_path.read_bytes()
 
     # Re-enter with the unchanged checkpoint, without applying the first result.
-    replay = _recommend_route_with_decision_boundary(state, {}, {})
+    replay = _recommend_route_with_decision_boundary(state, {})
 
     assert model.calls == 1
     assert replay == first

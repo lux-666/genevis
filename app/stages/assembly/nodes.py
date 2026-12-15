@@ -56,7 +56,7 @@ from app.execution.parameter_attempts import (
     ParameterAttemptStateError,
     current_parameter_attempt,
 )
-from app.knowledge.packs import load_knowledge_pack
+from app.knowledge.packs import load_assembly_route_knowledge
 from app.llm.json_response import model_response_record
 from app.review.application import (
     ForegroundReviewMetadataV1,
@@ -722,18 +722,10 @@ def infer_input_profile(state: TopLevelState) -> StateUpdate:
             },
         )
 
-    ctx = load_knowledge_pack(
-        "route_selector",
-        strict=False,
-        include_actions=True,
-        required_files=(),
-    )
     if policy == "deterministic_baseline":
         recommendation = _deterministic_method_recommendation(assembly_out)
     elif _assembly_method_candidates(assembly_out):
-        recommendation = _recommend_route_with_decision_boundary(
-            state, assembly_out, ctx
-        )
+        recommendation = _recommend_route_with_decision_boundary(state, assembly_out)
     else:
         recommendation = _unavailable_route_recommendation(
             "no descriptor-backed Assembly method is compatible with observed inputs"
@@ -2087,7 +2079,6 @@ def _build_input_profile(
 def _recommend_route_with_decision_boundary(
     state: TopLevelState,
     assembly_out: AssemblyStageCursor,
-    ctx: dict[str, Any],
 ) -> RouteRecommendation:
     retrieval_audit: dict[str, Any] = {}
     try:
@@ -2121,6 +2112,7 @@ def _recommend_route_with_decision_boundary(
             ):
                 raise ValueError("recorded method request binding mismatch")
         else:
+            ctx = load_assembly_route_knowledge()
             prompt_payload = _route_selector_payload(
                 state, assembly_out, ctx, audit=retrieval_audit
             )
