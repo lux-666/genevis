@@ -174,6 +174,24 @@ NextDenovo 的 NextGraph `-a` 是输出格式，L0 固定为 `1`（FASTA），�
 
 缺必需参数、读段不兼容、执行失败、缺预期输出均为明确失败，不是规划成功。未授权本地执行不是成功 Assembly 规划：除非另有明确定义复用路径能交付已物化且契约有效候选，否则无交付失败，所选方法 `skipped`。仅 planned candidate 包不能支撑 `stage_completed`。
 
+<a id="assembly-attempt-budget"></a>
+
+### Assembly 内部迭代与预算（规划中）
+
+两个拟议字段由每个 Assembly 步骤独立冻结。当前公开 RunConfig 尚未接受这两个字段。参数顾问的[确定性基线](recommendation-policy.md#parameter-advisor)仍限初始单轮。以下迭代规则适用于参数顾问模式。
+
+| 字段 | 默认值 | 计数范围 |
+|---|---|---|
+| `assembly.max_attempts` | 1 | 成功生成的有效组装候选数，含首轮。每次成功交付一个候选包计一次，包中的多个文件或单倍型合计一次。 |
+| `assembly.max_execution_retries` | 1 | 组装执行失败后允许追加的启动次数，整个步骤共享，获得新候选后不重置。 |
+
+每次新的质量尝试最多启动一次组装，失败后再启动须消耗失败重试额度。组装器启动总数最多为两项之和。例如上限分别为 3 和 1 时，首轮失败、重试成功后还有两个候选名额，失败重试额度已用完。仅预检、模型调用、审批、QUAST 和已完成执行的回放均不占组装额度。复用 `ParameterAttempt`、冻结执行记录和 Ledger 核算。现有 `attempt_started` 写在 Runner 调用前，单凭该事件无法证明进程已经启动。启动状态不明时先核实执行证据，避免恢复后重复运行。
+
+- **单轮。** 首个有效候选直接交付。保持现有失败恢复，不增加内部 QUAST 依赖、质量模型调用或采纳门。
+- **多轮。** 仅在候选上限大于 1 时启用。沿用确认的组装器、输入和资源，在本机或当前计算节点顺序执行。只调整该方法的参数，允许提前结束。更换组装器由操作者或外部 agent 在新会话中选择，可[复用已完成的 QC](../../user_guide/run-and-recovery.md#从已完成的-qc-开新组装会话)。
+- **评估。** 启动前检查 QUAST，执行前复检。每个成功候选评估一次主 FASTA，支持无参考模式，可结合已有 QC、Survey 和物种先验。内部循环无需 BUSCO、NCBI 快照或独立 Review。QUAST 升级本身不阻止继续，记录可获得的版本信息并校验报告。外部 Review 的评估对象、参考、参数、工具版本与报告要求均匹配且证据可验证时，可复用结果。条件不满足时按该阶段正常评估。
+- **交付。** 各次组装和评估隔离目录与输出前缀。保留历史有效候选、评估报告及失败日志。下游只消费最终采纳的候选，失败与缺测分别记录。[模型分工、审批与恢复](../topics/review-and-resume.md#assembly-quality-retry)
+
 ## 5. Assembly Dedup
 
 目的：保留原始组装候选，同时创建保守去冗余证据。
@@ -250,7 +268,7 @@ NCBI 比较证据和统计验证解析精确相同的快照字节。依赖冻结
 
 BUSCO 重复、大小膨胀、异常深度、证据缺失/不一致等信号保留在评估报告中。非零等待仍按既有 LLM resolver 资格决定是否自动建议；零等待按[等待模式矩阵](../topics/review-and-resume.md#foreground-review-policy)采用当前有效交付，不以这些质量信号终止流程。工具执行失败或报告格式损坏仍报错。
 
-Review 的内部参数质量诊断按字段名确定 BUSCO 单位：`busco_complete_percent`、`busco_duplicate_percent` 为百分数，`busco_complete_ratio`、`busco_duplicate_ratio` 为比例。原生 `complete_percent`、`duplicated_percent` 投影到显式百分数字段。较早的无后缀 `busco_complete`、`busco_duplicate` 也按原生百分数解释，不按数值大小猜单位；同时存在时依次采用显式百分数、显式比例、无后缀字段。诊断仅写当前 Review，不改写原始指标、Assembly 尝试或候选序列。
+Review 的 Assembly 参数质量诊断要求冻结评审目标由 Assembly 直接交付，且具备该次运行的参数尝试及可用评估指标。Dedup、Hi-C 和其他阶段产物仍走正常评审。诊断按字段名确定 BUSCO 单位：`busco_complete_percent`、`busco_duplicate_percent` 为百分数，`busco_complete_ratio`、`busco_duplicate_ratio` 为比例。原生 `complete_percent`、`duplicated_percent` 投影到显式百分数字段。较早的无后缀 `busco_complete`、`busco_duplicate` 也按原生百分数解释，不按数值大小猜单位；同时存在时依次采用显式百分数、显式比例、无后缀字段。诊断仅写当前 Review，不改写原始指标、Assembly 尝试或候选序列。
 
 ## 7. Hi-C Scaffolding
 

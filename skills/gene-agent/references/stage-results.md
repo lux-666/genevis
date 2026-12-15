@@ -1,0 +1,28 @@
+# Finding stage results
+
+1. Run `gene-agent inspect --session-id SESSION --data-dir DATA_ROOT --json`. Read `supervision_state`, `workflow_progress`, and the current review or error if reported. For the final delivered FASTA, use `final_assembly.primary_output_path` and report its `stage`, `workflow_step_id`, and `delivery_mode`. If `final_assembly` is null, report the available state and evidence.
+2. For a specific stage result, use the step ID from the reported status or the frozen plan in `DATA_ROOT/runs/SESSION/control/run_config.json`. Look in `DATA_ROOT/runs/SESSION/artifacts/index.jsonl` for entries for that step under `artifacts/steps/<workflow_step_id>/<stage>/`. Match the registered `artifact_type` and resolve its `path_ref` from the run root. Use the index for a full lookup even if the inspect summary already lists some recent artifacts. The step ID distinguishes repeated stages.
+3. For a result with multiple candidates, distinguish attempts from the delivered output. Follow the candidate and output references in the final delivery or the occurrence's `resource_delivered` event in `ledger/events.jsonl`. A `reused` delivery retained an existing assembly. A newer candidate file alone does not establish adoption.
+
+## Assembly case evidence
+
+For each Assembly step, report the configured `assembly.case_source` from the frozen RunConfig. Check `knowledge_evidence.cases` separately in `method_model_request.json` for method selection and in each parameter attempt's `basis_snapshot.json`. Report the counts per decision. For the method prompt, the projected cases are under `prompt_payload.knowledge_evidence.cases`. Distinguish a missing record or a baseline from an advisor record with zero matches. A configured path alone cannot establish what reached a recommendation. A retry can retrieve different cases, while recovery of the same request reuses its recorded evidence.
+
+## What to look for by stage
+
+Available outputs depend on the methods actually run and the decisions recorded for that step.
+
+| Stage | Common results to look for |
+| --- | --- |
+| `inventory` | Registered sample assets and input identities. |
+| `read_qc` | Long-read summary (`read_qc.long_read_summary`), aggregate SeqKit TSV, approved filter outputs, and fastp reports when those methods ran. |
+| `genome_survey` | k-mer histogram (`genome_survey.kmer_hist`) and GenomeScope2 model summary (`genome_survey.model_summary`). |
+| `assembly` | Draft FASTA (`assembly.draft_assembly`), candidate bundle, and native outputs such as GFA where supported. |
+| `assembly_dedup` | Candidate FASTAs and executed candidate bundles. Advisor runs can include QUAST comparisons. Check the delivery to see whether a candidate was adopted or the source retained. |
+| `assembly_review` | Candidate comparison, QUAST/BUSCO summaries, `related_species_statistics_pack.json`, and available figures with types starting `assembly_review.figure.`. Use the statistics JSON for downstream plotting. |
+| `hic_scaffolding` | Scaffold FASTA, review bundle, and available contact map and QC products. |
+| `gapcloser` | Candidate FASTA and gap-fill details or a recorded decision to retain the source. |
+| `t2t` | Candidate assembly, reconstruction or end-support evidence, and validation tables where produced. |
+| `base_polish` | Polished candidate FASTA and paired source/candidate alignment evidence where produced. |
+
+Stage products are published under `artifacts/`. `work/` holds temporary tool files, and `reports/` contains operator views. When citing results, give the registered path and describe whether it was a candidate, a comparison, or the delivered result.

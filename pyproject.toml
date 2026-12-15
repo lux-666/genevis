@@ -80,7 +80,16 @@ packages = ["app"]
 path = "app/version.py"
 
 [tool.hatch.build.targets.wheel.force-include]
-"descriptors" = "app/_descriptors"
+"descriptors/registry.yaml" = "app/_descriptors/registry.yaml"
+"descriptors/methods" = "app/_descriptors/methods"
+"descriptors/packages" = "app/_descriptors/packages"
+"descriptors/knowledge_packs/assembly/methods" = "app/_descriptors/knowledge_packs/assembly/methods"
+"descriptors/knowledge_packs/assembly/route_selector/rules.yaml" = "app/_descriptors/knowledge_packs/assembly/route_selector/rules.yaml"
+"descriptors/knowledge_packs/assembly/route_selector/SKILL.md" = "app/_descriptors/knowledge_packs/assembly/route_selector/SKILL.md"
+"descriptors/knowledge_packs/assembly/parameter_recommender/guidance.yaml" = "app/_descriptors/knowledge_packs/assembly/parameter_recommender/guidance.yaml"
+"descriptors/knowledge_packs/hic_scaffolding/methods" = "app/_descriptors/knowledge_packs/hic_scaffolding/methods"
+"descriptors/knowledge_packs/t2t/methods" = "app/_descriptors/knowledge_packs/t2t/methods"
+"docs/examples/envs.yaml.example" = "app/_descriptors/envs.yaml.example"
 
 [tool.pytest.ini_options]
 addopts = "-m 'not real_tool'"

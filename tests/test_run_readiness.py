@@ -112,6 +112,26 @@ def test_pyspoa_required_when_local_t2t_is_requested(tmp_path, monkeypatch) -> N
         preflight_run_readiness(local, effective_methods={}, config_path=envs)
 
 
+def test_assembly_guidance_is_checked_only_for_assembly(tmp_path: Path) -> None:
+    envs = ensure_test_host_envs(tmp_path)
+    assembly = RunConfig.model_validate(
+        {"requested_stages": [{"stage": "assembly", "allow_local_execution": True}]}
+    )
+    inventory = RunConfig.model_validate({"requested_stages": []})
+    with patch(
+        "app.domains.assembly.method_guidance.load_method_guidance",
+        side_effect=FileNotFoundError("guidance.yaml"),
+    ) as load_guidance:
+        assert (
+            preflight_run_readiness(inventory, effective_methods={}, config_path=envs)
+            == []
+        )
+        load_guidance.assert_not_called()
+        with pytest.raises(RunReadinessError, match="guidance.yaml"):
+            preflight_run_readiness(assembly, effective_methods={}, config_path=envs)
+        load_guidance.assert_called_once_with()
+
+
 def test_llm_probe_requires_the_structured_response_contract() -> None:
     model = SimpleNamespace(
         invoke=lambda _messages: SimpleNamespace(content='{"ready":true}')

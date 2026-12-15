@@ -616,7 +616,7 @@ class TuiWorkflowTests(unittest.TestCase):
             self.assertTrue(paths.frozen_inputs_path.is_file())
             execute.assert_called_once_with(
                 "s1",
-                draft.data_dir,
+                paths.data_root,
                 checkpointer="sqlite",
                 interactive_gate=True,
             )
@@ -708,6 +708,7 @@ class TuiWorkflowTests(unittest.TestCase):
             readiness.assert_called_once_with(
                 run_config,
                 effective_methods=effective,
+                species_name=None,
             )
             self.assertEqual(freeze.call_args.kwargs["selected_methods"], effective)
 

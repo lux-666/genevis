@@ -32,7 +32,16 @@ gene-agent run --manifest PATH --run-config PATH --data-dir PATH
 
 RunConfig 拥有字面 occurrence 序列。规划推荐永远不会变成校验规则，也不会静默插入或重排 Review。可复用 Review 的精确位置和生产者绑定契约见[阶段契约](../reference/stage-contracts.md)。
 
-`gene-agent validate --manifest PATH --run-config PATH` 独立校验输入草稿并输出 JSON。正式启动时，`run` 在冻结前执行本次计划的就绪检查。`gene-agent tui` 提供可选的交互采集和规划。`rerun-assembly` 可复用已有运行的 Read QC 结果。其他公共命令包括 `inspect`、`storage-audit`、`resume`、`review` 和 `bootstrap`。
+| 用户要完成的事 | 公共入口与副作用 |
+|---|---|
+| 配置机器、校验草稿 | `bootstrap` 可初始化或更新机器映射并探测已配置的方法。`validate --manifest PATH --run-config PATH` 只读校验草稿和声明的输入，默认输出 JSON。 |
+| 根据材料和终点规划 | **规划中**的 `plan` 返回有序阶段、候选方法和待决事项。允许只读环境探测，整个过程不创建会话或运行生物学工具处理样本。[规划契约](tui-and-planning.md#readonly-plan) |
+| 启动或继续分析 | `run` 启动前调用内部 `preflight_run_readiness`，通过后冻结并执行。`tui` 提供可选的交互采集和确认。`rerun-assembly` 可用已完成的 Read QC 结果启动新运行。`review` 和 `resume` 按已有门禁处理决策。 |
+| 查询状态、证据和产物 | `inspect --json` 是已有的机器读取入口。日志使用执行证据中的引用，存储核验使用 `storage-audit`。[执行证据](../reference/execution-evidence.md) |
+
+详细的运行就绪检查由正式启动负责。无论是否已规划或校验草稿，`run` 都按本次配置重新检查工具、依赖和必需的模型。独立 `preflight` 子命令及 `validate --check-host`、`--check-runtime` 均不列入本轮公共接口。
+
+**下一版机器接口约定。** 全局 `--help` 列出已安装版本的公共操作，各子命令的帮助说明必需输入、返回内容、退出码、交互条件、副作用和可照用的例子。机器操作以 `--json` 请求稳定响应，保留现有 `validate` 的默认 JSON 和 `inspect --json` 的已有字段。机器模式的 stdout 只写一个 JSON 对象，进度与人读诊断写 stderr，调用者需要的警告或错误也在对象中表达。大型产物返回路径或可解析引用。命令能给出有效判断时，业务阻塞由响应状态表达；输入非法或命令自身失败时返回非零，并给出稳定错误码、原因和恢复建议。[规划响应与兼容边界](../reference/data-contract.md#cli-plan-response)
 
 `execute_frozen_session` 校验冻结控制文档，取得每会话执行锁和活动 `FrozenExecutionLease`，创建 Ledger 会话，构建小型 `TopLevelState`，把运行配置值投影到所属阶段游标，使用所得执行器拥有的 `FrozenInputBundle` 构建父图，并以 session ID 作为 LangGraph thread ID 调用。Inventory 校验和资产注册消费已经验证的内存 manifest、RunConfig、规范声明和运行所属路径，不重新打开未经校验的控制文件。该 bundle 是闭包上下文，不是图通道或 checkpoint 载荷。新进程在建图前再次校验冻结事务；这是数据契约定义的可信本地操作者模型下的运行一致性检查。公共 run 始终使用 SQLite。结构化新运行全部阶段等待为 0 时允许无 TTY；存在非零等待时必须连接真实 stdin/stdout TTY，否则失败且不发布冻结输入。TUI 是交互入口，确认草稿后仍要求 TTY；冻结后共用同一执行器。已冻结的阻塞 checkpoint 通过 `inspect`、`review`、`resume` 人工恢复，不重启自动循环。
 
@@ -42,12 +51,12 @@ RunConfig 拥有字面 occurrence 序列。规划推荐永远不会变成校验�
 
 ## 统一交互执行
 
-当前两处入口分别编排预检和冻结，随后调用同一执行器。目标是在配置确认后就汇合，见[启动编排缺口](../reference/conformance.md#shared-run-start)。
+CLI 和 TUI 各自准备输入并验证各自的终端条件。之后统一调用 `start_prepared_run`，由它依次完成运行预检、冻结事务和共享执行。TUI 在冻结后记录草稿状态，再开始执行。
 
 ```text
-结构化运行文件 -> 校验 -> freeze --+
-                                   +-> execute_frozen_session
-TUI 输入 -> 计划草稿 -> 确认 -> freeze-+
+结构化运行文件 -> 校验 -------------------+
+                                        +-> 预检 -> 冻结 -> execute_frozen_session
+TUI 输入 -> 计划草稿 -> 确认 -> 校验 ------+
 ```
 
 `gene-agent run` 将 manifest 与 RunConfig 视为已经定稿的草稿，不进入 TUI 计划草稿编辑器，也不要求二次确认。无效文件在冻结前失败；有效文件冻结后直接执行。TUI 仍是反复收集、检查、描述、编辑和确认可变草稿的入口，最终创建同一冻结契约。
@@ -56,7 +65,7 @@ TUI 输入 -> 计划草稿 -> 确认 -> freeze-+
 
 多个 contig 或项目仍是多个独立运行。外部调用者为每个单元创建一份 manifest 和 RunConfig，分配无冲突 `session_id`，按等待配置为需要交互的进程分配终端，并重复调用同一命令。产品不增加批处理调度器、跨会话 checkpoint 或持久聚合进度所有者；调用者可在运行目录外合并只读检查结果。
 
-冻结后两个生产者都调用 `execute_frozen_session` 边界。该边界拥有阶段进度、评审摘要、回车确认倒计时、人工决策、自动超时决策和终态摘要的一套终端体验。入口点不得实现并行门禁或进度循环。
+`execute_frozen_session` 拥有阶段进度、评审摘要、回车确认倒计时、人工决策、自动超时决策和终态摘要的一套终端体验。入口点不得实现并行门禁或进度循环。
 
 阶段配置投影由 `app/control/stage_seeds.py` 负责。`app/control/session.py` 负责图调用、阻塞 checkpoint 识别及调用异常后的终态裁决，返回结构化结果，不打印终端输出。`control/terminal.py` 证明和持久化终态；CLI 只把调用结果映射为提示和退出码。异常发生后以持久 checkpoint 和 Ledger 为准，不能用入口层内存状态覆盖已完成事实。
 

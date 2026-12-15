@@ -18,7 +18,7 @@ from app.entrypoints.review_interactive import (
     collect_gate_decision,
 )
 from app.entrypoints.run import _print_inspect_text
-from app.knowledge.packs import load_knowledge_pack
+from app.knowledge.packs import load_assembly_route_knowledge
 from app.schemas.run_config import RunConfig
 from app.stages.assembly.nodes import (
     _validated_recommended_method,
@@ -328,9 +328,7 @@ def test_existing_clr_request_can_resume_without_rewriting_its_frozen_menu(tmp_p
 
 
 def test_config_and_model_route_catalog_share_the_canonical_routes():
-    actions = load_knowledge_pack("route_selector", include_actions=True)[
-        "allowed_actions"
-    ]
+    actions = load_assembly_route_knowledge()["allowed_actions"]
     assert set(actions) == {*ROUTE_TO_READ_TYPE, "insufficient_data"}
     for route in ROUTE_TO_READ_TYPE:
         config = RunConfig.model_validate(
