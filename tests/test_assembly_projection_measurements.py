@@ -8,7 +8,7 @@ import pytest
 
 from app.knowledge.assembly_cases import AssemblyKnowledge
 from app.knowledge.assembly_retrieval import retrieve_assembly_cases
-from app.knowledge.v5_projection import _number, project_paper
+from scripts.assembly_case_projection import _number, project_paper
 from tests.test_assembly_case_consumption import projection_fixture
 
 

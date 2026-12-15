@@ -79,7 +79,7 @@ checkpoint 是恢复游标，不是工作流数据库。当前逻辑文件通过
 
 阶段注册表包括 Inventory、Read QC、Genome Survey、Assembly、Assembly Dedup、Assembly Review、Hi-C Scaffolding、GapCloser、T2T Finishing 和 Base Polish。操作者计划编译为不可变 occurrence；注册表顺序只指导注册和展示，不决定运行时后继。GapCloser 按 `gapcloser.route` 在 HiFi 无纠错和 ONT+Racon 之间选择；Base Polish 按 `base_polish.read_platform` 选择 HiFi 或 ONT 的 minimap2/Racon 预设。字段省略时两者保持旧的完整纯 HiFi 约束，并产出成对证据。两者的采用/沿用动作共用持久门禁，遵循[等待模式矩阵](review-and-resume.md#foreground-review-policy)。精确的 occurrence、Review 绑定及输入支持规则见[运行时编排](runtime-orchestration.md)和[阶段契约](../reference/stage-contracts.md)。
 
-真实运行通过 `gene-agent run --manifest PATH --run-config PATH --data-dir PATH` 启动；`gene-agent tui` 是可选对话入口，两者使用同一冻结会话执行器。文件所有权、TTY、RunConfig 和冻结语义由运行数据与运行时文档定义。其他公共命令用于检查、审计、评审、恢复或 bootstrap。生产方法以 CLI 所在主机的本地子进程执行；服务器运行意味着在服务器检出目录启动同一 CLI，不存在代理内 SSH 或调度器 Runner。
+真实运行通过 `gene-agent run --manifest PATH --run-config PATH --data-dir PATH` 启动；`gene-agent tui` 是可选对话入口，两者使用同一冻结会话执行器。文件所有权、TTY、RunConfig 和冻结语义由运行数据与运行时文档定义。其他公共命令用于检查、审计、评审、恢复或 bootstrap。生产方法以 CLI 所在主机的本地子进程执行；服务器运行意味着在服务器本机调用已安装的 CLI，不存在代理内 SSH 或调度器 Runner。
 
 <a id="local-cli-agents"></a>
 
@@ -89,7 +89,9 @@ checkpoint 是恢复游标，不是工作流数据库。当前逻辑文件通过
 
 本 alpha 采用本机 CLI + Skill。agent 与 `gene-agent` 在同一台工作站或服务器上运行，agent 通过本机 shell 调用公共命令，并以当前用户的文件权限读取输入和产物。跨主机操控和 MCP 服务均在本 alpha 范围之外。
 
-计划提供一份面向操作者的 Skill，指导 agent 从现有模板填写 manifest 和 RunConfig，用 `validate` 校验草稿，用 `run` 启动，用 `inspect --json` 读取状态，并按运行记录定位阶段产物。字段约束由 CLI 校验，方法选择和分析结果由阶段实现负责。Skill 保留用户配置的评审等待策略，遇到人工决定时呈现待选动作，根据用户决定使用既有的评审或恢复命令。[运行与评审语义](runtime-orchestration.md#public-entry-boundary)
+wheel 拥有阶段状态机、注册方法、输入兼容规则和本机探测逻辑。工具、数据库与外置案例由运行主机提供。agent 先从同版本 Skill 的名称和描述发现能力，再读 `SKILL.md` 掌握操作顺序，填写草稿或定位结果时才打开相应速查和模板。主机可用性从 CLI 的当次探测取得，会话状态和产物从 `inspect --json` 与持久记录取得。[操作 Skill](../../../skills/gene-agent/SKILL.md)
+
+a6 的操作流程从模板准备 manifest 和 RunConfig，再校验、启动和查询。下一版规划在填写 RunConfig 前提供只读的 `plan`。Skill 查看用户指定的本机目录，用文件格式、元数据及用户提供的样本事实整理候选输入。平台、配对或起点存在会改变路线的歧义时，只追问影响本次计划的事实。用户决定目标、执行授权及评审策略，CLI 返回阶段草稿和当前候选依据，Assembly 阶段在上游证据具备后确认方法。已有完整配置的用户继续直接走 CLI。[只读规划](tui-and-planning.md#readonly-plan) · [公共入口](runtime-orchestration.md#public-entry-boundary)
 
 项目负责生物学计算、可复用的结构化结果和供人快速查看的基础图。以 Assembly Review 为例，项目确定近缘比较对象、计算组装指标，并将比较数据和来源写入 `related_species_statistics_pack.json`。用户可以查看 N50 分布、BUSCO 比较等基础图，也可以直接取用统计结果，自行或交给 agent 重绘、做跨运行比较或进一步分析。[Assembly Review 交付契约](../reference/stage-contracts.md#6-assembly-review)
 

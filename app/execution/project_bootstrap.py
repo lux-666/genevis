@@ -14,6 +14,7 @@ from typing import Any, Callable, Mapping, Sequence
 
 import yaml
 
+from app.configuration import descriptors_root
 from app.execution.env_resolver import DatabaseRegistry, EnvResolver
 
 _SHARED_TARGET_KEY = "shared_conda_target"
@@ -853,6 +854,7 @@ def _resolve_template(config_path: Path, explicit: Path | None) -> Path | None:
         candidates.extend(
             [
                 config_path.with_name(f"{config_path.name}.example"),
+                descriptors_root() / "envs.yaml.example",
                 Path(__file__).resolve().parents[2]
                 / "docs"
                 / "examples"

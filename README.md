@@ -169,7 +169,7 @@ contig 模板也不预填 assembler 或 Assembly 参数：Assembly 会在 QC/sur
 
 ### 4. Start the run
 
-TUI 或同一主机上的 agent 填完草稿后，可以用本机 CLI 单独校验这两个文件。
+TUI 或同一主机上的 agent 填完草稿后，可以用本机 CLI 单独校验这两个文件。让 agent 协助时，请它先读取 [Gene Agent 操作 Skill](skills/gene-agent/SKILL.md)。
 
 ```bash
 gene-agent validate --manifest /server/path/manifest.yaml --run-config /server/path/run_config.json

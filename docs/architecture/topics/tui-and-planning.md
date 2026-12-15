@@ -42,7 +42,17 @@ intake -> planning -> ready_to_confirm -> frozen
 
 输入解析可识别组装工具名，但仅作为临时资产角色提示，用于判断需要收集 HiFi、ONT 还是两者。它不是持久化 `WorkflowIntent` 字段，不得创建第二执行路径、预选 `assembly_selection` 或向计划草稿模型传递方法名。包含方法字段的持久化输入文档必须在 schema 校验时失败。
 
-Assembly Review 是推荐，不是完成条件。没有显式阶段目标时，`app.workflow.recommended_workflow_for_manifest` 按[阶段契约](../reference/stage-contracts.md#shared-stage-shape)中的材料优先级提供最小主线，不因附带 Hi-C 或长读段而自动追加挂载和精修。显式意图仍拥有推荐范围；完整基因组/T2T 模板由 `app.workflow.recommended_workflow_template` 提供，所需材料由 intake 和冻结校验检查。模板不是 manifest 默认建议，也不是输入兼容性证明。
+未指定终点时，`app.workflow.recommended_workflow_for_manifest` 按材料推荐默认主线。完整基因组意图可使用 `recommended_workflow_template`，包括重复的 Review。显式指定终点时，以用户指定的阶段结束。默认模板中跟随 Assembly 的 Dedup 和 Review，不能延长“只跑到 Assembly”的请求。[阶段契约](../reference/stage-contracts.md#shared-stage-shape)
+
+<a id="readonly-plan"></a>
+
+### 从已确认材料规划到指定阶段（规划中）
+
+拟定调用为 `gene-agent plan --manifest PATH --through assembly_dedup --json`。`--through` 使用注册的阶段名。manifest 沿用现有格式和相对路径规则，提供文件、材料角色、已确认的平台及样本事实。此时用户尚在决定阶段，无需先编写 RunConfig。初次规划材料同时支持两种起点时，返回需要澄清的选择；拟用可选的 `--start-from reads|assembly` 传回用户决定。该选择只指定本次规划的起点，保留其他材料作下游证据，例如已有 FASTA 去冗余时使用的长读段。Skill 不单凭扩展名认定平台或组装来源。
+
+规划器复用阶段推荐、描述符与输入兼容规则，输出有序的生物学阶段及条件。Inventory 仍由正式运行隐式加入。对当前目标涉及的候选逐项给出注册、输入兼容、运行环境、选择状态。方法探测沿用 `app/execution/method_preflight.py` 和环境解析层的能力，按本次候选限定范围，在配置的 Conda 环境中用只读探针验证工具可调用及所需包可用。当前 bootstrap 的入口会遍历配置目录，不能直接拿全机结果充当单个候选的结论。未探测的环境明确标为未知，探针不处理样本。候选缺工具时仍展示其余兼容候选；必要阶段的所有可行候选都已证实不可用时返回阻塞及原因。
+
+规划阶段只返回草稿。Skill 将阶段、阻塞和需要用户决定的事项讲清楚，再据用户选择生成常规 RunConfig。用户授权后走现有 `validate`、`run`。候选可用性本身不绑定 Assembly 方法，也不授予本地执行或自动 purge 的权限。规划时的观察不替代执行时的预检。[机器响应契约](../reference/data-contract.md#cli-plan-response) · [整次运行就绪边界](../reference/execution-lifecycle.md#whole-run-readiness-boundary)
 
 最终 Review 是同一可复用阶段的第二次 occurrence。冻结将它绑定到最近的组装交接生产者 Base Polish；执行过 Base Polish 后，即使保留源组装，也评估源组装和所选抛光候选这对输入；若顾问在执行前保留源，则只评估源，验收报告标记 `not_executed_source_retained`，不计为 Racon 执行覆盖。操作者可在 occurrence 列表中删除、移动或重复 Review 及其他阶段。含 T2T 且之后没有 Review 的意图或已确认 RunConfig 仍合法；推荐不能变为校验策略。
 
@@ -70,7 +80,7 @@ None  -> 尚未回答阶段序列；询问阶段选择
 
 精确冻结文件、发布顺序、哈希、幂等性和崩溃行为见[运行数据契约](../reference/data-contract.md)。部分完成或无效的冻结必须拒绝，不能静默重建输入。
 
-最终确认并通过 TTY 检查后，TUI 调用与 CLI 相同的预检。失败时保留可编辑草稿，冻结输入尚未发布。成功后冻结依赖快照，供执行器解析依赖。当前两个入口分别编排这些调用。[整次运行就绪边界](../reference/execution-lifecycle.md#whole-run-readiness-boundary) · [启动编排缺口](../reference/conformance.md#shared-run-start)
+最终确认并通过 TTY 检查后，TUI 将校验后的配置交给 CLI 使用的同一个启动函数。预检失败时保留可编辑草稿，冻结输入尚未发布。成功后冻结依赖快照，供执行器解析依赖。[整次运行就绪边界](../reference/execution-lifecycle.md#whole-run-readiness-boundary) · [统一交互执行](runtime-orchestration.md#unified-interactive-execution)
 
 整次运行冻结不生成所有未来方法命令。规划期共享事实采集由声明的延迟 Assembly 范围推导：本地 Assembly 在可获得时需要规范化 `read_type`，并且必须有 manifest 基因组大小先验或位于其前方的本地 Genome Survey；否则规划和冻结校验拒绝。各阶段之后再创建[方法执行](execution.md)所述更窄的方法尝试冻结。
 

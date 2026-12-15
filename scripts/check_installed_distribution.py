@@ -1,0 +1,124 @@
+"""Smoke-test the installed wheel through its CLI, away from the checkout."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from importlib.metadata import version
+from pathlib import Path
+
+import app
+from app.domains.assembly.constants import ASSEMBLY_CANDIDATES
+from app.execution.project_bootstrap import build_project_bootstrap_plan
+from app.knowledge.assembly_runtime import load_knowledge
+from app.knowledge.packs import load_assembly_route_knowledge
+
+
+def main() -> None:
+    repo = Path(__file__).resolve().parents[1]
+    assert not Path(app.__file__).resolve().is_relative_to(repo), (
+        "Use an installed wheel"
+    )
+    executable = Path(sys.executable).with_name("gene-agent")
+    knowledge = load_knowledge()
+    assert set(knowledge.software) == set(ASSEMBLY_CANDIDATES)
+    assert not knowledge.papers
+    assert load_assembly_route_knowledge()["skill_text"].strip()
+
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        envs = root / "envs.yaml"
+        plan = build_project_bootstrap_plan(
+            envs, configure_databases=False, configure_autohic=False
+        )
+        assert "assembly.candidate.hifiasm" in plan.config_data["methods"]
+        assert "assembly_dedup.purge_dups" in plan.config_data["methods"]
+        env = {**os.environ, "GENE_AGENT_ENVS_CONFIG": str(envs)}
+
+        def cli(*args: str) -> subprocess.CompletedProcess[str]:
+            return subprocess.run(
+                [str(executable), *args],
+                cwd=root,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+            )
+
+        installed = cli("--version")
+        assert installed.returncode == 0 and installed.stdout.strip() == version(
+            "gene-agent"
+        ), installed
+        (root / "run.json").write_text(
+            json.dumps(
+                {
+                    "requested_stages": [
+                        {"stage": "read_qc", "allow_local_execution": True}
+                    ],
+                    "review_policy": {"max_blocked_seconds": 0},
+                }
+            ),
+            encoding="utf-8",
+        )
+        (root / "manifest.yaml").write_text(
+            "session_id: installed-smoke\n"
+            "assets:\n"
+            "  - asset_type: raw_long_reads\n"
+            "    platform: pacbio_hifi\n"
+            "    paths: [reads.fastq]\n",
+            encoding="utf-8",
+        )
+        input_args = ("--manifest", "manifest.yaml", "--run-config", "run.json")
+        invalid = cli("validate", *input_args)
+        assert invalid.returncode == 1 and json.loads(invalid.stdout)["error"], invalid
+        (root / "reads.fastq").write_text("@read\nACGT\n+\nIIII\n", encoding="utf-8")
+        valid = cli("validate", *input_args)
+        assert valid.returncode == 0 and json.loads(valid.stdout)["valid"], valid
+        envs.write_text(
+            json.dumps(
+                {
+                    "default": {
+                        "conda_bin": str(root / "missing-conda"),
+                        "fallback_env": "fixture",
+                    },
+                    "methods": {
+                        "read_qc.long_read_stats.seqkit_stats": {
+                            "required_tools": ["seqkit"]
+                        }
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        failed = cli("run", *input_args, "--data-dir", "runs-data")
+        assert failed.returncode == 1, failed
+        assert "read_qc.long_read_stats.seqkit_stats" in failed.stderr, failed
+        assert not (root / "runs-data").exists()
+
+        (root / "run.json").write_text(
+            '{"requested_stages":[],"review_policy":{"max_blocked_seconds":0}}',
+            encoding="utf-8",
+        )
+        completed = cli("run", *input_args, "--data-dir", "runs-data")
+        assert completed.returncode == 0, completed
+        inspected = cli(
+            "inspect",
+            "--session-id",
+            "installed-smoke",
+            "--data-dir",
+            "runs-data",
+            "--json",
+        )
+        assert (
+            inspected.returncode == 0
+            and json.loads(inspected.stdout)["supervision_state"] == "completed"
+        ), inspected
+
+    print(f"Installed Gene Agent {installed.stdout.strip()} passed the CLI smoke test")
+
+
+if __name__ == "__main__":
+    main()

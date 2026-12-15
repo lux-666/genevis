@@ -27,7 +27,6 @@ from app.knowledge.assembly_retrieval import (
     retrieve_assembly_cases,
 )
 from app.knowledge.assembly_runtime import current_knowledge, initial_material_query
-from app.knowledge.v5_projection import project_paper
 from app.llm.parameters.assembly.prompt import render_assembly_parameter_messages
 from app.llm.parameters.assembly.request import (
     build_parameter_request_dto,
@@ -46,6 +45,7 @@ from app.storage.frozen_inputs import (
     prepare_session_inputs,
     validate_frozen_inputs,
 )
+from scripts.assembly_case_projection import project_paper
 from tests import test_frozen_inputs as frozen_fixtures
 from tests import test_parameter_resolution_validation as resolver_fixtures
 from tests import test_phase8_slice1 as route_fixtures

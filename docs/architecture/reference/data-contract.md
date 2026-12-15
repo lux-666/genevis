@@ -50,6 +50,105 @@ T2T 的 deterministic_baseline 使用单轮 schema-3 策略请求与批准记录
 6. Review 位置保留字面 RunConfig 数据；Assembly/T2T 不建立强制 Review，冻结不合成。明确请求的 Review 带 `review_target = {resource_type: "assembly", producer_step_id: "..."}`，绑定最近前置组装交接 occurrence。
 7. Gene Agent 是单操作者本地 pip 工具，信任控制运行目录的操作系统账户。完整性校验针对部分写入、崩溃、不兼容版本、意外损坏；不提供针对同一操作者的对抗隔离。
 
+<a id="cli-plan-response"></a>
+
+### 公共规划响应 v1（规划中）
+
+`plan --json` 返回调用时的规划结果。相同的计划可用 `plan_id` 引用，作为不透明字符串交给调用者。ID 在同一份结果的传递中保持稳定，重新探测可以产生新计划。它不占用会话目录；正式运行的 `session_id` 仍由 manifest 提供。只有确认后的 RunConfig 进入冻结事务。观察已有运行时继续使用 `inspect` 的 `supervision_state` 和 `workflow_progress`。a6 的现有消费者可以继续读取 `validate` 的 `valid/error/warnings` 及原有 inspect 字段。
+
+下列 JSON Schema 定义首版规划结果与命令错误的必需字段。阶段名、材料角色和方法 ID 使用现有注册表或输入契约中的名称。新增可选字段保持向前兼容，改变已有字段类型或含义需要新版本。
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["schema_version", "command", "status", "next_action"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "command": {"const": "plan"},
+    "status": {"enum": ["ready_for_review", "clarification_required", "blocked", "error"]},
+    "next_action": {
+      "type": "object",
+      "required": ["type"],
+      "properties": {"type": {"enum": ["review_plan", "ask_user", "resolve_blocker", "correct_input", "retry"]}}
+    }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "status": {"enum": ["ready_for_review", "clarification_required", "blocked"]},
+        "plan_id": {"type": "string", "minLength": 1},
+        "target_stage": {"type": "string"},
+        "inputs": {"type": "array", "items": {"$ref": "#/$defs/input"}},
+        "stages": {"type": "array", "items": {"$ref": "#/$defs/stage"}},
+        "method_candidates": {"type": "array", "items": {"$ref": "#/$defs/method"}},
+        "decisions_required": {"type": "array", "items": {"$ref": "#/$defs/issue"}},
+        "blockers": {"type": "array", "items": {"$ref": "#/$defs/issue"}}
+      },
+      "required": ["plan_id", "target_stage", "inputs", "stages", "method_candidates", "decisions_required", "blockers"]
+    },
+    {
+      "properties": {"status": {"const": "error"}, "error": {"$ref": "#/$defs/issue"}},
+      "required": ["error"]
+    }
+  ],
+  "allOf": [
+    {
+      "if": {"properties": {"status": {"const": "ready_for_review"}}},
+      "then": {"properties": {"next_action": {"properties": {"type": {"const": "review_plan"}}}}}
+    },
+    {
+      "if": {"properties": {"status": {"const": "clarification_required"}}},
+      "then": {"properties": {"next_action": {"properties": {"type": {"const": "ask_user"}}}, "decisions_required": {"minItems": 1}}}
+    },
+    {
+      "if": {"properties": {"status": {"const": "blocked"}}},
+      "then": {"properties": {"next_action": {"properties": {"type": {"const": "resolve_blocker"}}}, "blockers": {"minItems": 1}}}
+    },
+    {
+      "if": {"properties": {"status": {"const": "error"}}},
+      "then": {"properties": {"next_action": {"properties": {"type": {"enum": ["correct_input", "retry"]}}}}}
+    }
+  ],
+  "$defs": {
+    "input": {
+      "type": "object", "required": ["path", "role", "evidence"],
+      "properties": {"path": {"type": "string"}, "role": {"type": "string"}, "evidence": {"type": "string"}}
+    },
+    "stage": {
+      "type": "object", "required": ["stage", "status", "reason"],
+      "properties": {"stage": {"type": "string"}, "status": {"enum": ["planned", "conditional"]}, "reason": {"type": "string"}}
+    },
+    "method": {
+      "type": "object", "required": ["method", "registered", "input_compatible", "runtime_available", "selection_state", "reason"],
+      "properties": {
+        "method": {"type": "string"}, "registered": {"type": "boolean"},
+        "input_compatible": {"type": ["boolean", "null"]}, "runtime_available": {"type": ["boolean", "null"]},
+        "selection_state": {"enum": ["fixed", "deferred", "ineligible"]}, "reason": {"type": "string"}
+      }
+    },
+    "issue": {
+      "type": "object", "required": ["code", "message", "recovery"],
+      "properties": {
+        "code": {"type": "string"}, "message": {"type": "string"}, "recovery": {"type": "string"},
+        "method": {"type": "string"}, "environment": {"type": "string"}
+      }
+    }
+  }
+}
+```
+
+`null` 表示材料事实不足或该项未探测。方法身份如 `assembly.candidate.hifiasm` 来自注册表。输入兼容且环境可用的 Assembly 候选仍为 `deferred`，最终身份取决于上游证据与方法确认。
+
+| 结果 | 退出码 | 内容与下一步 |
+|---|---|---|
+| `ready_for_review` | 0 | 当前信息足以展示草稿，`review_plan`。 |
+| `clarification_required` | 0 | `decisions_required` 至少一项，如 `ambiguous_start`。用 `ask_user` 取得起点后重新规划。 |
+| `blocked` | 0 | `blockers` 至少一项，如 `missing_tool`，附受影响的方法、环境及恢复建议，`resolve_blocker`。 |
+| `error` | 非零 | 请求无法解析或规划器自身失败，返回结构化 `error`。例如 `invalid_manifest` 对应 `correct_input`。 |
+
+`next_action` 供调用者决定下一步。任何计划状态都不能代替执行授权、持久评审决定或阶段产物验收。
+
 <a id="3-replay-terminology"></a>
 
 ## 3. 回放术语

@@ -4,6 +4,27 @@
 
 本页是部署边界图，区分主机准备与运行证据验收。运行、冻结、评审和恢复契约由[运行与恢复](../user_guide/run-and-recovery.md)拥有，本页不重复定义。
 
+## 独立分发与验收
+
+首轮独立分发覆盖本机 CLI、Codex Skill、配置校验、主机就绪、Assembly 到 Dedup、状态查询和结果定位。Genome Survey 可作为 Assembly 的输入，Review、Hi-C、精修和 TUI 保有各自的既有验收。案例扩展、论文采集和其他 agent 接入另按需求安排。
+
+| 内容 | 分发位置 |
+|---|---|
+| 运行知识 | wheel 内的描述符、方法目录、Assembly 路线和方法指导 |
+| 操作知识 | 同版本 Skill ZIP，含精简速查和从 `docs/examples/` 打入的官方模板 |
+| 论文案例 | 主机外置目录，通过 `assembly.case_source` 按运行选用 |
+| NCBI 快照、BUSCO lineage 和参考 FASTA | 主机或输入数据，按工作流安装和声明 |
+
+在开发检出的构建环境中安装 Hatchling，运行 [分发构建命令](../../scripts/build_distribution.py)。产出 wheel 和 Skill ZIP。wheel 文件清单会核对 Git 跟踪的来源。由 `app/version.py` 导出 wheel、CLI 和 Skill 的版本。正式打 tag 时使用 CLI 报告的版本，例如 `v0.1.0a6`。历史 `v0.1.0-alpha.5` 继续作为实验基线。
+
+```bash
+python scripts/build_distribution.py /path/to/dist
+```
+
+目标主机用 `python -m pip install /path/to/gene_agent-0.1.0a6-py3-none-any.whl` 安装本批 wheel。将 Skill ZIP 解压到目标项目的 `.agents/skills/`，或解压到当前用户的 `~/.agents/skills/` 跨项目使用。确认 `gene-agent/SKILL.md`、`references/` 和 `templates/` 随目录一起保留。用 `gene-agent --version` 对照 Skill 的 `VERSION`。配置外部工具后将 `GENE_AGENT_ENVS_CONFIG` 设为活动映射的绝对路径，可用 `gene-agent bootstrap --config PATH` 初始化。
+
+CI 从独立环境安装 wheel，在检出目录之外验证知识加载、配置校验、预检错误、最小启动及状态查询。测试机验收再用新版 `inspect --json` 读取 alpha.5 现存批次，并用同一套工具、输入和配置跑一条使用新 session ID 的 Assembly → Dedup。两项验收提供不同的运行证据。
+
 <a id="one-authority-per-operation"></a>
 
 ## 每项操作一个权威入口

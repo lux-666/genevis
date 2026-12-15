@@ -132,7 +132,18 @@ def preflight_run_readiness(
         from app.graph.builder import load_stage_builders
 
         load_stage_builders()
-        if "assembly_review" in run_config.requested_stage_names():
+        stages = run_config.requested_stage_names()
+        if "assembly" in stages:
+            from app.domains.assembly.method_guidance import load_method_guidance
+            from app.knowledge.packs import load_assembly_route_knowledge
+
+            load_method_guidance()
+            if (
+                run_config.assembly is None
+                or run_config.assembly.method_route_advisor == "advisor"
+            ):
+                load_assembly_route_knowledge()
+        if "assembly_review" in stages:
             from app.stages.assembly_review import notebook  # noqa: F401
         if run_config.any_occurrence_allows_local_execution("t2t"):
             from spoa import poa  # type: ignore[import-not-found]  # noqa: F401

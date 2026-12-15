@@ -27,9 +27,9 @@
 | Inventory：输入登记 | 自有登记与校验逻辑 | reads、配对 Hi-C、参考及已有 FASTA 登记；输入冻结；从已有组装启动 | 暂无新增阶段设计；当前只维护一个主组装资源 |
 | Read QC：质控 | SeqKit、fastp | 长读段统计和获批长度过滤；短 DNA/Hi-C 配对质控及报告；Hi-C junction 保留 | 暂无新增阶段设计 |
 | Genome Survey：基因组调查 | Jellyfish、GenomeScope2 | k-mer 统计、模型拟合及基因组大小等估计；优先使用短 DNA 读段 | 暂无新增阶段设计；不提供自动染色体计数 |
-| Assembly：组装 | hifiasm、Flye、NextDenovo | hifiasm/HiFi、hifiasm/ONT、Flye、NextDenovo 四条方法；方法与参数推荐/审批；FASTA/GFA 交付；支持的联合材料与分相输入 | 外部参数与工具版本知识解释覆盖仍需补全；当前下游主资源使用一个单倍型，双单倍型并行下游尚未接入 |
+| Assembly：组装 | hifiasm、Flye、NextDenovo | hifiasm/HiFi、hifiasm/ONT、Flye、NextDenovo 四条方法；方法与参数推荐/审批；执行失败重试；FASTA/GFA 交付；支持的联合材料与分相输入 | [内部质量迭代与审批](topics/review-and-resume.md#assembly-quality-retry)、[配对消融](reference/conformance.md#assembly-parameter-evaluation)；外部参数与工具版本知识解释覆盖仍需补全；当前下游主资源使用一个单倍型，双单倍型并行下游尚未接入 |
 | Assembly Dedup：去冗余 | purge_dups、minimap2；QUAST 比较 | 深度/自比对策略；参数顾问循环；多候选比较；采纳或保留输入 | 暂无新增算法设计；推荐知识覆盖按方法继续补全 |
-| Assembly Review：组装评估 | QUAST、BUSCO | 可重复放置的评估阶段；候选比较；最终源稿/校正稿评估；人工采纳 | 独立共识 QV 方法未接入；不提供自动染色体结构认证 |
+| Assembly Review：组装评估 | QUAST、BUSCO | 可重复放置的评估阶段；候选比较与质量诊断；最终源稿/校正稿评估；人工采纳 | 待支持复用匹配的 Assembly 内部 QUAST 报告；独立共识 QV 方法未接入；不提供自动染色体结构认证 |
 | Hi-C Scaffolding：挂载 | AutoHiC，内部调用 Juicer、3D-DNA | 参数审批、执行、产物与输入展示；成功/失败后提交人工 FASTA；可选 `.hic`；同会话采用并恢复下游 | 绕过 AutoHiC 的独立准备模式、Juicer/3D-DNA 子阶段恢复、自动中间文件回收和磁盘预算尚未实现 |
 | GapCloser：补洞 | TGS-GapCloser、minimap2；ONT 路线额外使用 Racon；QUAST 比较 | `hifi_no_error_correction` 或 `ont_racon` 路由；坐标与片段校验；顾问循环；采纳或保留输入；无缺口复用 | CLR/CycloneSEQ/未知平台未接入；代表性样本验收仍需单独完成 |
 | T2T：端粒处理 | minimap2、pyspoa、自有扫描/重建逻辑 | 基序解析、端部扫描、支持读段筛选、POA 延伸候选构建、回贴与采纳；无候选保留输入 | 多方法切换、其他候选分组接续、部分补丁独立重新验证尚未接入；阶段名称不代表完整 T2T 质量 |
@@ -101,7 +101,7 @@ v1.0 以现有已接入工具、单主组装资源、冻结阶段顺序和 Hi-C 
 | Genome Survey 逻辑输入 | 仅暴露 `short_reads`、`long_reads`，优先短读段族；clean/raw 优先级归资源规格。只有明确基因组大小支持文档 skip 路线时可无读段。 | `app/stages/genome_survey/nodes.py`、`state.py`、`app/stages/resource_specs.py`；`tests/test_genome_survey.py`、`tests/test_genome_size.py` | [阶段](reference/stage-contracts.md) |
 | 可执行产物依赖 | Jellyfish/GenomeScope2 以已索引 `ArtifactRefJson` 交接 k-mer 产物，消费者无路径字符串升级分支。 | `app/stages/genome_survey/method_application/jellyfish.py`、`genomescope2.py`；`tests/test_genome_survey.py` | [数据](reference/data-contract.md) |
 | 描述符加载 | 注册表、包、方法、规划器、IO、条件需求、资源提示 YAML 全部拒绝未声明键；注册表是唯一方法清单，加载类型化记录。 | `app/schemas/descriptors.py`；`tests/test_configuration.py` | [描述符](reference/descriptors.md) |
-| 外部案例消费 | 唯一 v5 派生紧凑交换、实时目录、共享材料查询；跨方法证据进入方法选择与仅目标参数建议。不建立运行级案例副本；当前案例内容以 Assembly 为主，Hi-C/T2T 案例覆盖待扩展。 | `app/knowledge/assembly_cases.py`、`assembly_retrieval.py`、`assembly_runtime.py`、`v5_projection.py`；`tests/test_assembly_case_consumption.py`；[软件覆盖缺口](reference/conformance.md#assembly-software-explanation-coverage) | [案例](reference/casepack.md) |
+| 外部案例消费 | Assembly 在配置 `case_source` 时读取紧凑案例。跨方法证据进入方法选择和参数建议。一次性 v5 转换在开发脚本中维护。 | `app/knowledge/assembly_cases.py`、`assembly_retrieval.py`、`assembly_runtime.py`、`scripts/assembly_case_projection.py`；`tests/test_assembly_case_consumption.py`；[软件覆盖缺口](reference/conformance.md#assembly-software-explanation-coverage) | [案例](reference/casepack.md) |
 | 注册执行类别 | `local` 方法绑定导入的生命周期/图对象；`planner_only` 的真实路线证明无进程。 | `tests/test_registry_executable_invariant.py`、`descriptors/registry.yaml` | [描述符](reference/descriptors.md) |
 | Manifest 默认规划范围 | 无显式目标时按材料推荐最小主线；显式完整目标保留独立模板与输入校验，不改写冻结计划。 | `app/workflow.py`、`app/entrypoints/ask_planner.py`；`tests/test_finishing_plan.py`、`tests/test_ask_plan.py` | [阶段](reference/stage-contracts.md#shared-stage-shape)、[TUI](topics/tui-and-planning.md#intent-is-not-the-execution-plan) |
 | AutoHiC 输出收集 | 进程成功后、首次新发布前，要求四项冻结产品或匹配尝试的索引恢复记录。缺产物收集失败；后续发布失败可留下无成功语义事件的索引孤儿。 | `app/stages/hic_scaffolding/method_application/support.py`；`tests/test_hic_scaffolding.py` | [AutoHiC](topics/autohic.md)、[阶段](reference/stage-contracts.md) |
@@ -217,6 +217,8 @@ Assembly 路线选择也使用共享 StructuredRecommender 调用/解析边界�
 ## Assembly / Dedup 验证边界
 
 入口开发沿用 `v0.1.0-alpha.5`（`d04f046`）作为 Assembly 和 purge_dups 的回归基线。下表按方法列出已有覆盖。改动启动入口时，用相同 manifest 和 RunConfig 核对冻结计划、候选交付和恢复行为。已有服务器批次的结果可按原运行的输入、方法和产物归入对应行，新增验证集中在改动触及的路径。
+
+本机 agent 的验收可在原运行所在主机用新版 CLI 校验原始草稿，再对 alpha.5 的现存运行调用 `inspect --json`，核对终态或阻塞原因，以及最终采用的组装和生产 occurrence。现存记录足以验证读取路径。若另需实际启动两版做对照，为各版使用独立检出、环境和运行目录。[操作 Skill](../../skills/gene-agent/SKILL.md)
 
 各方法共享冻结输入、方法确认、参数审批、执行生命周期和候选交接。`tests/test_assembly_dedup_parent_recovery.py` 从默认 `assembly_route: auto` 开始，覆盖人工方法确认、参数审批之间的 SQLite 关闭重开及 CLI 恢复；多文件含空格路径，工具只执行一次。fixture 验证不代表工具版本适配、组装质量或服务器分离进程验收。
 
