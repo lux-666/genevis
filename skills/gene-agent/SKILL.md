@@ -9,6 +9,8 @@ Check `gene-agent --version` against `VERSION`. Stop on mismatch. Use only publi
 
 ## New request
 
+First run `gene-agent bootstrap --check` (read-only JSON, no manifest needed). If `configured`, reuse the mapping; do not ask for a path or reconfigure. If `missing`, ask whether to reuse an existing host mapping or initialize one. Only with consent, use interactive `gene-agent bootstrap`, let the user review the proposed changes, and recheck. If `invalid`, report the selected path and request review, never overwrite it automatically. For planning only, defer setup and report any host limitations. Do not require setup for inspecting an existing session.
+
 1. Read [Inputs and configuration](references/inputs-and-config.md). Establish the exact endpoint, input roles, sample grouping and platform. Ask about ambiguous facts, never infer them from filenames. Prepare the manifest in the user's workspace, not inside the Skill.
 2. Run `gene-agent plan --manifest MANIFEST --through ENDPOINT --json`. If a draft exists add `--run-config CONFIG`. Retain an explicit `--start-from reads|assembly` on every re-plan when both starts exist. Do not discard supporting files.
 3. Read `status`, not just exit code. For `error`, correct the input. For `blocked`, report the specific blockers, not a generic failure. Never bypass one by silently changing routes, models, case sources, waits, budgets or endpoints. An unavailable alternative need not block the whole request.
