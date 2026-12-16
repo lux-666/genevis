@@ -34,3 +34,4 @@ jobs:
           python -m venv "$runtime"
           "$runtime/bin/python" -m pip install -c constraints/ci.txt "$dist/"*.whl
           "$runtime/bin/python" -I scripts/check_installed_distribution.py
+          "$runtime/bin/python" -I scripts/check_skill_bundle.py "$dist/"*.zip
