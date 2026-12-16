@@ -350,17 +350,11 @@ def _run(args: argparse.Namespace) -> int:
                 data_dir, source_session, args.run_config
             )
         paths = SessionPaths(data_dir, prepared.manifest.session_id)
-        from app.review.gates import registered_review_stages
+        from app.entrypoints.draft import review_waits
 
-        zero_wait_run = all(
-            prepared.run_config.review_policy.effective_max_blocked_seconds(stage) == 0
-            for stage in [
-                "inventory",
-                *[s.stage for s in prepared.run_config.requested_stages],
-            ]
-            if stage in registered_review_stages()
-        )
-        if not _foreground_review_available() and not zero_wait_run:
+        if not _foreground_review_available() and any(
+            review_waits(prepared.run_config).values()
+        ):
             print(
                 "error: run requires a real stdin/stdout TTY before inputs "
                 "can be frozen unless all review waits are zero",
@@ -1954,6 +1948,7 @@ def main(argv: list[str] | None = None) -> int:
     """CLI main entry."""
     args = _parse_args(argv)
     if args.command == "validate":
+        from app.entrypoints.draft import declared_inputs, draft_summary
         from app.storage.frozen_inputs import prepare_session_inputs
 
         try:
@@ -1968,6 +1963,8 @@ def main(argv: list[str] | None = None) -> int:
                 {
                     "valid": True,
                     "session_id": prepared.manifest.session_id,
+                    "inputs": declared_inputs(prepared.manifest),
+                    "summary": draft_summary(prepared.run_config),
                     "warnings": prepared.declarations.manifest_report["warnings"],
                 },
                 ensure_ascii=False,
