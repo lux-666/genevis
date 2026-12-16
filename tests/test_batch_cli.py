@@ -147,6 +147,8 @@ def test_noninteractive_parent_delivers_once(tmp_path, interrupt):
 
     inputs = ("--manifest", str(manifest), "--run-config", str(config))
     root = ("--data-dir", str(tmp_path / "out"))
+    run_dir = tmp_path / "out/runs/batch"
+    audit_args = ("audit-route", "--run-dir", str(run_dir))
     first = cli("run", *inputs, *root, crash=interrupt)
     if interrupt:
         assert first.returncode == 75, first.stdout + first.stderr
@@ -164,6 +166,10 @@ def test_noninteractive_parent_delivers_once(tmp_path, interrupt):
         partial = json.loads(result.stdout)
         assert partial["supervision_state"] == "blocked_human"
         assert partial["final_assembly"] is None
+        pending = cli(*audit_args)
+        assert pending.returncode == 2, pending.stdout + pending.stderr
+        before = json.loads(pending.stdout)
+        assert before["session_state"] == "blocked_human"
         assert (tmp_path / "calls").read_text().splitlines() == [
             "hifiasm",
             "purge_dups",
@@ -190,10 +196,24 @@ def test_noninteractive_parent_delivers_once(tmp_path, interrupt):
     (call,) = advisors["parameters"]["calls"]
     assert call["status"] == "parsed" and call["case_count"] == 0
     assert "raw_response" not in call
-    audit = cli("audit-route", "--run-dir", str(tmp_path / "out/runs/batch"))
+    audit = cli(*audit_args)
     assert audit.returncode == 0, audit.stdout + audit.stderr
-    assert json.loads(audit.stdout)["status"] == "complete_execution_coverage"
+    after = json.loads(audit.stdout)
+    assert after["status"] == "complete_execution_coverage"
+    if interrupt:
+        assert before["frozen_input_hashes"] == after["frozen_input_hashes"]
+        assert [s["attempt_starts"] for s in before["occurrences"]] == [
+            s["attempt_starts"] for s in after["occurrences"]
+        ]
     calls = (tmp_path / "calls").read_text().splitlines()
     assert len(calls) == 2 and calls[-1] == "purge_dups"
     assert cli("run", *inputs, *root).returncode == 0
     assert (tmp_path / "calls").read_text().splitlines() == calls
+    if interrupt:
+        (run_dir / call["response_ref"]).write_text("{}")
+        result = cli("inspect", "--session-id", "batch", "--json", *root)
+        assert result.returncode == 0, result.stderr
+        (damaged,) = json.loads(result.stdout)["assembly_advisors"]["parameters"][
+            "calls"
+        ]
+        assert damaged["status"] == "unknown" and "model_call" not in damaged

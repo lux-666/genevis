@@ -803,6 +803,17 @@ def test_method_request_persists_shared_query_and_cross_method_basis(
     )
     assert request_path.read_bytes() == original_request
 
+    from app.control.advisor_evidence import advisor_calls
+    from app.storage.artifacts import read_artifact_index_view
+
+    index = read_artifact_index_view(state["data_dir"], state["session_id"])
+    (call,) = advisor_calls(index)
+    assert call["purpose"] == "method" and call["status"] == "parsed"
+    assert call["case_count"] == len(payload["knowledge_evidence"]["cases"])
+    request_path.write_text("{}")
+    (damaged,) = advisor_calls(index)
+    assert damaged["status"] == "unknown" and damaged["case_count"] is None
+
 
 def test_parameter_retry_reads_live_cases_but_recovery_keeps_recorded_request(
     tmp_path, monkeypatch
