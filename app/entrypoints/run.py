@@ -1284,6 +1284,24 @@ def _run_inspect(args: argparse.Namespace) -> int:
     if data_dir is None:
         data_dir = SessionPaths(data_root, args.session_id).run_dir
     summary = inspect_session(args.session_id, data_dir)
+    policy = (summary.get("execution") or {}).get("assembly_policy")
+    if getattr(args, "json", False) and policy:
+        from app.control.advisor_evidence import advisor_calls
+        from app.storage.artifacts import read_artifact_index_view
+
+        calls = advisor_calls(read_artifact_index_view(data_dir, args.session_id))
+        summary["assembly_advisors"] = {
+            purpose: {
+                "policy": policy[purpose],
+                "calls": [row for row in calls if row["purpose"] == purpose],
+                "status": "recorded"
+                if any(row["purpose"] == purpose for row in calls)
+                else "not_called"
+                if policy[purpose] == "deterministic_baseline"
+                else "unknown",
+            }
+            for purpose in ("method", "parameters")
+        }
     template_path = getattr(args, "write_decision_template", None)
     if template_path:
         try:

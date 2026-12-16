@@ -949,6 +949,9 @@ def _inspect_execution_read_model(
         failure_scope=(failure_scope if isinstance(failure_scope, str) else None),
         terminal_integrity=stage_terminal_integrity,
     )
+    from app.schemas.run_config import AssemblyRunConfig
+
+    assembly = bundle.run_config.assembly or AssemblyRunConfig()
     return (
         {
             "plan_source": "frozen_run_config",
@@ -956,6 +959,14 @@ def _inspect_execution_read_model(
         },
         {
             "frozen_inputs_status": "verified",
+            "assembly_policy": {
+                "method": assembly.method_route_advisor,
+                "parameters": assembly.parameter_advisor,
+                "case_directory": assembly.case_source,
+                "cases_disabled": assembly.disable_cases,
+            }
+            if "assembly" in bundle.run_config.requested_stage_names()
+            else None,
             "durable_progress": durable_progress,
             "execution_lock_held": lock_held,
         },

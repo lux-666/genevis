@@ -185,6 +185,11 @@ def test_noninteractive_parent_delivers_once(tmp_path, interrupt):
     assert summary["supervision_state"] == "completed", first.stdout + first.stderr
     assert summary["final_assembly"]["stage"] == "assembly_dedup"
     assert summary["workflow_progress"]["completed_steps"] == 4
+    advisors = summary["assembly_advisors"]
+    assert advisors["method"]["status"] == "not_called"
+    (call,) = advisors["parameters"]["calls"]
+    assert call["status"] == "parsed" and call["case_count"] == 0
+    assert "raw_response" not in call
     calls = (tmp_path / "calls").read_text().splitlines()
     assert len(calls) == 2 and calls[-1] == "purge_dups"
     assert cli("run", *inputs, *root).returncode == 0
