@@ -71,7 +71,8 @@ def plan_methods(
             {
                 "code": "host_configuration",
                 "message": "Cannot read the active host mapping.",
-                "recovery": "Check GENE_AGENT_ENVS_CONFIG or use bootstrap.",
+                "recovery": "Run gene-agent bootstrap --check. If missing, ask "
+                "before running gene-agent bootstrap.",
             }
         ]
     specs = []

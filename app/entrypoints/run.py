@@ -253,7 +253,13 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "bootstrap",
         help=("Auxiliary machine configuration initialization and validation"),
     )
-    bootstrap_parser.add_argument(
+    bootstrap_mode = bootstrap_parser.add_mutually_exclusive_group()
+    bootstrap_mode.add_argument(
+        "--check",
+        action="store_true",
+        help="Read-only mapping check (JSON); no prompts, writes or tool probes",
+    )
+    bootstrap_mode.add_argument(
         "--update",
         action="store_true",
         default=False,
@@ -1745,6 +1751,38 @@ def _bootstrap_config_path(value: str | None) -> Path:
     return path.resolve(strict=False)
 
 
+def _check_bootstrap(config: str | None) -> int:
+    """Check the selected mapping without loading secrets or entering setup."""
+    from app.execution.package_bootstrap import verify_envs_yaml
+
+    path = None
+    status = "invalid"
+    try:
+        path = _bootstrap_config_path(config)
+        if not path.exists():
+            status = "missing"
+        elif not verify_envs_yaml(path):
+            status = "configured"
+    except (OSError, RuntimeError, TypeError, ValueError, yaml.YAMLError):
+        # Never echo raw YAML or validation input to the client.
+        pass
+    print(
+        json.dumps(
+            {
+                "status": status,
+                "envs_config": str(path) if path is not None else None,
+                "next_action": {
+                    "configured": "plan",
+                    "missing": "confirm_setup",
+                    "invalid": "review_configuration",
+                }[status],
+            },
+            ensure_ascii=False,
+        )
+    )
+    return int(status != "configured")
+
+
 def _run_bootstrap(args: argparse.Namespace) -> int:
     """Initialize project config, then validate and conform packages."""
     from app.execution import env_resolver
@@ -2046,6 +2084,8 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(response, ensure_ascii=False))
         return int(response["status"] == "error")
     args = _parse_args(argv)
+    if args.command == "bootstrap" and args.check:
+        return _check_bootstrap(args.config)
     if args.command == "audit-route":
         from app.diagnostics.route_acceptance import run_audit
 

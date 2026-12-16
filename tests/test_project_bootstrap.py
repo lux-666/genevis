@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import io
+import json
 import os
 import stat
 import tempfile
@@ -18,6 +19,7 @@ from app.entrypoints.run import (
     _load_dotenv_without_override,
     _parse_args,
     _run_bootstrap,
+    main,
 )
 from app.execution.env_resolver import EnvResolver
 from app.execution.package_bootstrap import verify_envs_yaml
@@ -30,6 +32,37 @@ from app.execution.project_bootstrap import (
 
 
 class ProjectBootstrapTests(unittest.TestCase):
+    def test_check_reads_only_the_selected_mapping_without_setup_or_secrets(self):
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch("builtins.input", side_effect=AssertionError),
+            patch("subprocess.run", side_effect=AssertionError),
+        ):
+            root = Path(tmp)
+            path = root / "config/envs.yaml"
+            args = ["bootstrap", "--check", "--config", str(path)]
+            for content, status in (
+                (None, "missing"),
+                ("default: [secret-value", "invalid"),
+                ("default: {fallback_env: your_tool_env}", "invalid"),
+                ("default: {fallback_env: shared}", "configured"),
+            ):
+                if content is not None:
+                    path.parent.mkdir(exist_ok=True)
+                    path.write_text(content)
+                output = io.StringIO()
+                with contextlib.redirect_stdout(output):
+                    code = main(args)
+                report = json.loads(output.getvalue())
+                self.assertEqual(report["status"], status)
+                self.assertEqual(report["envs_config"], str(path.resolve()))
+                self.assertEqual(code, int(status != "configured"))
+                self.assertNotIn("secret-value", output.getvalue())
+                if content is None:
+                    self.assertFalse(path.parent.exists())
+                else:
+                    self.assertEqual(path.read_text(), content)
+
     def test_bootstrap_rejects_unknown_database_keys_before_prompt_or_write(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -670,6 +703,8 @@ class ProjectBootstrapTests(unittest.TestCase):
             self.assertRaises(SystemExit),
         ):
             _parse_args(["bootstrap", "--apply"])
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            _parse_args(["bootstrap", "--check", "--update"])
 
     def test_update_invalid_package_path_is_rejected_without_write(self):
         with tempfile.TemporaryDirectory() as tmp:
