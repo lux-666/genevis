@@ -178,7 +178,25 @@ def test_probe_only_compatible_candidates_and_block_only_exhausted_routes(cli):
             m["selection_state"] == "deferred" and m["runtime_available"]
             for m in p["method_candidates"]
         )
-        missing.extend(["hifiasm", "nextdenovo"])
+        missing.append("hifiasm")
+        draft = {
+            "requested_stages": [
+                {"stage": s, "allow_local_execution": True}
+                for s in ("read_qc", "assembly")
+            ],
+            "review_policy": {"max_blocked_seconds": 0},
+            "assembly": {
+                "method_route_advisor": "deterministic_baseline",
+                "parameter_advisor": "deterministic_baseline",
+            },
+        }
+        baseline = cli(through="assembly", size=100, config=draft)
+        assert baseline["status"] == "blocked"
+        assert [b["method"] for b in baseline["blockers"]] == [
+            "assembly.candidate.hifiasm"
+        ]
+        assert not cli(through="assembly", size=100)["blockers"]
+        missing.append("nextdenovo")
         assert cli(through="assembly", size=100)["status"] == "blocked"
     raw["default"]["conda_bin"] = "/missing/conda"
     envs.write_text(json.dumps(raw))

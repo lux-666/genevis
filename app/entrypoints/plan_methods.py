@@ -9,7 +9,11 @@ from typing import Any
 import yaml
 
 from app.control.workflow_plan import workflow_steps_from_run_config
-from app.domains.assembly.selection import NormalizedReadType, compatible_methods
+from app.domains.assembly.selection import (
+    NormalizedReadType,
+    compatible_methods,
+    default_primary_method,
+)
 from app.execution.env_resolver import EnvResolver, package_preflight
 from app.execution.method_capabilities import augment_method_env_spec
 from app.execution.method_preflight import preflight_methods
@@ -97,6 +101,14 @@ def plan_methods(
             missing_tools=result.missing_tools,
         )
     alternatives = [r for r in rows if r["selection_state"] == "deferred"]
+    if (
+        read_type
+        and config.assembly
+        and config.assembly.method_route_advisor == "deterministic_baseline"
+    ):
+        # Other compatible candidates cannot substitute for the baseline.
+        primary = default_primary_method(read_type)
+        alternatives = [r for r in alternatives if r["method"] == primary]
     failures = [
         r
         for r in rows
