@@ -141,6 +141,14 @@ def main() -> None:
         assert blocked["method_candidates"][0]["missing_tools"] == ["seqkit"]
         assert not (root / "runs-data").exists()
 
+        (root / "unmarked/runs/s1").mkdir(parents=True)
+        missing = cli(
+            "inspect", "--session-id", "s1", "--data-dir", "unmarked", "--json"
+        )
+        assert missing.returncode == 1 and "Traceback" not in missing.stderr
+        assert json.loads(missing.stdout)["error"] == "invalid_data_layout"
+        assert not (root / "unmarked/layout.json").exists()
+
         (root / "run.json").write_text(
             '{"requested_stages":[],"review_policy":{"max_blocked_seconds":0}}',
             encoding="utf-8",

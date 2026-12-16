@@ -1,4 +1,4 @@
-# Gene Agent 批测前验收 · 0.1.0a7.dev1
+# Gene Agent 批测前验收 · 0.1.0a7.dev2
 
 这是开发候选版，不是正式发布。**本页给验收人，不给被测 Agent。** 只在新环境和新数据目录试跑；旧会话继续使用原版本，不迁移 checkpoint。不要把下面的判据写进测试提示。
 
@@ -9,13 +9,36 @@
 ```bash
 sha256sum -c SHA256SUMS
 cat BUILD_COMMIT
-python -m pip install -c ci.txt ./gene_agent-0.1.0a7.dev1-py3-none-any.whl
+python -m pip install -c ci.txt ./gene_agent-0.1.0a7.dev2-py3-none-any.whl
 python -m pip check
-unzip -q gene-agent-skill-0.1.0a7.dev1.zip -d skill
+unzip -q gene-agent-skill-0.1.0a7.dev2.zip -d skill
 test "$(gene-agent --version)" = "$(cat skill/gene-agent/VERSION)"
 ```
 
-将 `skill/gene-agent/` 整体放进各外部 Agent 能读到的 Skill 目录。两个模型分别用空工作目录、新会话、同一份主机条件与输入；不要提供仓库、历史配置、开发者提示或本清单。宿主环境导出指向活动映射的 `GENE_AGENT_ENVS_CONFIG` 绝对路径。模型与案例库用主机私有配置，不把凭据写进草稿或报告。保留 CLI 和 Skill 的版本、包哈希及实际模型标识。
+将 `skill/gene-agent/` 整体替换到各外部 Agent 读取的 Skill 位置，不同时启用两版。两个模型分别用空工作目录、新会话、同一份主机条件与输入；不要提供仓库、历史配置、开发者提示或本清单。模型与案例库用主机私有配置，不把凭据写进草稿或报告。保留 CLI 和 Skill 的版本、包哈希及实际模型标识。
+
+### 让新会话找到原主机映射
+
+单次覆盖仍用 `GENE_AGENT_ENVS_CONFIG`。如果新会话不继承此变量，可由操作者在已正确配置的终端执行一次以下可选绑定。它对同一用户下支持该机制的安装生效，优先于安装默认值；多主机或多项目环境应继续显式指定。无需复制映射或密钥，不覆盖已有绑定。
+
+```bash
+(
+  set -eu
+  host=$(realpath "${GENE_AGENT_ENVS_CONFIG:?请先指定已有映射的绝对路径}")
+  test -f "$host"
+  cfg="${XDG_CONFIG_HOME:-$HOME/.config}/gene-agent"
+  mkdir -p "$cfg"
+  ln -sT "$host" "$cfg/envs.yaml"
+)
+```
+
+在新会话中核对 `plan.configuration` 的 `envs_config_source`（绑定命中为 `user`）、`envs_config`、`dotenv_path`、`model` 和 `model_source`。链接指向原文件，仍使用原项目的 `.env`；只在旧终端导出的模型和凭据不会自动持久化。若来源不符合预期，先修正配置再启动。
+
+### 本次回归重点
+
+- 规划歧义只问 `phase=planning`；只要求规划时，`before_run` 只列为待办，不要求先授权或选择等待时间。
+- 对损坏交付的测试副本，历史终态可为 `completed`，但 `next_action.kind` 必须为 `final_assembly_integrity_error`。不修改原始会话。
+- 缺少布局标记时，`inspect --json` 非零退出并返回 `invalid_data_layout`，不写入任何修复文件。
 
 ## A. 两种不同能力的 Coding Agent 独立验收
 
