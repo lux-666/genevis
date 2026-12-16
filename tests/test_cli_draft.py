@@ -28,3 +28,22 @@ def test_wait_sources_and_repeated_consent_are_preserved():
     config.review_policy.stages.clear()
     assert not draft_summary(config)["requires_tty"]
     assert draft_summary(config)["review_waits"]["assembly"]["source"] == "global"
+
+
+def test_validation_does_not_echo_unexpected_credentials(tmp_path, capsys):
+    import json
+
+    from app.entrypoints.run import main
+
+    manifest = tmp_path / "manifest.yaml"
+    config = tmp_path / "config.json"
+    args = ["validate", "--manifest", str(manifest), "--run-config", str(config)]
+    manifest.write_text('{"session_id":"check","assets":[]}')
+    config.write_text('{"requested_stages":[],"api_key":"secret-fixture"}')
+    assert main(args) == 1
+    message = json.loads(capsys.readouterr().out)["error"]
+    assert "api_key" in message and "secret-fixture" not in message
+    manifest.write_text("session_id: [secret-fixture\n")
+    assert main(args) == 1
+    message = json.loads(capsys.readouterr().out)["error"]
+    assert "YAML" in message and "secret-fixture" not in message

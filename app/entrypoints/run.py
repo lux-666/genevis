@@ -2024,7 +2024,7 @@ def main(argv: list[str] | None = None) -> int:
 
         return run_audit(args)
     if args.command == "validate":
-        from app.entrypoints.draft import declared_inputs, draft_summary
+        from app.entrypoints.draft import declared_inputs, draft_error, draft_summary
         from app.storage.frozen_inputs import prepare_session_inputs
 
         try:
@@ -2032,7 +2032,11 @@ def main(argv: list[str] | None = None) -> int:
                 manifest_draft=args.manifest, run_config_draft=args.run_config
             )
         except (OSError, ValueError) as exc:
-            print(json.dumps({"valid": False, "error": str(exc)}, ensure_ascii=False))
+            print(
+                json.dumps(
+                    {"valid": False, "error": draft_error(exc)}, ensure_ascii=False
+                )
+            )
             return 1
         print(
             json.dumps(

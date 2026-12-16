@@ -4,9 +4,27 @@ from __future__ import annotations
 
 from typing import Any
 
+import yaml
+from pydantic import ValidationError
+
 from app.review.gates import registered_review_stages
 from app.schemas.manifest import InputManifest
 from app.schemas.run_config import AssemblyDedupRunConfig, AssemblyRunConfig, RunConfig
+
+
+def draft_error(exc: Exception) -> str:
+    """Keep field diagnostics, not raw input values or YAML source excerpts."""
+    cause: BaseException | None = exc
+    while cause is not None:
+        if isinstance(cause, ValidationError):
+            return "; ".join(
+                f"{'.'.join(map(str, error['loc'])) or 'draft'}: {error['msg']}"
+                for error in cause.errors(include_input=False)
+            )
+        if isinstance(cause, yaml.YAMLError):
+            return "Invalid YAML in manifest draft. Check syntax and indentation."
+        cause = cause.__cause__
+    return str(exc)
 
 
 def review_waits(config: RunConfig) -> dict[str, int]:

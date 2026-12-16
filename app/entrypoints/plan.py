@@ -9,7 +9,7 @@ from typing import Any
 
 from app.domains.assembly.selection import normalize_read_type
 from app.entrypoints.case_source import resolve_cases
-from app.entrypoints.draft import declared_inputs, draft_summary
+from app.entrypoints.draft import declared_inputs, draft_error, draft_summary
 from app.entrypoints.environment import load_dotenv_without_override
 from app.entrypoints.plan_methods import plan_methods
 from app.execution.run_readiness import run_requires_llm
@@ -161,7 +161,7 @@ def plan(args: argparse.Namespace, *, tty: bool) -> dict[str, Any]:
             questions.append(
                 issue(
                     "draft_conflict",
-                    str(exc),
+                    draft_error(exc),
                     "Resolve the input conflict and validate again.",
                 )
             )
