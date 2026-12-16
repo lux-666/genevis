@@ -131,8 +131,15 @@ T2T 执行脚本使用编排器解释器内的 `pyspoa`；安装由上述项目�
 
 ### 2. Prepare and check the host
 
+`gene-agent bootstrap --check` 先只读检查主机映射，输出 JSON，不要求已有输入或环境变量。
+`configured`（退出 0）可继续规划；`missing` 或 `invalid`（退出 1）先核对路径。
+首次使用没有配置时，经用户同意再运行交互式 `gene-agent bootstrap`，确认预览后才写入。
+wheel 首次初始化使用用户配置目录，通常为 `~/.config/gene-agent/envs.yaml`。
+已有独立配置时才需要用 `GENE_AGENT_ENVS_CONFIG` 覆盖路径。
+检查配置不代表工具或模型可用。
+
 ```bash
-gene-agent bootstrap
+gene-agent bootstrap --check
 
 bash scripts/server_check.sh
 ```

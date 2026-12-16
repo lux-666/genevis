@@ -39,12 +39,14 @@ def main() -> None:
         env = {k: v for k, v in os.environ.items() if not k.startswith("GENE_AGENT_")}
         env["GENE_AGENT_ENVS_CONFIG"] = str(envs)
 
-        def cli(*args: str, cwd: Path = root) -> subprocess.CompletedProcess[str]:
+        def cli(
+            *args: str, cwd: Path = root, answers: str = ""
+        ) -> subprocess.CompletedProcess[str]:
             return subprocess.run(
                 [str(executable), *args],
                 cwd=cwd,
                 env=env,
-                stdin=subprocess.DEVNULL,
+                input=answers,
                 capture_output=True,
                 text=True,
             )
@@ -106,6 +108,25 @@ def main() -> None:
         assert json.loads(cli(*preview).stdout)["status"] == "ready_for_review"
         # A fresh Agent has only the user's binding, not the original shell.
         del env["GENE_AGENT_ENVS_CONFIG"]
+        env["XDG_CONFIG_HOME"] = str(root / "first-use")
+        expected = root / "first-use/gene-agent/envs.yaml"
+        first = cli("bootstrap", "--check")
+        assert first.returncode == 1 and json.loads(first.stdout)["status"] == "missing"
+        assert json.loads(first.stdout)["envs_config"] == str(expected.resolve())
+        assert not expected.parent.exists()
+        answers = "fixture\nn\nn\nn\n"
+        cancelled = cli("bootstrap", answers=answers)
+        assert cancelled.returncode == 1 and not expected.exists()
+        applied = cli("bootstrap", answers=answers + "\n")
+        assert applied.returncode == 0 and expected.is_file(), applied
+        check = cli("bootstrap", "--check", cwd=expected.parent)
+        assert (
+            check.returncode == 0 and json.loads(check.stdout)["status"] == "configured"
+        )
+        assert json.loads(cli(*preview).stdout)["configuration"]["envs_config"] == str(
+            expected.resolve()
+        )
+
         env["XDG_CONFIG_HOME"] = str(root / "xdg")
         binding = root / "xdg/gene-agent/envs.yaml"
         binding.parent.mkdir(parents=True)

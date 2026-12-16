@@ -47,7 +47,13 @@ def active_config() -> tuple[Path, str]:
     user = base / "gene-agent" / "envs.yaml"
     # Resolve a link to the original host file so its relative paths and .env
     # keep their owner. A broken binding must not select a different host.
-    if user.is_symlink() or user.exists():
+    # A fresh wheel must not create configuration under site-packages.
+    packaged = (PROJECT_ROOT / "app/_descriptors/registry.yaml").is_file()
+    if (
+        user.is_symlink()
+        or user.exists()
+        or (packaged and not DEFAULT_CONFIG_PATH.exists())
+    ):
         return user.resolve(strict=False), "user"
     return DEFAULT_CONFIG_PATH, "default"
 
