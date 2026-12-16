@@ -167,7 +167,7 @@ def plan(args: argparse.Namespace, *, tty: bool) -> dict[str, Any]:
                     "Resolve the input conflict and validate again.",
                 )
             )
-    if stages or questions:
+    if stages:
         if not draft:
             questions.append(
                 issue(
@@ -249,7 +249,7 @@ def plan(args: argparse.Namespace, *, tty: bool) -> dict[str, Any]:
                 field="assets[].platform",
             )
         )
-    if target == "assembly_dedup" and (stages or questions):
+    if target == "assembly_dedup" and stages:
         dedup = draft.assembly_dedup if draft else None
         if not dedup or "automatic_purge_approved" not in dedup.model_fields_set:
             questions.append(
@@ -358,6 +358,23 @@ def plan(args: argparse.Namespace, *, tty: bool) -> dict[str, Any]:
         mapping=mapping,
     )
     blockers.extend(failures)
+    # Only questions that change the route belong in a planning conversation.
+    # Keep the single v1 decision list so older clients still see all approvals.
+    for question in questions:
+        question["phase"] = (
+            "planning"
+            if question["code"]
+            in {
+                "ambiguous_start",
+                "scope_conflict",
+                "sequence_differs",
+                "draft_conflict",
+                "read_type_required",
+                "missing_depth_reads",
+            }
+            else "before_run"
+        )
+    questions.sort(key=lambda q: q["phase"] != "planning")
     status, action = (
         ("blocked", "resolve_blocker")
         if blockers
@@ -370,7 +387,11 @@ def plan(args: argparse.Namespace, *, tty: bool) -> dict[str, Any]:
         "command": "plan",
         "plan_id": uuid.uuid4().hex,
         "status": status,
-        "next_action": {"type": action},
+        "next_action": (
+            {"type": action, "phase": questions[0]["phase"]}
+            if action == "ask_user"
+            else {"type": action}
+        ),
         "target_stage": target,
         "start_from": start,
         "inputs": declared_inputs(manifest),

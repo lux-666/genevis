@@ -100,6 +100,8 @@ def cli(tmp_path, monkeypatch, capsys):
 
 def test_plan_exact_scope_and_questions(cli):
     p = cli()
+    assert p["next_action"] == {"type": "ask_user", "phase": "before_run"}
+    assert {q["phase"] for q in p["decisions_required"]} == {"before_run"}
     assert [s["stage"] for s in p["stages"]] == [
         "read_qc",
         "genome_survey",
@@ -117,6 +119,8 @@ def test_plan_exact_scope_and_questions(cli):
         "assembly",
     ]
     p = cli(existing=True)
+    assert p["next_action"] == {"type": "ask_user", "phase": "planning"}
+    assert len(p["decisions_required"]) == 1
     assert (
         p["status"] == "clarification_required"
         and p["decisions_required"][0]["code"] == "ambiguous_start"
@@ -154,6 +158,10 @@ def test_explicit_wait_and_draft_scope(cli):
     assert {"review_wait_policy_required", "scope_conflict"} <= {
         q["code"] for q in p["decisions_required"]
     }
+    assert p["next_action"]["phase"] == "planning"
+    phases = {q["code"]: q["phase"] for q in p["decisions_required"]}
+    assert phases["scope_conflict"] == "planning"
+    assert phases["review_wait_policy_required"] == "before_run"
 
 
 def test_probe_only_compatible_candidates_and_block_only_exhausted_routes(cli):

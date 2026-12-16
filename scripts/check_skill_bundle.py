@@ -74,7 +74,9 @@ def main() -> None:
         plan = ("plan", *args, "--through", "assembly_dedup", "--json")
         ambiguous = call(*plan)
         assert ambiguous["status"] == "clarification_required"
-        assert "ambiguous_start" in {q["code"] for q in ambiguous["decisions_required"]}
+        (question,) = ambiguous["decisions_required"]
+        assert question["code"] == "ambiguous_start"
+        assert question["phase"] == "planning"
         for start, filename in (
             ("reads", "through-dedup.json"),
             ("assembly", "dedup.json"),
@@ -91,7 +93,9 @@ def main() -> None:
             assert not call("validate", *args, *draft, expected=1)["valid"]
             preview = call(*plan, "--start-from", start)
             assert "review_wait_policy_required" in {
-                q["code"] for q in preview["decisions_required"]
+                q["code"]
+                for q in preview["decisions_required"]
+                if q["phase"] == "before_run"
             }
             sequence = [s["stage"] for s in preview["stages"]]
             assert sequence == (
