@@ -14,13 +14,6 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 SKILL = ROOT / "skills" / "gene-agent"
-TEMPLATES = (
-    "envs.yaml.example",
-    "contig_manifest.template.yaml",
-    "contig_run_config.template.json",
-    "existing_assembly_manifest.template.yaml",
-    "dedup_run_config.template.json",
-)
 
 
 def check_wheel(wheel: Path, version: str) -> None:
@@ -85,9 +78,18 @@ def main() -> None:
             ):
                 archive.write(SKILL / relative, f"gene-agent/{relative}")
             archive.writestr("gene-agent/VERSION", version + "\n")
-            for name in TEMPLATES:
+            archive.write(
+                ROOT / "docs/examples/envs.yaml.example",
+                "gene-agent/templates/envs.yaml.example",
+            )
+            for name in (
+                "reads.yaml",
+                "assembly.yaml",
+                "through-dedup.json",
+                "dedup.json",
+            ):
                 archive.write(
-                    ROOT / "docs" / "examples" / name, f"gene-agent/templates/{name}"
+                    SKILL / "templates" / name, f"gene-agent/templates/{name}"
                 )
         for artifact in (wheel, skill_archive):
             print(shutil.copyfile(artifact, output / artifact.name))

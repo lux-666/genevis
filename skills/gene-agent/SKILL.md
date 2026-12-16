@@ -1,22 +1,23 @@
 ---
 name: gene-agent
-description: Operate Gene Agent on the current host. Use when the user wants to prepare or validate a manifest and RunConfig, start an analysis, inspect an existing session, submit a review decision, or locate its assembly and evidence.
+description: Plan, clarify, validate and run a local Gene Agent task, inspect a session, submit a bound review decision or verify its delivered result. Use the installed public CLI, not Python internals.
 ---
 
-# Gene Agent
+# Gene Agent on this host
 
-Use the installed `gene-agent` CLI in the intended local environment. Run `gene-agent --version` to identify the executable. In a release bundle, compare its output with this folder's `VERSION` file. The distributed folder also provides the official starting templates. The data root is the directory above `runs/`. The manifest supplies the session ID.
+Check `gene-agent --version` against `VERSION`. Stop on mismatch. Use only public commands and this folder; no checkout, developer imports or guessing missing templates. The data root is the directory **above** `runs/`.
 
-## Prepare and start
+## New request
 
-1. For a new configuration, read [Inputs and configuration](references/inputs-and-config.md). Choose templates that match the starting material and goal. Confirm missing sample facts, the ordered stages, local execution consent, and the review policy. Use a fresh session ID for a new run.
-2. Before starting Assembly, even from an existing config, check [Assembly knowledge](references/inputs-and-config.md#assembly-knowledge). Report the advisor modes and the external case source. If the intended source is unclear, resolve it with the user before launch. A successful draft validation alone says nothing about case loading.
-3. Save the manifest and RunConfig. Each file resolves its relative paths from its own directory. Run `gene-agent validate --manifest MANIFEST --run-config RUN_CONFIG`. Read the JSON `error` or `warnings` and resolve them with the user's inputs. Validation checks the drafts. The run command also checks host readiness before freezing them.
-4. Once the user has authorized the run, use `gene-agent run --manifest MANIFEST --run-config RUN_CONFIG --data-dir DATA_ROOT`. Preserve the chosen review policy. Any nonzero review wait requires real stdin and stdout TTYs. Use an attached terminal when needed.
+1. Read [Inputs and configuration](references/inputs-and-config.md). Establish the exact endpoint, input roles, sample grouping and platform. Ask about ambiguous facts, never infer them from filenames. Prepare the manifest in the user's workspace, not inside the Skill.
+2. Run `gene-agent plan --manifest MANIFEST --through ENDPOINT --json`. If a draft exists add `--run-config CONFIG`. Retain an explicit `--start-from reads|assembly` on every re-plan when both starts exist. Do not discard supporting files.
+3. Read `status`, not just exit code. For `clarification_required`, ask one short grouped set of questions in the user's language from `decisions_required`. Explain the effect of each option; permit custom seconds. For `blocked`, report the exact blockers and also collect outstanding decisions. Never silently switch routes, models, case sources, waits, budgets or endpoints. `error` requires correction. A single unavailable alternative need not block other candidates.
+4. Keep confirmed answers, including explicit refusals. Reuse a batch decision only within its stated scope. Distinguish a user-approved setting from an example or software default. Ask about intended strategy, case sources, budget and optional filtering when relevant; do not ask for data the system can establish. Never turn a plan-only request into a run.
+5. Fill the appropriate draft. Check `gene-agent validate --manifest MANIFEST --run-config CONFIG` and repeat `plan` with the final config. Present start, inputs, exact ordered steps, assumptions, strategies, model/case source, effective waits and per-step permissions. `ready_for_review` is not authorization. If the request is plan-only, stop here. If execution is already authorized for this exact summary, do not ask twice.
+6. Only for the approved scope, run `gene-agent run --manifest MANIFEST --run-config CONFIG --data-dir DATA_ROOT`. Use an attached terminal when required. A preflight failure is not a session; inspect before deciding to retry. Never alter the user's policy to fit a noninteractive shell.
 
-## Inspect, review, and find results
+## Existing session
 
-- Inspect with `gene-agent inspect --session-id SESSION --data-dir DATA_ROOT --json`. Use `supervision_state` and `workflow_progress` to identify the current state. If the run is blocked, surface the current review and available decisions.
-- For a startup failure, report the CLI error and distinguish an invalid draft, a missing host dependency, and an existing failed run. If no run was frozen, correct the failed preflight before retrying. For a frozen run, inspect its existing session before deciding how to proceed.
-- For a user's decision at a blocked gate, use `gene-agent review --session-id SESSION --data-dir DATA_ROOT` in an interactive terminal, or generate a fresh bound template with `inspect --write-decision-template DECISION.json`. Keep its session and request bindings and fill only the decision fields that express the user's choice. Submit with `gene-agent resume --session-id SESSION --data-dir DATA_ROOT --decision-file DECISION.json`. Reinspect after submitting.
-- Read [Finding stage results](references/stage-results.md) to locate the adopted assembly and check case evidence after an Assembly advisor run. Start with `final_assembly.primary_output_path` for the final FASTA and the artifact index for individual stage results.
+- Use `gene-agent inspect --session-id SESSION --data-dir DATA_ROOT --json`. Report the durable state, progress, active gate or failure. Do not launch a second worker or restart a countdown. If an active process owns execution, observe it.
+- At a waiting gate ask for any unresolved decision. Use `gene-agent review --session-id SESSION --data-dir DATA_ROOT` interactively or obtain a fresh bound template with `inspect --write-decision-template DECISION.json`. Preserve its identity and hashes; fill the user's decision, never submit a template default as consent. Use `gene-agent resume --session-id SESSION --data-dir DATA_ROOT --decision-file DECISION.json --checkpointer sqlite` and inspect again. Omit the decision file only to recover an already committed intent when instructed by durable state.
+- Only report a final assembly for `completed` with verified `final_assembly`. See [results and evidence](references/stage-results.md). Run `gene-agent audit-route --run-dir DATA_ROOT/runs/SESSION` to check frozen execution coverage. Exit 0 means complete coverage, 2 incomplete or skipped, 1 invalid evidence. None certifies biological quality.

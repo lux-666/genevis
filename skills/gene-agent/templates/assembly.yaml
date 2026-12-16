@@ -1,0 +1,5 @@
+session_id: null
+assets:
+  - asset_type: assembly_fasta_registered
+    paths: []  # exactly one registered FASTA
+# Add supporting reads with explicit platform and paths when applicable.

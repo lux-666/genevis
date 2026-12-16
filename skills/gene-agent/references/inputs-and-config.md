@@ -1,77 +1,23 @@
 # Inputs and configuration
 
-Use `manifest.yaml` to register sample facts and files. Use `run.json` to request stages in order and set their execution, parameters, and review policy. The CLI adds Inventory as the first step. Repeated stages in `requested_stages` are separate steps. Resolve relative paths from the directory of the file that declares them.
+## Scope and file ownership
 
-## Pick a starting point
+For new plans this release supports **one confirmed long-read input family** through `read_qc`, `genome_survey`, `assembly` or `assembly_dedup`, and an existing assembly through `assembly_dedup`. For other goals, mixed or uncertain inputs, report the limitation. Do not shorten the task, force an unsupported method or invent a second workflow. Existing runs can still be inspected and reviewed.
 
-Start with the release Skill's `templates/` directory. It contains the contig pair, the existing assembly manifest, the Dedup config, and the host environment example. A source checkout matching the CLI version provides the same files and the remaining templates below under `docs/examples/`. Copy the chosen files to the user's working directory and replace sample values. The minimal drafts below cover common starting points when a template is unavailable.
+Copy `templates/reads.yaml` or `templates/assembly.yaml` and fill `session_id` (fresh string), `assets[].paths` (nonempty list), and the confirmed roles. Relative paths resolve against the declaring file. Register `raw_long_reads` or `clean_long_reads` with explicit `platform` (`pacbio_hifi`, `ont`, `clr`, `cycloneseq`). An existing `assembly_fasta_registered` takes a single FASTA. Keep supporting reads as a separate asset if provided. Never assign a sample or platform based on the suffix.
 
-| Starting material and goal | Manifest template | RunConfig template |
-| --- | --- | --- |
-| Raw long reads to contigs | `contig_manifest.template.yaml` | `contig_run_config.template.json` |
-| Existing assembly for quality review | `existing_assembly_manifest.template.yaml` | `assembly_review_run_config.template.json` |
-| Existing assembly for Dedup | `existing_assembly_manifest.template.yaml` | `dedup_run_config.template.json` |
-| Existing assembly and Hi-C pairs for scaffolding | `hic_manifest.template.yaml` | `hic_run_config.template.json` |
-| Existing assembly and long reads for GapCloser | `gapcloser_manifest.template.yaml` | `gapcloser_run_config.template.json` |
-| Existing assembly and HiFi reads for T2T or Base Polish | `hifi_finishing_manifest.template.yaml` | `t2t_run_config.template.json`, `base_polish_run_config.template.json`, or `finishing_run_config.template.json` |
-| HiFi reads and Hi-C pairs for the complete route | `hifi_complete_manifest.template.yaml` | `hifi_complete_run_config.template.json` |
+Call `plan` first with just the manifest and endpoint. Use the resulting stages, not a default full pipeline. Inventory is implicit. `templates/through-dedup.json` and `templates/dedup.json` are **incomplete forms**, intentionally invalid until answered. Remove unused steps and their settings, including Survey settings when omitted. Never submit null placeholders. Do not insert an extra Review. Preserve explicit occurrence order; ask about any conflict.
 
-- Confirm the sequencing platform and the role of each input. Register Illumina or Hi-C pairs by lane with `paired_reads: [{r1: PATH, r2: PATH}]`. Ask the user for ambiguous mate pairing. For mixed, joint, or Trio inputs consult `docs/user_guide/materials-and-assembly.md` in the matching source checkout.
-- Assembly needs a genome-size estimate from the manifest or a preceding locally executed Genome Survey. The Assembly stage selects and approves its method. For a contig run through Dedup, stop the template's stage list at `assembly_dedup` and omit the unused `assembly_review` block. When Review is requested, provide the NCBI scientific name in `user_metadata.target_species` and configure its databases on the host.
-- Dedup `read_depth` needs the corresponding long reads. With only a FASTA, discuss `self_alignment` and obtain explicit purge approval if the user wants an actual purge attempt. A template can contain approvals or stages beyond what the user requested, so confirm them before use.
-- Use `gene-agent validate --manifest MANIFEST --run-config RUN_CONFIG` on the finished drafts. Preserve the user's review waits when preparing the launch.
+## Questions to resolve
 
-## Assembly knowledge
+- For every retained step, `allow_local_execution` must be a boolean. A local run, filter, purge, and adoption are separate decisions. No approved length filter means omit it. Do not translate a request for a plan into authorization.
+- `review_policy.max_blocked_seconds`: integer `-1` waits for a person indefinitely; `0` tries permitted automatic actions immediately (may adopt outputs or stop on failure); a positive value allows the operator to take over before expiry and only eligible automatic actions at expiry. No eligible action can mean waiting for a person. The runtime default 300 is **not** consent. Ask once, including the option of custom seconds. Override a registered stage using `review_policy.stages.STAGE.max_blocked_seconds`. Nonzero effective waits, including Inventory, need real stdin and stdout terminals. `plan` run through a pipe may report `tty_required`; use an attached terminal instead of editing the policy.
+- Assembly requires a confirmed manifest `genome_size_estimate` in bases or prior locally executed Survey. For Survey request the approved `genome_survey.survey_parameters.kmer_size` (positive integer), `hash_size` (nonempty string), and `shared_parameters.species_facts.ploidy` (positive integer). Do not assume diploidy. Do not preselect Assembly tools or tool arguments; selection is deferred.
+- Confirm the intended `assembly.method_route_advisor` and `assembly.parameter_advisor` separately (`advisor` or `deterministic_baseline`, both default to `advisor`). `assembly_dedup.recommendation_mode` accepts the same choices but defaults to `deterministic_baseline`. Preserve any experiment controls. Record agreed resource limits; `threads` is a positive integer within each applicable settings block. Do not promise enforcement of unspecified host limits.
+- For Dedup confirm `automatic_purge_approved` explicitly and `coverage_mode` (`read_depth` by default needs compatible supporting long reads; `self_alignment` may be requested for FASTA alone). Missing reads do not authorize a change. A refusal to purge does not constitute a successful purge.
 
-For a run containing `assembly`, report `assembly.method_route_advisor` and `assembly.parameter_advisor` separately. Both default to `advisor`. Preserve explicit `deterministic_baseline` settings. Skip the case-source question for runs without Assembly or with both advisors disabled.
+## Host and knowledge
 
-The wheel includes software guidance. Paper cases are a separate host directory. For an advisor run, preserve the configured `assembly.case_source`, resolving it relative to the RunConfig file. When drafting a config, reuse the user's established case directory for this project if known. If the choice is unspecified, ask for the local directory or an explicit run with built-in guidance alone. Honor a deliberate no-cases control. Never silently drop a missing or broken source, or choose a directory just because it exists.
+Set `GENE_AGENT_ENVS_CONFIG` to the active absolute mapping. For setup use `gene-agent bootstrap --config PATH` with user consent; `templates/envs.yaml.example` is only a host example. Export `GENE_AGENT_LLM_MODEL` and any required provider configuration or use the host `.env` next to the mapping (one level above if under `config/`). Never print secrets. `plan` does not call the endpoint; `run` checks mandatory model readiness again.
 
-Before launch, check the resolved directory with the Python environment that provides `gene-agent`, from outside the source checkout. Pass its absolute path as the last argument.
-
-```bash
-python -c 'import sys; from app.knowledge.assembly_cases import load_case_papers; papers = load_case_papers(sys.argv[1]); print(len(papers), "papers", sum(len(p.cases) for p in papers), "cases", sum(c.parameter_eligible for p in papers for c in p.cases), "parameter-eligible")' "/absolute/path/to/cases"
-```
-
-For a case-backed run, resolve load errors or an empty library before starting. If zero cases are parameter-eligible, explain that limitation. Record the resolved path in the draft's `assembly.case_source` when enabling cases. The live directory is read again for each new recommendation.
-
-## Host setup
-
-Use the same absolute path for the active machine config in both bootstrap and later runs. Set `GENE_AGENT_ENVS_CONFIG` to that path. With the required external tools installed, use `gene-agent bootstrap --config PATH` or copy and edit the supplied `envs.yaml.example`. Host paths and tools belong in this config. Enable database and AutoHiC groups only for hardware and data already configured on this host. The CLI checks dependencies for the requested workflow before it freezes the run.
-
-## Minimal drafts without a source checkout
-
-For an existing FASTA, use this manifest shape. Replace the example session ID and file path.
-
-```yaml
-session_id: existing-assembly-01
-assets:
-  - asset_type: assembly_fasta_registered
-    paths: [./assembly.fasta]
-```
-
-For explicitly approved, FASTA-only Dedup using the deterministic self-alignment route, pair that manifest with this RunConfig. The example waits for human input. Set the wait to the user's chosen policy.
-
-```json
-{
-  "requested_stages": [{"stage": "assembly_dedup", "allow_local_execution": true}],
-  "assembly_dedup": {
-    "automatic_purge_approved": true,
-    "coverage_mode": "self_alignment",
-    "recommendation_mode": "deterministic_baseline"
-  },
-  "review_policy": {"max_blocked_seconds": -1}
-}
-```
-
-For Review instead, add the user's `user_metadata.target_species` to the existing-assembly manifest and request `assembly_review` with confirmed local execution and review settings.
-
-For Read QC starting from raw long reads, use the manifest below. The example assumes the user confirmed PacBio HiFi. Request `read_qc` with confirmed local execution. Add later stages according to the goal and ask for their required inputs.
-
-```yaml
-session_id: reads-qc-01
-assets:
-  - asset_type: raw_long_reads
-    paths: [./reads.fastq.gz]
-    platform: pacbio_hifi
-```
+Assembly advisors use built-in guidance. For optional paper cases, check `configuration` from `plan`: a run-specific `assembly.case_source` directory overrides host `GENE_AGENT_CASE_DIRECTORY` (absolute, also available via bootstrap update). Explicit `assembly.disable_cases: true` suppresses inheritance and cannot accompany a path. An unset source uses built-in guidance alone. Confirm the intended choice if unclear. Never drop an unreadable/empty library. Report the resolved source and counts; zero parameter-eligible cases is not evidence of a model call. No paper library is required for existing-assembly Dedup or when both Assembly advisors are off.

@@ -1,0 +1,9 @@
+{
+  "requested_stages": [{"stage": "assembly_dedup", "allow_local_execution": null}],
+  "review_policy": {"max_blocked_seconds": null},
+  "assembly_dedup": {
+    "automatic_purge_approved": null,
+    "coverage_mode": null,
+    "recommendation_mode": null
+  }
+}
