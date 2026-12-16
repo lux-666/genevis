@@ -183,3 +183,42 @@ def test_probe_only_compatible_candidates_and_block_only_exhausted_routes(cli):
     raw["default"]["conda_bin"] = "/missing/conda"
     envs.write_text(json.dumps(raw))
     assert cli(through="read_qc")["blockers"][0]["code"] == "missing_tool"
+
+
+def test_plan_reports_model_and_case_choices_without_polluting_host(cli, monkeypatch):
+    import os
+
+    monkeypatch.delenv("GENE_AGENT_LLM_MODEL", raising=False)
+    Path(".env").write_text("GENE_AGENT_LLM_MODEL=fixture\n")
+    for _ in range(2):
+        reply = cli(through="assembly", size=100)
+        assert reply["configuration"]["model_source"] == "dotenv"
+        assert {
+            "assembly.method_route_advisor",
+            "assembly.parameter_advisor",
+            "assembly.case_source",
+        } <= {q.get("field") for q in reply["decisions_required"]}
+        assert "GENE_AGENT_LLM_MODEL" not in os.environ
+    monkeypatch.setenv("GENE_AGENT_LLM_MODEL", "explicit")
+    monkeypatch.setenv("GENE_AGENT_CASE_DIRECTORY", "/missing/cases")
+    assert cli(through="assembly", size=100)["status"] == "blocked"
+    draft = {
+        "requested_stages": [
+            {"stage": s, "allow_local_execution": True} for s in ("read_qc", "assembly")
+        ],
+        "review_policy": {"max_blocked_seconds": 0},
+        "assembly": {
+            "method_route_advisor": "advisor",
+            "parameter_advisor": "advisor",
+            "disable_cases": True,
+        },
+    }
+    reply = cli(through="assembly", size=100, config=draft)
+    assert reply["status"] == "ready_for_review"
+    assert reply["configuration"]["model_source"] == "environment"
+    assert reply["configuration"]["case_source"] == "disabled"
+    monkeypatch.delenv("GENE_AGENT_LLM_API_KEY")
+    assert (
+        cli(through="assembly", size=100, config=draft)["blockers"][0]["code"]
+        == "model_configuration"
+    )

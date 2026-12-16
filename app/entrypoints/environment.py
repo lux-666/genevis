@@ -15,9 +15,12 @@ def candidate_dotenv_paths() -> list[Path]:
     return [project_root_for_config(active_config_path()) / ".env"]
 
 
-def load_dotenv_without_override(paths: list[Path] | None = None) -> Path | None:
+def load_dotenv_without_override(
+    paths: list[Path] | None = None, *, target: dict[str, str] | None = None
+) -> Path | None:
     """Apply the first existing dotenv without overriding exported variables."""
 
+    env = os.environ if target is None else target
     for path in paths if paths is not None else candidate_dotenv_paths():
         if not path.exists():
             continue
@@ -26,6 +29,6 @@ def load_dotenv_without_override(paths: list[Path] | None = None) -> Path | None
             if not line or line.startswith("#") or "=" not in line:
                 continue
             key, value = line.split("=", 1)
-            os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
+            env.setdefault(key.strip(), value.strip().strip('"').strip("'"))
         return path
     return None

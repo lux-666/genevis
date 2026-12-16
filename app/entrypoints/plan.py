@@ -12,6 +12,7 @@ from app.entrypoints.case_source import resolve_cases
 from app.entrypoints.draft import declared_inputs, draft_summary
 from app.entrypoints.environment import load_dotenv_without_override
 from app.entrypoints.plan_methods import plan_methods
+from app.execution.run_readiness import run_requires_llm
 from app.llm.config import load_llm_profile
 from app.schemas.run_config import (
     DEFAULT_REVIEW_MAX_BLOCKED_SECONDS,
@@ -57,7 +58,9 @@ def plan(args: argparse.Namespace, *, tty: bool) -> dict[str, Any]:
     roles = {a.asset_type for a in manifest.assets}
     reads = roles.intersection({"raw_long_reads", "clean_long_reads"})
     existing = "assembly_fasta_registered" in roles
-    target = args.through
+    target = args.through.strip()
+    if not target:
+        return error("invalid_arguments", "Specify a nonempty --through endpoint.")
     questions: list[dict[str, Any]] = []
     blockers: list[dict[str, Any]] = []
     stages: list[str] = []
@@ -244,7 +247,7 @@ def plan(args: argparse.Namespace, *, tty: bool) -> dict[str, Any]:
                 field="assets[].platform",
             )
         )
-    if "assembly_dedup" in stages:
+    if target == "assembly_dedup" and (stages or questions):
         dedup = draft.assembly_dedup if draft else None
         if not dedup or "automatic_purge_approved" not in dedup.model_fields_set:
             questions.append(
@@ -256,7 +259,11 @@ def plan(args: argparse.Namespace, *, tty: bool) -> dict[str, Any]:
                     options=[False, True],
                 )
             )
-        if not reads and (not dedup or dedup.coverage_mode == "read_depth"):
+        if (
+            not reads
+            and (not dedup or dedup.coverage_mode == "read_depth")
+            and (not dedup or dedup.automatic_purge_approved)
+        ):
             questions.append(
                 issue(
                     "missing_depth_reads",
@@ -265,24 +272,36 @@ def plan(args: argparse.Namespace, *, tty: bool) -> dict[str, Any]:
                     field="assembly_dedup.coverage_mode",
                 )
             )
-    exported = "GENE_AGENT_LLM_MODEL" in os.environ
-    load_dotenv_without_override()
-    model = load_llm_profile().model.strip()
-    configuration = {
+    in_scope = draft is not None and draft.requested_stage_names() == stages
+    env = dict(os.environ)
+    load_dotenv_without_override(target=env)
+    profile = load_llm_profile(env)
+    model = profile.model.strip()
+    model_source = "default"
+    if "GENE_AGENT_LLM_MODEL" in os.environ:
+        model_source = "environment"
+    elif "GENE_AGENT_LLM_MODEL" in env:
+        model_source = "dotenv"
+    configuration: dict[str, Any] = {
         "scope": "run_config" if draft else "host_defaults",
         "model": model or None,
-        "model_source": (
-            "environment"
-            if exported
-            else "dotenv"
-            if "GENE_AGENT_LLM_MODEL" in os.environ
-            else "default"
-        )
-        if model
-        else "unset",
+        "model_source": model_source if model else "unset",
     }
+    if (
+        draft
+        and in_scope
+        and run_requires_llm(draft)
+        and not (profile.api_key and model)
+    ):
+        blockers.append(
+            issue(
+                "model_configuration",
+                "Mandatory model or credentials missing.",
+                "Configure the requested model on this host; do not switch strategy.",
+            )
+        )
     try:
-        _, cases = resolve_cases(draft or scope)
+        _, cases = resolve_cases(draft if draft and in_scope else scope, env)
         configuration.update(cases)
     except (ValueError, OSError) as exc:
         configuration.update(case_source="unknown", case_directory=None)
@@ -293,7 +312,32 @@ def plan(args: argparse.Namespace, *, tty: bool) -> dict[str, Any]:
                 "Repair the selected case directory; do not silently disable it.",
             )
         )
-    in_scope = draft is not None and draft.requested_stage_names() == stages
+    if "assembly" in stages:
+        assembly = draft.assembly if draft else None
+        for key in ("method_route_advisor", "parameter_advisor"):
+            if not assembly or key not in assembly.model_fields_set:
+                questions.append(
+                    issue(
+                        "advisor_choice",
+                        f"Which strategy for {key}?",
+                        "Confirm the intended strategy, including experiment controls.",
+                        field=f"assembly.{key}",
+                        options=["advisor", "deterministic_baseline"],
+                        runtime_default="advisor",
+                    )
+                )
+        if configuration["case_source"] == "unset" and (
+            not assembly
+            or "advisor" in (assembly.method_route_advisor, assembly.parameter_advisor)
+        ):
+            questions.append(
+                issue(
+                    "case_source_choice",
+                    "Use external cases or built-in guidance alone?",
+                    "Set assembly.case_source or set assembly.disable_cases to true.",
+                    field="assembly.case_source",
+                )
+            )
     methods, failures = plan_methods(
         draft if draft and in_scope else scope, read_type, proposed=not in_scope
     )

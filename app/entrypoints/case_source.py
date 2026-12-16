@@ -1,13 +1,18 @@
 """Resolve external cases only for a new plan or launch, never on resume."""
 
 import os
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
 from app.schemas.run_config import AssemblyRunConfig, RunConfig
 
 
-def resolve_cases(config: RunConfig) -> tuple[RunConfig, dict[str, Any]]:
+def resolve_cases(
+    config: RunConfig, env: Mapping[str, str] | None = None
+) -> tuple[RunConfig, dict[str, Any]]:
+    if env is None:
+        env = os.environ
     assembly = config.assembly or AssemblyRunConfig()
     source = "unset"
     directory = None
@@ -17,7 +22,7 @@ def resolve_cases(config: RunConfig) -> tuple[RunConfig, dict[str, Any]]:
         elif assembly.case_source:
             directory = assembly.case_source
             source = "run_config"
-        elif host := os.environ.get("GENE_AGENT_CASE_DIRECTORY"):
+        elif host := env.get("GENE_AGENT_CASE_DIRECTORY"):
             if not Path(host).is_absolute():
                 raise ValueError("GENE_AGENT_CASE_DIRECTORY must be an absolute path")
             directory = str(Path(host).resolve())

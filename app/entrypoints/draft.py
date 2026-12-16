@@ -29,7 +29,11 @@ def draft_summary(config: RunConfig) -> dict[str, Any]:
     waits = review_waits(config)
     policy = config.review_policy
     stages = config.requested_stage_names()
-    settings: dict[str, Any] = {}
+    settings: dict[str, Any] = {
+        name: value
+        for name in ["shared_parameters", *stages]
+        if (value := getattr(config, name)) is not None
+    }
     if "assembly" in stages:
         settings["assembly"] = config.assembly or AssemblyRunConfig()
     if "assembly_dedup" in stages:
