@@ -272,6 +272,15 @@ class AssemblyRunConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     case_source: str | None = Field(default=None, min_length=1)
+    disable_cases: StrictBool | None = None
+
+    @model_validator(mode="after")
+    def _case_source_choice(self) -> "AssemblyRunConfig":
+        if self.disable_cases and self.case_source:
+            raise ValueError(
+                "assembly.disable_cases conflicts with assembly.case_source"
+            )
+        return self
 
     threads: int = Field(default=32, gt=0)
     hifi_reads_ref: str | None = None

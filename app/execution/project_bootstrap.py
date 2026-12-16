@@ -35,10 +35,11 @@ _MODEL_VALUE_KEYS = {
     "chromosome_model_path": "chromosome",
 }
 _SECRET_ENV_KEYS = {"GENE_AGENT_LLM_API_KEY"}
-_LLM_ENV_KEYS = (
+_HOST_ENV_KEYS = (
     "GENE_AGENT_LLM_API_KEY",
     "GENE_AGENT_LLM_BASE_URL",
     "GENE_AGENT_LLM_MODEL",
+    "GENE_AGENT_CASE_DIRECTORY",
 )
 _UPDATE_CONFIG_FIELDS = frozenset(
     {
@@ -539,7 +540,7 @@ def _collect_project_bootstrap_update_plan(
                 )
             )
 
-    for dotenv_key in _LLM_ENV_KEYS:
+    for dotenv_key in _HOST_ENV_KEYS:
         choices.append(
             _UpdateChoice(
                 approval_key=f".env.{dotenv_key}",
@@ -738,7 +739,7 @@ def _validate_dotenv_plan(plan: ProjectBootstrapPlan) -> None:
             raise ValueError(
                 f"bootstrap only writes GENE_AGENT_* values to .env: {key}"
             )
-        if plan.update_mode and key not in _LLM_ENV_KEYS:
+        if plan.update_mode and key not in _HOST_ENV_KEYS:
             raise ValueError(f"bootstrap update does not manage .env field: {key}")
         if not value or "\n" in value or "\r" in value:
             raise ValueError(f"invalid .env value for bootstrap field: {key}")

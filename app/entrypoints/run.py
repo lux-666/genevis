@@ -388,6 +388,9 @@ def start_prepared_run(
     on_frozen: Callable[[], None] | None = None,
 ) -> int:
     """Preflight, freeze, and execute inputs confirmed through either entrypoint."""
+    from dataclasses import replace
+
+    from app.entrypoints.case_source import resolve_cases
     from app.execution.run_readiness import (
         effective_method_closure,
         preflight_run_readiness,
@@ -395,6 +398,9 @@ def start_prepared_run(
     from app.reference.ncbi import species_name_from_metadata
     from app.storage.frozen_inputs import freeze_session_inputs
 
+    resolved, _ = resolve_cases(prepared.run_config)
+    if resolved is not prepared.run_config:
+        prepared = replace(prepared, run_config=resolved)
     effective_methods = effective_method_closure(
         prepared.run_config, selected_methods=selected_methods
     )
