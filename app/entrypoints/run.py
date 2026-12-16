@@ -265,7 +265,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     bootstrap_parser.add_argument(
         "--config",
         default=None,
-        help="Path to envs.yaml (default: config/envs.yaml)",
+        help="Override GENE_AGENT_ENVS_CONFIG, user or default envs.yaml",
     )
 
     return parser.parse_args(argv)
@@ -1761,7 +1761,7 @@ def _run_bootstrap(args: argparse.Namespace) -> int:
     )
 
     # Keep bootstrap on the same active-config selection used by run/freeze:
-    # explicit CLI path > GENE_AGENT_ENVS_CONFIG > repository default.
+    # explicit CLI path > GENE_AGENT_ENVS_CONFIG > user > repository default.
     config_path = _bootstrap_config_path(args.config)
 
     update_requested = bool(getattr(args, "update", False))
@@ -2078,6 +2078,8 @@ def main(argv: list[str] | None = None) -> int:
             )
         )
         return 0
+    if args.command == "inspect":
+        return _run_inspect(args)
     # Parse first so an explicit bootstrap config selects its own project .env;
     # every other command derives the same single source from the active mapping.
     if args.command == "bootstrap" and args.config:
@@ -2089,8 +2091,6 @@ def main(argv: list[str] | None = None) -> int:
         _load_dotenv_without_override()
     if args.command in {"run", "rerun-assembly"}:
         return _run(args)
-    if args.command == "inspect":
-        return _run_inspect(args)
     if args.command == "storage-audit":
         return _run_storage_audit(args)
     if args.command == "resume":

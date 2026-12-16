@@ -235,6 +235,12 @@ def test_plan_reports_model_and_case_choices_without_polluting_host(cli, monkeyp
     assert reply["status"] == "ready_for_review"
     assert reply["configuration"]["model_source"] == "environment"
     assert reply["configuration"]["case_source"] == "disabled"
+    monkeypatch.delenv("GENE_AGENT_LLM_MODEL")
+    Path(".env").unlink()
+    reply = cli(through="assembly", size=100, config=draft)
+    assert reply["configuration"]["model_source"] == "default"
+    assert reply["status"] == "clarification_required"
+    assert reply["decisions_required"][0]["code"] == "model_confirmation"
     monkeypatch.delenv("GENE_AGENT_LLM_API_KEY")
     assert (
         cli(through="assembly", size=100, config=draft)["blockers"][0]["code"]

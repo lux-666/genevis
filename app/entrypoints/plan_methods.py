@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import subprocess
 from functools import partial
+from pathlib import Path
 from typing import Any
 
 import yaml
@@ -22,7 +23,11 @@ from app.schemas.run_config import RunConfig
 
 
 def plan_methods(
-    config: RunConfig, read_type: NormalizedReadType | None, *, proposed: bool
+    config: RunConfig,
+    read_type: NormalizedReadType | None,
+    *,
+    proposed: bool,
+    mapping: Path,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     candidates: dict[str, dict[str, Any]] = {}
     for step in workflow_steps_from_run_config(config):
@@ -60,7 +65,7 @@ def plan_methods(
     if not rows:
         return [], []
     try:
-        resolver = EnvResolver()
+        resolver = EnvResolver(mapping)
     except (OSError, ValueError, TypeError, yaml.YAMLError):
         return rows, [
             {

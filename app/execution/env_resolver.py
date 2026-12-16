@@ -1,7 +1,7 @@
 """Stage- and method-specific conda environment resolution for local execution.
 
-The resolver loads one active host mapping: ``GENE_AGENT_ENVS_CONFIG`` when it
-is set, otherwise the checkout-local ``config/envs.yaml``.  The override picks
+The resolver loads one active host mapping: an explicit environment override,
+a user-bound mapping, or the checkout-local ``config/envs.yaml``. The override picks
 a different path; it does not create a merge/overlay hierarchy.  The resolver
 answers "what conda env should method X run in" and runs the small preflight
 probes (env exists, required tool inside the env).
@@ -36,21 +36,24 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_CONFIG_PATH = PROJECT_ROOT / "config" / "envs.yaml"
 
 
-def active_config_path() -> Path:
-    """Return the single active env-config path.
-
-    Honors ``GENE_AGENT_ENVS_CONFIG`` when set.  Relative overrides resolve
-    against the caller's current working directory, matching ordinary CLI path
-    semantics and ``server_check.sh``.  The default remains checkout-anchored,
-    so invoking the CLI from another directory does not select another file.
-    """
+def active_config() -> tuple[Path, str]:
+    """Resolve only trusted locations; never search an Agent's working tree."""
     override = os.environ.get("GENE_AGENT_ENVS_CONFIG")
     if override:
-        path = Path(override).expanduser()
-        if not path.is_absolute():
-            path = Path.cwd() / path
-        return path.resolve(strict=False)
-    return DEFAULT_CONFIG_PATH
+        return Path(override).expanduser().resolve(strict=False), "environment"
+    base = Path(os.environ.get("XDG_CONFIG_HOME", ""))
+    if not base.is_absolute():
+        base = Path.home() / ".config"
+    user = base / "gene-agent" / "envs.yaml"
+    # Resolve a link to the original host file so its relative paths and .env
+    # keep their owner. A broken binding must not select a different host.
+    if user.is_symlink() or user.exists():
+        return user.resolve(strict=False), "user"
+    return DEFAULT_CONFIG_PATH, "default"
+
+
+def active_config_path() -> Path:
+    return active_config()[0]
 
 
 PreflightStatus = Literal["ok", "blocked_env", "missing_tool"]

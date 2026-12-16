@@ -17,7 +17,6 @@
 set -euo pipefail
 
 CALLER_CWD="$(pwd -P)"
-ENV_CONFIG_OVERRIDE="${GENE_AGENT_ENVS_CONFIG:-}"
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 REPO_ROOT="$(CDPATH= cd -- "${SCRIPT_DIR}/.." && pwd -P)"
 cd "${REPO_ROOT}"
@@ -34,13 +33,6 @@ elif [[ $# -eq 1 ]]; then
     RUN_CONFIG="${CALLER_CWD}/$1"
   fi
 fi
-if [[ -z "${ENV_CONFIG_OVERRIDE}" ]]; then
-  ENVS_CONFIG="config/envs.yaml"
-elif [[ "${ENV_CONFIG_OVERRIDE}" = /* ]]; then
-  ENVS_CONFIG="${ENV_CONFIG_OVERRIDE}"
-else
-  ENVS_CONFIG="${CALLER_CWD}/${ENV_CONFIG_OVERRIDE}"
-fi
 
 fail() {
   printf 'error: %s\n' "$1" >&2
@@ -54,7 +46,6 @@ ok() {
 echo "== gene-agent server check =="
 echo "scope: orchestrator prerequisites, configured fixed tool/package closure, and host databases"
 echo "run config: ${RUN_CONFIG}"
-echo "environment config: ${ENVS_CONFIG}"
 echo "note: gene-agent run separately validates the LLM endpoint and real inputs before freeze"
 
 if command -v git >/dev/null 2>&1 && git rev-parse --git-dir >/dev/null 2>&1; then
@@ -76,6 +67,14 @@ if ! python -c 'import sys; raise SystemExit(sys.version_info < (3, 11))'; then
   fail "active orchestrator environment requires Python 3.11 or newer"
 fi
 ok "active orchestrator Python is 3.11 or newer"
+
+ENVS_CONFIG="$(PYTHONDONTWRITEBYTECODE=1 python -c '
+import os, sys
+from app.execution.env_resolver import active_config_path
+os.chdir(sys.argv[1])
+print(active_config_path())
+' "${CALLER_CWD}")"
+echo "environment config: ${ENVS_CONFIG}"
 
 # The TUI uses sqlite checkpoints for durable execution and review, so the
 # orchestrator environment must carry langgraph-checkpoint-sqlite.

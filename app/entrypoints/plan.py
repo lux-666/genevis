@@ -12,6 +12,8 @@ from app.entrypoints.case_source import resolve_cases
 from app.entrypoints.draft import declared_inputs, draft_error, draft_summary
 from app.entrypoints.environment import load_dotenv_without_override
 from app.entrypoints.plan_methods import plan_methods
+from app.execution.env_resolver import active_config
+from app.execution.project_bootstrap import project_root_for_config
 from app.execution.run_readiness import run_requires_llm
 from app.llm.config import load_llm_profile
 from app.schemas.run_config import (
@@ -274,7 +276,10 @@ def plan(args: argparse.Namespace, *, tty: bool) -> dict[str, Any]:
             )
     in_scope = draft is not None and draft.requested_stage_names() == stages
     env = dict(os.environ)
-    load_dotenv_without_override(target=env)
+    mapping, mapping_source = active_config()
+    dotenv = load_dotenv_without_override(
+        [project_root_for_config(mapping) / ".env"], target=env
+    )
     profile = load_llm_profile(env)
     model = profile.model.strip()
     model_source = "default"
@@ -284,22 +289,30 @@ def plan(args: argparse.Namespace, *, tty: bool) -> dict[str, Any]:
         model_source = "dotenv"
     configuration: dict[str, Any] = {
         "scope": "run_config" if draft else "host_defaults",
+        "envs_config": str(mapping),
+        "envs_config_source": mapping_source,
+        "dotenv_path": str(dotenv) if dotenv else None,
         "model": model or None,
         "model_source": model_source if model else "unset",
     }
-    if (
-        draft
-        and in_scope
-        and run_requires_llm(draft)
-        and not (profile.api_key and model)
-    ):
-        blockers.append(
-            issue(
-                "model_configuration",
-                "Mandatory model or credentials missing.",
-                "Configure the requested model on this host; do not switch strategy.",
+    if draft and in_scope and run_requires_llm(draft):
+        if not (profile.api_key and model):
+            blockers.append(
+                issue(
+                    "model_configuration",
+                    "Mandatory model or credentials missing.",
+                    "Configure the requested model; do not switch strategy.",
+                )
             )
-        )
+        elif model_source == "default":
+            questions.append(
+                issue(
+                    "model_confirmation",
+                    "Only the software default model is available. Is it intended?",
+                    "Check the host mapping and set GENE_AGENT_LLM_MODEL explicitly.",
+                    field="GENE_AGENT_LLM_MODEL",
+                )
+            )
     try:
         _, cases = resolve_cases(draft if draft and in_scope else scope, env)
         configuration.update(cases)
@@ -339,7 +352,10 @@ def plan(args: argparse.Namespace, *, tty: bool) -> dict[str, Any]:
                 )
             )
     methods, failures = plan_methods(
-        draft if draft and in_scope else scope, read_type, proposed=not in_scope
+        draft if draft and in_scope else scope,
+        read_type,
+        proposed=not in_scope,
+        mapping=mapping,
     )
     blockers.extend(failures)
     status, action = (

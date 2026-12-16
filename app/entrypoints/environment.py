@@ -29,6 +29,9 @@ def load_dotenv_without_override(
             if not line or line.startswith("#") or "=" not in line:
                 continue
             key, value = line.split("=", 1)
-            env.setdefault(key.strip(), value.strip().strip('"').strip("'"))
+            key = key.strip()
+            # The selected mapping owns this dotenv, not the other way around.
+            if key not in {"GENE_AGENT_ENVS_CONFIG", "HOME", "XDG_CONFIG_HOME"}:
+                env.setdefault(key, value.strip().strip('"').strip("'"))
         return path
     return None

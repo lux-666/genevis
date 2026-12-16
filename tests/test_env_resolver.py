@@ -21,6 +21,41 @@ from app.schemas.descriptors import FrozenAttemptSpec
 
 
 class EnvResolverPrecedenceTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        env = patch.dict(os.environ, {"XDG_CONFIG_HOME": directory.name})
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("GENE_AGENT_ENVS_CONFIG", None)
+
+    def test_host_binding_keeps_its_dotenv_and_never_redirects(self):
+        from app.entrypoints.environment import load_dotenv_without_override
+
+        root = Path(os.environ["XDG_CONFIG_HOME"])
+        link = root / "gene-agent/envs.yaml"
+        link.parent.mkdir()
+        host = root / "host/config/envs.yaml"
+        host.parent.mkdir(parents=True)
+        host.write_text("default: {fallback_env: shared}")
+        (root / "host/.env").write_text(
+            "GENE_AGENT_LLM_MODEL=chosen\nGENE_AGENT_ENVS_CONFIG=/other\n"
+            "HOME=/other\nXDG_CONFIG_HOME=/other\n"
+        )
+        link.symlink_to(host)
+        self.assertEqual(env_resolver.active_config(), (host.resolve(), "user"))
+        target = {}
+        load_dotenv_without_override(target=target)
+        self.assertEqual(target, {"GENE_AGENT_LLM_MODEL": "chosen"})
+        self.assertEqual(EnvResolver().resolve(stage="unknown").conda_env, "shared")
+        host.unlink()
+        with self.assertRaises(FileNotFoundError):
+            EnvResolver()
+        os.environ["GENE_AGENT_ENVS_CONFIG"] = "override.yaml"
+        self.assertEqual(
+            env_resolver.active_config(), (Path.cwd() / "override.yaml", "environment")
+        )
+
     def test_default_active_config_is_cwd_independent(self):
         with tempfile.TemporaryDirectory() as tmp:
             previous = Path.cwd()

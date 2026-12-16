@@ -39,10 +39,10 @@ def main() -> None:
         env = {k: v for k, v in os.environ.items() if not k.startswith("GENE_AGENT_")}
         env["GENE_AGENT_ENVS_CONFIG"] = str(envs)
 
-        def cli(*args: str) -> subprocess.CompletedProcess[str]:
+        def cli(*args: str, cwd: Path = root) -> subprocess.CompletedProcess[str]:
             return subprocess.run(
                 [str(executable), *args],
-                cwd=root,
+                cwd=cwd,
                 env=env,
                 stdin=subprocess.DEVNULL,
                 capture_output=True,
@@ -104,6 +104,34 @@ def main() -> None:
         )
         preview = ("plan", *input_args, "--through", "read_qc", "--json")
         assert json.loads(cli(*preview).stdout)["status"] == "ready_for_review"
+        # A fresh Agent has only the user's binding, not the original shell.
+        del env["GENE_AGENT_ENVS_CONFIG"]
+        env["XDG_CONFIG_HOME"] = str(root / "xdg")
+        binding = root / "xdg/gene-agent/envs.yaml"
+        binding.parent.mkdir(parents=True)
+        binding.symlink_to(envs)
+        (root / ".env").write_text("GENE_AGENT_LLM_MODEL=host-model\n")
+        workspace = root / "empty-workspace"
+        workspace.mkdir()
+        (workspace / ".env").write_text("GENE_AGENT_LLM_MODEL=wrong\n")
+        other = cli(
+            "plan",
+            "--through",
+            "read_qc",
+            "--json",
+            "--manifest",
+            str(root / "manifest.yaml"),
+            "--run-config",
+            str(root / "run.json"),
+            cwd=workspace,
+        )
+        assert other.returncode == 0, other
+        discovered = json.loads(other.stdout)
+        assert discovered["status"] == "ready_for_review"
+        config = discovered["configuration"]
+        assert config["envs_config_source"] == "user"
+        assert config["envs_config"] == str(envs.resolve())
+        assert config["model_source"] == "dotenv" and config["model"] == "host-model"
         conda.write_text('#!/bin/sh\ncase "$*" in *seqkit) exit 1;; esac\nexit 0\n')
         failed = cli("run", *input_args, "--data-dir", "runs-data")
         assert failed.returncode == 1, failed
