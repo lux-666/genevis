@@ -41,6 +41,10 @@ README 不复制第二份方法表或完整工作流数组。
 
 ## Current Capabilities
 
+- 外部 Agent 可用 `gene-agent plan --manifest MANIFEST --through ENDPOINT --json`
+  只读规划并收集待确认项。首版只覆盖长读段到 `assembly_dedup` 以内的终点，
+  或已有组装到 `assembly_dedup`；不覆盖下文完整五阶段示例。规划不授权启动。
+  同版本 wheel、Skill 和真实主机的[批测前验收](docs/user_guide/batch-test-candidate.md)；
 - 结构化 `manifest + RunConfig` 的确定性启动入口；
 - 可选 TUI intake 与可编辑规划；
 - occurrence 级本地执行授权，允许同一 stage 重复出现；
