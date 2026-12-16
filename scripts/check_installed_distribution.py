@@ -36,7 +36,8 @@ def main() -> None:
         )
         assert "assembly.candidate.hifiasm" in plan.config_data["methods"]
         assert "assembly_dedup.purge_dups" in plan.config_data["methods"]
-        env = {**os.environ, "GENE_AGENT_ENVS_CONFIG": str(envs)}
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GENE_AGENT_")}
+        env["GENE_AGENT_ENVS_CONFIG"] = str(envs)
 
         def cli(*args: str) -> subprocess.CompletedProcess[str]:
             return subprocess.run(
@@ -77,11 +78,19 @@ def main() -> None:
         (root / "reads.fastq").write_text("@read\nACGT\n+\nIIII\n", encoding="utf-8")
         valid = cli("validate", *input_args)
         assert valid.returncode == 0 and json.loads(valid.stdout)["valid"], valid
+        # The shell still sees a tool after its target environment loses it.
+        tool = root / "seqkit"
+        tool.write_text("#!/bin/sh\nexit 0\n")
+        tool.chmod(0o755)
+        env["PATH"] = str(root) + os.pathsep + env["PATH"]
+        conda = root / "conda"
+        conda.write_text("#!/bin/sh\nexit 0\n")
+        conda.chmod(0o755)
         envs.write_text(
             json.dumps(
                 {
                     "default": {
-                        "conda_bin": str(root / "missing-conda"),
+                        "conda_bin": str(conda),
                         "fallback_env": "fixture",
                     },
                     "methods": {
@@ -93,9 +102,15 @@ def main() -> None:
             ),
             encoding="utf-8",
         )
+        preview = ("plan", *input_args, "--through", "read_qc", "--json")
+        assert json.loads(cli(*preview).stdout)["status"] == "ready_for_review"
+        conda.write_text('#!/bin/sh\ncase "$*" in *seqkit) exit 1;; esac\nexit 0\n')
         failed = cli("run", *input_args, "--data-dir", "runs-data")
         assert failed.returncode == 1, failed
         assert "read_qc.long_read_stats.seqkit_stats" in failed.stderr, failed
+        blocked = json.loads(cli(*preview).stdout)
+        assert blocked["status"] == "blocked"
+        assert blocked["method_candidates"][0]["missing_tools"] == ["seqkit"]
         assert not (root / "runs-data").exists()
 
         (root / "run.json").write_text(
