@@ -157,6 +157,15 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Write a JSON decision-file template for the active review gate",
     )
 
+    audit_parser = subparsers.add_parser(
+        "audit-route",
+        help="Verify execution coverage against the frozen workflow",
+        description="Read-only JSON. Exit 0: full coverage, 2: incomplete or skipped, "
+        "1: invalid evidence. This is not a biological quality verdict.",
+        epilog="gene-agent audit-route --run-dir DATA_ROOT/runs/SESSION",
+    )
+    audit_parser.add_argument("--run-dir", type=Path, required=True)
+    audit_parser.add_argument("--compare-hic-execution-from", type=Path)
     storage_audit_parser = subparsers.add_parser(
         "storage-audit",
         help="Audit one v2 run's storage without changing it",
@@ -2010,6 +2019,10 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(response, ensure_ascii=False))
         return int(response["status"] == "error")
     args = _parse_args(argv)
+    if args.command == "audit-route":
+        from app.diagnostics.route_acceptance import run_audit
+
+        return run_audit(args)
     if args.command == "validate":
         from app.entrypoints.draft import declared_inputs, draft_summary
         from app.storage.frozen_inputs import prepare_session_inputs

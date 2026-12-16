@@ -190,6 +190,9 @@ def test_noninteractive_parent_delivers_once(tmp_path, interrupt):
     (call,) = advisors["parameters"]["calls"]
     assert call["status"] == "parsed" and call["case_count"] == 0
     assert "raw_response" not in call
+    audit = cli("audit-route", "--run-dir", str(tmp_path / "out/runs/batch"))
+    assert audit.returncode == 0, audit.stdout + audit.stderr
+    assert json.loads(audit.stdout)["status"] == "complete_execution_coverage"
     calls = (tmp_path / "calls").read_text().splitlines()
     assert len(calls) == 2 and calls[-1] == "purge_dups"
     assert cli("run", *inputs, *root).returncode == 0

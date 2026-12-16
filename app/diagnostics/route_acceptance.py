@@ -498,7 +498,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--run-dir", type=Path, required=True)
     parser.add_argument("--compare-hic-execution-from", type=Path)
-    args = parser.parse_args()
+    return run_audit(parser.parse_args())
+
+
+def run_audit(args: argparse.Namespace) -> int:
+    """Share the same report and exit codes with the installed CLI."""
     try:
         report = audit_route(args.run_dir)
         if args.compare_hic_execution_from:
