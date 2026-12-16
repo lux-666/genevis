@@ -1,0 +1,327 @@
+"""Read-only planning for distributed long-read and existing-assembly paths."""
+
+from __future__ import annotations
+
+import argparse
+import os
+import uuid
+from typing import Any
+
+from app.domains.assembly.selection import normalize_read_type
+from app.entrypoints.case_source import resolve_cases
+from app.entrypoints.draft import declared_inputs, draft_summary
+from app.entrypoints.environment import load_dotenv_without_override
+from app.llm.config import load_llm_profile
+from app.schemas.run_config import (
+    DEFAULT_REVIEW_MAX_BLOCKED_SECONDS,
+    RunConfig,
+    load_run_config,
+)
+from app.storage.frozen_inputs import prepare_session_inputs
+from app.workflow import stages_through
+
+
+def issue(code: str, message: str, recovery: str, **details: Any) -> dict[str, Any]:
+    return {"code": code, "message": message, "recovery": recovery, **details}
+
+
+def error(code: str, message: str) -> dict[str, Any]:
+    return {
+        "schema_version": 1,
+        "command": "plan",
+        "status": "error",
+        "next_action": {"type": "correct_input"},
+        "error": issue(code, message, "Correct the input and rerun plan."),
+    }
+
+
+def plan(args: argparse.Namespace, *, tty: bool) -> dict[str, Any]:
+    try:
+        inputs = prepare_session_inputs(
+            manifest_draft=args.manifest, run_config_draft={"requested_stages": []}
+        )
+    except (OSError, ValueError):
+        return error(
+            "invalid_manifest",
+            "Check the manifest schema, session ID and relative input paths.",
+        )
+    try:
+        draft = load_run_config(args.run_config) if args.run_config else None
+    except (OSError, ValueError):
+        return error(
+            "invalid_run_config",
+            "Check the RunConfig JSON, fields and explicit per-stage consent.",
+        )
+    manifest = inputs.manifest
+    roles = {a.asset_type for a in manifest.assets}
+    reads = roles.intersection({"raw_long_reads", "clean_long_reads"})
+    existing = "assembly_fasta_registered" in roles
+    target = args.through
+    questions: list[dict[str, Any]] = []
+    blockers: list[dict[str, Any]] = []
+    stages: list[str] = []
+    start = args.start_from
+    if target not in {"read_qc", "genome_survey", "assembly", "assembly_dedup"}:
+        blockers.append(
+            issue(
+                "unsupported_route",
+                "This endpoint is outside the public planner scope.",
+                "Use a separately reviewed configuration; do not shorten the target.",
+            )
+        )
+    elif target == "assembly_dedup" and reads and existing and not start:
+        questions.append(
+            issue(
+                "ambiguous_start",
+                "Start from reads or the existing assembly?",
+                "Pass --start-from with the confirmed choice.",
+                field="--start-from",
+                options=["reads", "assembly"],
+            )
+        )
+    elif start == "assembly" or (
+        not start and existing and not reads and target == "assembly_dedup"
+    ):
+        if existing and target == "assembly_dedup":
+            start = "assembly"
+            stages = [target]
+        else:
+            blockers.append(
+                issue(
+                    "unsupported_route",
+                    "Requested assembly start does not match the inputs or target.",
+                    "Check the declared assembly and endpoint.",
+                )
+            )
+    elif not reads:
+        blockers.append(
+            issue(
+                "unsupported_route",
+                "No supported long-read start.",
+                "Confirm input roles and the requested starting point.",
+            )
+        )
+    else:
+        start = "reads"
+        stages = list(stages_through(target))
+        if (
+            "clean_long_reads" in reads
+            and "raw_long_reads" not in reads
+            and target != "read_qc"
+        ):
+            stages.remove("read_qc")
+        if manifest.genome_size_estimate and "assembly" in stages:
+            stages.remove("genome_survey")
+
+    # This projection is never a runnable draft or a grant of local execution.
+    scope = RunConfig.model_validate(
+        {
+            "requested_stages": [
+                {"stage": s, "allow_local_execution": False} for s in stages
+            ]
+        }
+    )
+    summary = draft_summary(draft or scope)
+    if draft and stages:
+        actual = draft.requested_stage_names()
+        if (
+            not actual
+            or actual[-1] != target
+            or (start == "assembly" and actual != stages)
+            or ("assembly" in stages and "assembly" not in actual)
+        ):
+            questions.append(
+                issue(
+                    "scope_conflict",
+                    "Draft conflicts with the requested start or endpoint.",
+                    "Confirm the scope before editing the draft.",
+                    field="requested_stages",
+                    actual=actual,
+                    expected=stages,
+                )
+            )
+        elif actual != stages:
+            questions.append(
+                issue(
+                    "sequence_differs",
+                    "The explicit sequence differs from the suggested route.",
+                    "Review the exact order and repeats; do not rewrite silently.",
+                    field="requested_stages",
+                    actual=actual,
+                    expected=stages,
+                )
+            )
+        try:
+            prepare_session_inputs(manifest_draft=manifest, run_config_draft=draft)
+        except (ValueError, OSError) as exc:
+            questions.append(
+                issue(
+                    "draft_conflict",
+                    str(exc),
+                    "Resolve the input conflict and validate again.",
+                )
+            )
+    if stages or questions:
+        if not draft:
+            questions.append(
+                issue(
+                    "execution_consent",
+                    "Plan only, or allow local execution for the selected steps?",
+                    "Record per-step consent. Planning never authorizes launch.",
+                    field="requested_stages[].allow_local_execution",
+                    options=[False, True],
+                )
+            )
+        if any(w["source"] == "default" for w in summary["review_waits"].values()):
+            questions.append(
+                issue(
+                    "review_wait_policy_required",
+                    "How long should the foreground executor wait for review?",
+                    "-1 waits for a person; 0 attempts permitted actions immediately; "
+                    "positive seconds allow takeover and only eligible actions "
+                    "at timeout.",
+                    field="review_policy.max_blocked_seconds",
+                    options=[-1, 0],
+                    allow_custom_positive_integer=True,
+                    runtime_default=DEFAULT_REVIEW_MAX_BLOCKED_SECONDS,
+                )
+            )
+        elif draft and summary["requires_tty"] and not tty:
+            blockers.append(
+                issue(
+                    "tty_required",
+                    "This launch needs real stdin and stdout terminals.",
+                    "Use a terminal. Never change waits without consent.",
+                )
+            )
+    if "genome_survey" in stages and not manifest.genome_size_estimate:
+        facts = (
+            draft.shared_parameters.species_facts
+            if draft and draft.shared_parameters
+            else None
+        )
+        if not facts or not facts.ploidy:
+            questions.append(
+                issue(
+                    "ploidy_required",
+                    "What ploidy should Survey use?",
+                    "Confirm the sample fact; do not copy the example.",
+                    field="shared_parameters.species_facts.ploidy",
+                )
+            )
+        if (
+            not draft
+            or not draft.genome_survey
+            or not draft.genome_survey.survey_parameters
+        ):
+            questions.append(
+                issue(
+                    "survey_settings",
+                    "Which Survey settings are approved?",
+                    "Supply confirmed settings or an existing genome-size estimate.",
+                    field="genome_survey.survey_parameters",
+                )
+            )
+    shared = draft.shared_parameters if draft else None
+    platforms = {a.platform for a in manifest.assets if a.asset_type in reads}
+    platform = (
+        shared.platform
+        if shared and shared.platform
+        else next(iter(platforms))
+        if len(platforms) == 1
+        else None
+    )
+    read_type = normalize_read_type(
+        shared.read_type if shared else None, platform=platform
+    )
+    if "assembly" in stages and not read_type:
+        questions.append(
+            issue(
+                "read_type_required",
+                "Confirm the long-read platform and input selection.",
+                "Declare the platform in the manifest and resolve mixed inputs.",
+                field="assets[].platform",
+            )
+        )
+    if "assembly_dedup" in stages:
+        dedup = draft.assembly_dedup if draft else None
+        if not dedup or "automatic_purge_approved" not in dedup.model_fields_set:
+            questions.append(
+                issue(
+                    "purge_consent",
+                    "Is automatic purge approved?",
+                    "Do not infer approval from execution consent.",
+                    field="assembly_dedup.automatic_purge_approved",
+                    options=[False, True],
+                )
+            )
+        if not reads and (not dedup or dedup.coverage_mode == "read_depth"):
+            questions.append(
+                issue(
+                    "missing_depth_reads",
+                    "No long reads supplied for the depth route.",
+                    "Supply reads or confirm a different supported route.",
+                    field="assembly_dedup.coverage_mode",
+                )
+            )
+    exported = "GENE_AGENT_LLM_MODEL" in os.environ
+    load_dotenv_without_override()
+    model = load_llm_profile().model.strip()
+    configuration = {
+        "scope": "run_config" if draft else "host_defaults",
+        "model": model or None,
+        "model_source": (
+            "environment"
+            if exported
+            else "dotenv"
+            if "GENE_AGENT_LLM_MODEL" in os.environ
+            else "default"
+        )
+        if model
+        else "unset",
+    }
+    try:
+        _, cases = resolve_cases(draft or scope)
+        configuration.update(cases)
+    except (ValueError, OSError) as exc:
+        configuration.update(case_source="unknown", case_directory=None)
+        blockers.append(
+            issue(
+                "case_source_unavailable",
+                str(exc),
+                "Repair the selected case directory; do not silently disable it.",
+            )
+        )
+    status, action = (
+        ("blocked", "resolve_blocker")
+        if blockers
+        else ("clarification_required", "ask_user")
+        if questions
+        else ("ready_for_review", "review_plan")
+    )
+    return {
+        "schema_version": 1,
+        "command": "plan",
+        "plan_id": uuid.uuid4().hex,
+        "status": status,
+        "next_action": {"type": action},
+        "target_stage": target,
+        "start_from": start,
+        "inputs": declared_inputs(manifest),
+        "configuration": configuration,
+        "draft": summary if draft else None,
+        "stages": [
+            {
+                "stage": s,
+                "status": "planned",
+                "reason": "Requested endpoint"
+                if s == target
+                else "Suggested upstream step",
+            }
+            for s in stages
+        ],
+        "method_candidates": [],
+        "decisions_required": questions,
+        "blockers": blockers,
+        "warnings": inputs.declarations.manifest_report["warnings"],
+    }

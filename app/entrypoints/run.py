@@ -72,6 +72,26 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--version", action="version", version=__version__)
     subparsers = parser.add_subparsers(dest="command")
 
+    plan_parser = subparsers.add_parser(
+        "plan",
+        help="Read-only plan and questions; no session or execution",
+        description="Read-only JSON plan. No session, model calls or analysis. "
+        "Inspect status even on exit 0; errors exit nonzero.",
+        epilog="gene-agent plan --manifest m.yaml --through assembly_dedup --json",
+    )
+    plan_parser.add_argument("--manifest", required=True)
+    plan_parser.add_argument(
+        "--through",
+        required=True,
+        help="Exact endpoint: read_qc, genome_survey, assembly or assembly_dedup",
+    )
+    plan_parser.add_argument("--start-from", choices=("reads", "assembly"))
+    plan_parser.add_argument(
+        "--run-config", help="Optional RunConfig draft to compare without editing"
+    )
+    plan_parser.add_argument(
+        "--json", action="store_true", help="Single JSON object (default)"
+    )
     run_parser = subparsers.add_parser(
         "run",
         help="Start a deterministic workflow from structured input files",
@@ -1952,6 +1972,25 @@ def _run_bootstrap(args: argparse.Namespace) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     """CLI main entry."""
+    arguments = sys.argv[1:] if argv is None else argv
+    if arguments[:1] == ["plan"]:
+        from app.entrypoints.plan import error, plan
+
+        try:
+            args = _parse_args(arguments)
+        except SystemExit as exc:
+            if exc.code == 0:
+                return 0
+            response = error("invalid_arguments", "See gene-agent plan --help.")
+        else:
+            try:
+                response = plan(args, tty=_foreground_review_available())
+            except (OSError, ValueError, RuntimeError):
+                response = error(
+                    "planning_failed", "Check host configuration and retry."
+                )
+        print(json.dumps(response, ensure_ascii=False))
+        return int(response["status"] == "error")
     args = _parse_args(argv)
     if args.command == "validate":
         from app.entrypoints.draft import declared_inputs, draft_summary

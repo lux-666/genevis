@@ -1,0 +1,139 @@
+import json
+from pathlib import Path
+from unittest.mock import patch
+
+import jsonschema
+import pytest
+
+from app.entrypoints.run import main
+
+SCHEMA = json.loads(
+    (
+        Path(__file__).resolve().parents[1]
+        / "docs/architecture/reference/data-contract.md"
+    )
+    .read_text()
+    .split('<a id="cli-plan-response"></a>')[1]
+    .split("```json")[1]
+    .split("```")[0]
+)
+
+
+@pytest.fixture
+def cli(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("GENE_AGENT_ENVS_CONFIG", str(tmp_path / "config/envs.yaml"))
+    monkeypatch.delenv("GENE_AGENT_CASE_DIRECTORY", raising=False)
+    monkeypatch.setenv("GENE_AGENT_LLM_API_KEY", "not-for-output")
+    Path("reads.fq").write_text("@r\nAC\n+\nII\n")
+    Path("source.fa").write_text(">a\nAC\n")
+
+    def invoke(
+        *args,
+        reads=True,
+        existing=False,
+        size=None,
+        config=None,
+        through="assembly_dedup",
+    ):
+        assets = []
+        if reads:
+            assets.append(
+                {
+                    "asset_type": "raw_long_reads",
+                    "paths": ["reads.fq"],
+                    "platform": "pacbio_hifi",
+                }
+            )
+        if existing:
+            assets.append(
+                {"asset_type": "assembly_fasta_registered", "paths": ["source.fa"]}
+            )
+        Path("m.json").write_text(
+            json.dumps(
+                {"session_id": "plan", "assets": assets, "genome_size_estimate": size}
+            )
+        )
+        argv = ["plan", "--manifest", "m.json", "--through", through, "--json", *args]
+        if config is not None:
+            Path("c.json").write_text(json.dumps(config))
+            argv += ["--run-config", "c.json"]
+        before = {p: p.read_bytes() for p in tmp_path.iterdir() if p.is_file()}
+        with (
+            patch(
+                "app.storage.frozen_inputs.freeze_session_inputs",
+                side_effect=AssertionError,
+            ),
+            patch(
+                "app.entrypoints.run._foreground_review_available", return_value=False
+            ),
+        ):
+            code = main(argv)
+        stdout = capsys.readouterr().out
+        assert "not-for-output" not in stdout
+        result = json.loads(stdout)
+        jsonschema.validate(result, SCHEMA)
+        assert code == int(result["status"] == "error")
+        assert not (tmp_path / "runs").exists()
+        assert all(p.read_bytes() == data for p, data in before.items())
+        return result
+
+    return invoke
+
+
+def test_plan_exact_scope_and_questions(cli):
+    p = cli()
+    assert [s["stage"] for s in p["stages"]] == [
+        "read_qc",
+        "genome_survey",
+        "assembly",
+        "assembly_dedup",
+    ]
+    assert {
+        "review_wait_policy_required",
+        "execution_consent",
+        "ploidy_required",
+        "purge_consent",
+    } <= {q["code"] for q in p["decisions_required"]}
+    assert [s["stage"] for s in cli(size=100, through="assembly")["stages"]] == [
+        "read_qc",
+        "assembly",
+    ]
+    p = cli(existing=True)
+    assert (
+        p["status"] == "clarification_required"
+        and p["decisions_required"][0]["code"] == "ambiguous_start"
+    )
+    p = cli("--start-from", "assembly", existing=True)
+    assert len(p["inputs"]) == 2 and [s["stage"] for s in p["stages"]] == [
+        "assembly_dedup"
+    ]
+    assert cli(through="t2t")["status"] == "blocked"
+    assert cli("--manifest", "missing")["error"]["code"] == "invalid_manifest"
+    assert cli("--start-from", "other")["error"]["code"] == "invalid_arguments"
+
+
+def test_explicit_wait_and_draft_scope(cli):
+    draft = {
+        "requested_stages": [
+            {"stage": "assembly_dedup", "allow_local_execution": True}
+        ],
+        "assembly_dedup": {
+            "automatic_purge_approved": True,
+            "coverage_mode": "self_alignment",
+        },
+        "review_policy": {"max_blocked_seconds": 0},
+    }
+    p = cli(reads=False, existing=True, config=draft)
+    assert p["status"] == "ready_for_review"
+    draft["review_policy"]["max_blocked_seconds"] = 300
+    p = cli(reads=False, existing=True, config=draft)
+    assert p["blockers"][0]["code"] == "tty_required"
+    del draft["review_policy"]
+    draft["requested_stages"].append(
+        {"stage": "assembly_review", "allow_local_execution": True}
+    )
+    p = cli(reads=False, existing=True, config=draft)
+    assert {"review_wait_policy_required", "scope_conflict"} <= {
+        q["code"] for q in p["decisions_required"]
+    }
