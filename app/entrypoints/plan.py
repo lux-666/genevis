@@ -11,6 +11,7 @@ from app.domains.assembly.selection import normalize_read_type
 from app.entrypoints.case_source import resolve_cases
 from app.entrypoints.draft import declared_inputs, draft_summary
 from app.entrypoints.environment import load_dotenv_without_override
+from app.entrypoints.plan_methods import plan_methods
 from app.llm.config import load_llm_profile
 from app.schemas.run_config import (
     DEFAULT_REVIEW_MAX_BLOCKED_SECONDS,
@@ -292,6 +293,11 @@ def plan(args: argparse.Namespace, *, tty: bool) -> dict[str, Any]:
                 "Repair the selected case directory; do not silently disable it.",
             )
         )
+    in_scope = draft is not None and draft.requested_stage_names() == stages
+    methods, failures = plan_methods(
+        draft if draft and in_scope else scope, read_type, proposed=not in_scope
+    )
+    blockers.extend(failures)
     status, action = (
         ("blocked", "resolve_blocker")
         if blockers
@@ -320,7 +326,7 @@ def plan(args: argparse.Namespace, *, tty: bool) -> dict[str, Any]:
             }
             for s in stages
         ],
-        "method_candidates": [],
+        "method_candidates": methods,
         "decisions_required": questions,
         "blockers": blockers,
         "warnings": inputs.declarations.manifest_report["warnings"],

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import subprocess
 from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -35,8 +36,9 @@ def preflight_methods(
     resolver: EnvResolver,
     *,
     runner: Callable[..., Any] | None = None,
+    method_specs: list[tuple[str, EnvSpec]] | None = None,
 ) -> list[MethodPreflightResult]:
-    """Probe every configured method, grouping identical conda targets.
+    """Probe the supplied or configured methods, grouped by conda target.
 
     The existing :func:`preflight` function remains the single probe contract.
     Grouping only reduces duplicate environment/tool probes; the returned list
@@ -45,7 +47,8 @@ def preflight_methods(
     grouped: OrderedDict[tuple[str, str | None, str | None], dict[str, Any]] = (
         OrderedDict()
     )
-    method_specs = resolver.configured_method_specs()
+    if method_specs is None:
+        method_specs = resolver.configured_method_specs()
 
     for method_name, spec in method_specs:
         key = (spec.conda_bin, spec.conda_env, spec.conda_prefix)
@@ -69,7 +72,7 @@ def preflight_methods(
         )
         try:
             group_result = preflight(grouped_spec, runner=runner)
-        except OSError as exc:
+        except (OSError, subprocess.TimeoutExpired) as exc:
             group_result = PreflightResult(
                 status="blocked_env",
                 env_target=base_spec.display_target(),

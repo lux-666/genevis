@@ -22,6 +22,23 @@ SCHEMA = json.loads(
 @pytest.fixture
 def cli(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
+    Path("config").mkdir()
+    Path("config/envs.yaml").write_text(
+        json.dumps(
+            {
+                "default": {"conda_bin": "/bin/echo", "fallback_env": "fixture"},
+                "stages": {
+                    name: {"required_tools": ["stub"]}
+                    for name in (
+                        "read_qc",
+                        "assembly",
+                        "genome_survey",
+                        "assembly_dedup",
+                    )
+                },
+            }
+        )
+    )
     monkeypatch.setenv("GENE_AGENT_ENVS_CONFIG", str(tmp_path / "config/envs.yaml"))
     monkeypatch.delenv("GENE_AGENT_CASE_DIRECTORY", raising=False)
     monkeypatch.setenv("GENE_AGENT_LLM_API_KEY", "not-for-output")
@@ -137,3 +154,32 @@ def test_explicit_wait_and_draft_scope(cli):
     assert {"review_wait_policy_required", "scope_conflict"} <= {
         q["code"] for q in p["decisions_required"]
     }
+
+
+def test_probe_only_compatible_candidates_and_block_only_exhausted_routes(cli):
+    from app.execution.env_resolver import PreflightResult
+
+    envs = Path("config/envs.yaml")
+    raw = json.loads(envs.read_text())
+    raw["methods"] = {
+        f"assembly.candidate.{name}": {"required_tools": [name]}
+        for name in ("flye", "hifiasm", "nextdenovo", "hifiasm_ont")
+    }
+    envs.write_text(json.dumps(raw))
+    missing = ["flye"]
+    with patch("app.execution.method_preflight.preflight") as probe:
+        probe.side_effect = lambda spec, runner: PreflightResult(
+            status="missing_tool", env_target="fixture", missing_tools=missing
+        )
+        p = cli(through="assembly", size=100)
+        assert not p["blockers"]
+        assert "hifiasm_ont" not in probe.call_args.args[0].required_tools
+        assert any(
+            m["selection_state"] == "deferred" and m["runtime_available"]
+            for m in p["method_candidates"]
+        )
+        missing.extend(["hifiasm", "nextdenovo"])
+        assert cli(through="assembly", size=100)["status"] == "blocked"
+    raw["default"]["conda_bin"] = "/missing/conda"
+    envs.write_text(json.dumps(raw))
+    assert cli(through="read_qc")["blockers"][0]["code"] == "missing_tool"
