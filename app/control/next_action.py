@@ -27,6 +27,17 @@ def build_next_action(
             "relevant_refs": [],
         }
 
+    if integrity_error := summary.get("final_assembly_integrity_error"):
+        return {
+            "kind": "final_assembly_integrity_error",
+            "summary": (
+                "Final delivery failed verification. Do not report success or "
+                f"use this output. Check the delivery evidence: {integrity_error}"
+            ),
+            "required_fields": [],
+            "relevant_refs": [],
+        }
+
     review_status = summary.get("latest_review_status")
     if (
         summary.get("supervision_state") == "blocked_human"

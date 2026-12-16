@@ -672,6 +672,7 @@ class EntrypointTests(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assertEqual(stderr, "")
             self.assertIsNotNone(summary["final_assembly"], summary)
+            self.assertEqual(summary["next_action"]["kind"], "completed")
             self.assertEqual(
                 summary["final_assembly"]["primary_output_path"], str(assembly.path)
             )
@@ -697,6 +698,11 @@ class EntrypointTests(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assertEqual(stderr, "")
             self.assertIsNone(summary["final_assembly"])
+            self.assertEqual(summary["supervision_state"], "completed")
+            self.assertEqual(
+                summary["next_action"]["kind"], "final_assembly_integrity_error"
+            )
+            self.assertNotIn("command", summary["next_action"])
             self.assertIn(
                 "integrity validation", summary["final_assembly_integrity_error"]
             )
@@ -737,6 +743,9 @@ class EntrypointTests(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assertEqual(stderr, "")
             self.assertIsNone(summary["final_assembly"])
+            self.assertEqual(
+                summary["next_action"]["kind"], "final_assembly_integrity_error"
+            )
             self.assertIn(
                 "not canonically completed",
                 summary["final_assembly_integrity_error"],
