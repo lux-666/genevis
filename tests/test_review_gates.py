@@ -133,30 +133,31 @@ def _apply_review_application(state: dict, request: ResumeReviewRequest) -> dict
     return dict(gate.load_apply_application()(state, application))
 
 
-try:
-    register_review_gate(
-        ReviewGateDeclaration(
-            stage="inventory",
-            gate_id="unit_review_gate",
-            decisions_allowed=("accept", "defer", "stop_human_review"),
-            intent_metadata_model="app.review.application:EmptyReviewMetadataV1",
-            validate_intent_request=(
-                "tests.test_review_gates:_validate_unit_gate_intent_request"
-            ),
-            effect_kind="tests.unit_review_gate.v1",
-            effect_model="tests.test_review_gates:_UnitReviewEffect",
-            prepare_application=(
-                "tests.test_review_gates:_prepare_unit_gate_application"
-            ),
-            apply_application="tests.test_review_gates:_apply_unit_gate_application",
-            template_preferred_decision="accept",
-        )
-    )
-except ValueError:
-    pass
-
-
 class ReviewGateRegistryTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        registry = patch.dict("app.review.gates._DECLARATIONS")
+        registry.start()
+        cls.addClassCleanup(registry.stop)
+        register_review_gate(
+            ReviewGateDeclaration(
+                stage="inventory",
+                gate_id="unit_review_gate",
+                decisions_allowed=("accept", "defer", "stop_human_review"),
+                intent_metadata_model="app.review.application:EmptyReviewMetadataV1",
+                validate_intent_request=(
+                    "tests.test_review_gates:_validate_unit_gate_intent_request"
+                ),
+                effect_kind="tests.unit_review_gate.v1",
+                effect_model="tests.test_review_gates:_UnitReviewEffect",
+                prepare_application=(
+                    "tests.test_review_gates:_prepare_unit_gate_application"
+                ),
+                apply_application="tests.test_review_gates:_apply_unit_gate_application",
+                template_preferred_decision="accept",
+            )
+        )
+
     def test_registered_gate_exposes_declaration(self):
         gate = get_review_gate("inventory", "unit_review_gate")
 
