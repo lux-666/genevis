@@ -499,6 +499,40 @@ class EntrypointTests(unittest.TestCase):
 
         self.assertEqual(session_id, "gene-20260508-000001")
 
+    def test_inspect_bad_layout_is_read_only_and_machine_readable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "runs/s1").mkdir(parents=True)
+            args = _parse_args(
+                [
+                    "inspect",
+                    "--session-id",
+                    "s1",
+                    "--data-dir",
+                    tmp,
+                    "--json",
+                    "--trace",
+                ]
+            )
+            marker = root / "layout.json"
+            for contents in (None, b"{", b"{}", b"\\xff"):
+                with self.subTest(contents=contents):
+                    if contents is not None:
+                        marker.write_bytes(contents)
+                    code, stdout, stderr = _capture_cli(_run_inspect, args)
+                    summary = json.loads(stdout)
+                    self.assertEqual(code, 1)
+                    self.assertEqual(summary["error"], "invalid_data_layout")
+                    self.assertEqual(
+                        summary["next_action"]["kind"], "inspect_unavailable"
+                    )
+                    self.assertIn("layout.json", summary["message"])
+                    self.assertNotIn("Traceback", stderr)
+                    self.assertEqual(
+                        marker.read_bytes() if marker.exists() else None, contents
+                    )
+                    self.assertEqual(list((root / "runs/s1").iterdir()), [])
+
     def test_inspect_missing_session_returns_nonzero(self):
         with tempfile.TemporaryDirectory() as tmp:
             data_root = Path(tmp) / "data"

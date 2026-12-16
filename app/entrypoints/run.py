@@ -1288,11 +1288,38 @@ def _run_inspect(args: argparse.Namespace) -> int:
     filters = _parse_inspect_filters(getattr(args, "filter", []) or [])
     if filters is None:
         return 1
-    data_root = _resolve_data_dir(args.data_dir)
-    data_dir = locate_session_data_dir(data_root, args.session_id)
-    if data_dir is None:
-        data_dir = SessionPaths(data_root, args.session_id).run_dir
-    summary = inspect_session(args.session_id, data_dir)
+    try:
+        data_root = _resolve_data_dir(args.data_dir)
+        data_dir = locate_session_data_dir(data_root, args.session_id)
+        if data_dir is None:
+            data_dir = SessionPaths(data_root, args.session_id).run_dir
+        summary = inspect_session(args.session_id, data_dir)
+    except (DataLayoutError, OSError) as exc:
+        code = (
+            "invalid_data_layout" if isinstance(exc, DataLayoutError) else "read_error"
+        )
+        if getattr(args, "json", False):
+            print(
+                json.dumps(
+                    {
+                        "session_id": args.session_id,
+                        "error": code,
+                        "message": str(exc),
+                        "next_action": {
+                            "kind": "inspect_unavailable",
+                            "summary": (
+                                "Check --data-dir, layout.json and session ID. "
+                                "Do not initialize or overwrite an existing run."
+                            ),
+                            "required_fields": [],
+                            "relevant_refs": [],
+                        },
+                    },
+                    ensure_ascii=False,
+                )
+            )
+        print(f"error: {code}: {exc}", file=sys.stderr)
+        return 1
     policy = (summary.get("execution") or {}).get("assembly_policy")
     if getattr(args, "json", False) and policy:
         from app.control.advisor_evidence import advisor_calls

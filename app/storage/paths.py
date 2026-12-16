@@ -299,7 +299,7 @@ def _read_layout_marker(marker: Path) -> dict[str, Any]:
         payload = json.loads(marker.read_text(encoding="utf-8"))
     except FileNotFoundError as exc:
         raise DataLayoutError(f"missing v2 data layout marker: {marker}") from exc
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise DataLayoutError(f"invalid data layout marker: {marker}") from exc
     if (
         not isinstance(payload, dict)
