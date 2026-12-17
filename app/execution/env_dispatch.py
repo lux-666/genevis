@@ -19,7 +19,6 @@ from app.execution.env_resolver import (
     DependencyResolver,
     EnvResolver,
     EnvSpec,
-    PackagePreflightResult,
     PackageSpec,
     conda_versions,
     package_preflight,
@@ -93,144 +92,89 @@ def resolve_method_env(
     """
     if not isinstance(workflow_step_id, str) or not workflow_step_id:
         raise ValueError("workflow_step_id must be a non-empty string")
-    if has_explicit_path_override(stage_out):
-        if _has_frozen_input_contract(data_dir):
-            return (
-                None,
-                [],
-                _record_preflight_block(
-                    data_dir=data_dir,
-                    session_id=session_id,
-                    input_manifest_ref=input_manifest_ref,
-                    stage=stage,
-                    method_name=method_name,
-                    workflow_step_id=workflow_step_id,
-                    status="blocked_env",
-                    env_target="frozen-dependency-contract",
-                    missing_tools=[],
-                    detail=(
-                        "explicit stage cursor PATH override is rejected after "
-                        "the frozen input contract exists; use the frozen "
-                        "dependency resolver"
-                    ),
-                ),
-            )
-        # PATH override: skip conda preflight, but still resolve and preflight
-        # external packages (filesystem-only, independent of conda/PATH) so the
-        # Juicer method can locate entry scripts from the declared roots. When
-        # the env-config is absent (e.g. tests that drive the PATH-only bypass with
-        # a PATH-only stage output) there are no packages to preflight, fall
-        # through to the ``(None, [], None)`` PATH-only bypass.
-        resolver = dependency_resolver(data_dir=data_dir, config_path=config_path)
-        if resolver is not None:
-            spec = resolver.resolve(stage=stage, method_name=method_name)
-            packages = resolver.packages_for_spec(spec)
-            for package in packages:
-                check = package_preflight(package)
-                if check.status != "ok":
-                    return (
-                        None,
-                        [],
-                        _record_preflight_block(
-                            data_dir=data_dir,
-                            session_id=session_id,
-                            input_manifest_ref=input_manifest_ref,
-                            stage=stage,
-                            method_name=method_name,
-                            workflow_step_id=workflow_step_id,
-                            status="missing_tool",
-                            env_target=package.install_root,
-                            missing_tools=check.missing_paths,
-                            detail=check.detail,
-                        ),
-                    )
-            return None, packages, None
-        return None, [], None
 
+    def blocked(
+        status: str, target: str, missing: list[str], reason: str
+    ) -> tuple[None, list[PackageSpec], MethodEnvBlock]:
+        result: MethodEnvBlock = {
+            "status": status,
+            "reason": reason,
+            "env_target": target,
+            "missing_tools": missing,
+            "method_name": method_name,
+        }
+        ledger = Ledger(Path(data_dir))
+        ledger.create_session(session_id, input_manifest_ref)
+        ledger.record_occurrence_event(
+            session_id,
+            "env_preflight_blocked",
+            {
+                "method_name": method_name,
+                "status": status,
+                "env_target": target,
+                "missing_tools": missing,
+                "detail": reason,
+            },
+            stage=stage,
+            workflow_step_id=workflow_step_id,
+            subject_id=f"{method_name}:{target}",
+            idempotency_key=(
+                f"env-preflight-blocked:{workflow_step_id}:{method_name}:{target}"
+            ),
+        )
+        return None, [], result
+
+    override = has_explicit_path_override(stage_out)
+    if override and _has_frozen_input_contract(data_dir):
+        return blocked(
+            "blocked_env",
+            "frozen-dependency-contract",
+            [],
+            "explicit stage cursor PATH override is rejected after the frozen "
+            "input contract exists; use the frozen dependency resolver",
+        )
     resolver = dependency_resolver(data_dir=data_dir, config_path=config_path)
     if resolver is None:
+        if override:
+            return None, [], None
         raise DataLayoutError(
             "method execution requires a frozen dependency contract or an "
             "explicit config_path"
         )
     spec = resolver.resolve(stage=stage, method_name=method_name)
-    if not spec.required_tools and not spec.package_tools:
-        detail = (
-            f"{method_name}: resolved frozen env mapping declares no "
-            "required_tools or package_tools"
-        )
-        return (
-            None,
-            [],
-            _record_preflight_block(
-                data_dir=data_dir,
-                session_id=session_id,
-                input_manifest_ref=input_manifest_ref,
-                stage=stage,
-                method_name=method_name,
-                workflow_step_id=workflow_step_id,
-                status="missing_tool",
-                env_target=spec.display_target(),
-                missing_tools=[],
-                detail=detail,
-            ),
-        )
-    conda_result = preflight(spec)
-    if conda_result.status == "ok":
-        version_check, detail = method_version_check(method_name, conda_versions(spec))
-        if version_check == "mismatch":
-            conda_result.status = "blocked_env"
-            conda_result.detail = detail
-    if conda_result.status != "ok":
-        return (
-            None,
-            [],
-            _record_preflight_block(
-                data_dir=data_dir,
-                session_id=session_id,
-                input_manifest_ref=input_manifest_ref,
-                stage=stage,
-                method_name=method_name,
-                workflow_step_id=workflow_step_id,
-                status=conda_result.status,
-                env_target=conda_result.env_target,
-                missing_tools=conda_result.missing_tools,
-                detail=conda_result.detail,
-            ),
-        )
+    if not override:
+        if not spec.required_tools and not spec.package_tools:
+            return blocked(
+                "missing_tool",
+                spec.display_target(),
+                [],
+                f"{method_name}: resolved frozen env mapping declares no "
+                "required_tools or package_tools",
+            )
+        probe = preflight(spec)
+        if probe.status != "ok":
+            return blocked(
+                probe.status, probe.env_target, probe.missing_tools, probe.detail
+            )
+        version, detail = method_version_check(method_name, conda_versions(spec))
+        if version == "mismatch":
+            return blocked("blocked_env", spec.display_target(), [], detail)
 
+    # An explicit pre-freeze PATH only bypasses Conda, never package checks.
     packages = resolver.packages_for_spec(spec)
-    missing_by_package: list[tuple[str, PackagePreflightResult]] = []
-    for package in packages:
-        result = package_preflight(package)
-        if result.status != "ok":
-            missing_by_package.append((package.name, result))
-
-    if missing_by_package:
-        all_missing = [
-            rel for _, result in missing_by_package for rel in result.missing_paths
-        ]
-        detail = "; ".join(
-            f"{name}: {result.detail}" for name, result in missing_by_package
+    failures = [
+        result
+        for package in packages
+        if (result := package_preflight(package)).status != "ok"
+    ]
+    if failures:
+        return blocked(
+            "missing_tool",
+            failures[0].install_root,
+            [rel for failure in failures for rel in failure.missing_paths],
+            "; ".join(f"{failure.package}: {failure.detail}" for failure in failures),
         )
-        return (
-            None,
-            [],
-            _record_preflight_block(
-                data_dir=data_dir,
-                session_id=session_id,
-                input_manifest_ref=input_manifest_ref,
-                stage=stage,
-                method_name=method_name,
-                workflow_step_id=workflow_step_id,
-                status="missing_tool",
-                env_target=packages[0].install_root,
-                missing_tools=all_missing,
-                detail=detail,
-            ),
-        )
-
-    return spec, packages, None
+    return None if override else spec, packages, None
 
 
 def dependency_resolver(
@@ -262,45 +206,3 @@ def dependency_resolver(
     if config_path is not None:
         return EnvResolver(config_path)
     return None
-
-
-def _record_preflight_block(
-    *,
-    data_dir: str | Path,
-    session_id: str,
-    input_manifest_ref: str,
-    stage: str,
-    method_name: str,
-    workflow_step_id: str,
-    status: str,
-    env_target: str,
-    missing_tools: list[str],
-    detail: str,
-) -> MethodEnvBlock:
-    event = {
-        "method_name": method_name,
-        "status": status,
-        "env_target": env_target,
-        "missing_tools": missing_tools,
-        "detail": detail,
-    }
-    ledger = Ledger(Path(data_dir))
-    ledger.create_session(session_id, input_manifest_ref)
-    ledger.record_occurrence_event(
-        session_id,
-        "env_preflight_blocked",
-        event,
-        stage=stage,
-        workflow_step_id=workflow_step_id,
-        subject_id=f"{method_name}:{env_target}",
-        idempotency_key=(
-            f"env-preflight-blocked:{workflow_step_id}:{method_name}:{env_target}"
-        ),
-    )
-    return {
-        "status": status,
-        "reason": detail,
-        "env_target": env_target,
-        "missing_tools": missing_tools,
-        "method_name": method_name,
-    }
