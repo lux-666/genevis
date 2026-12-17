@@ -32,7 +32,13 @@ def main() -> None:
             assert "from app." not in text and "docs/examples" not in text
         guide = (skill / "SKILL.md").read_text()
         assert all(
-            word in guide for word in ("incompatible_input", "FASTQ", "version_check")
+            word in guide
+            for word in (
+                "incompatible_input",
+                "FASTQ",
+                "version_check",
+                "version_mismatch",
+            )
         )
         mapping = root / "envs.yaml"
         mapping.write_text(

@@ -1,4 +1,5 @@
 package_name: tgsgapcloser
+# Exact reference for reporting drift. Other versions remain eligible.
 version_constraint: "==1.2.1"
 language: cli
 install_channel: conda

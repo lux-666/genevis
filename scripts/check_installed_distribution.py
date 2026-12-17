@@ -86,7 +86,11 @@ def main() -> None:
         tool.chmod(0o755)
         env["PATH"] = str(root) + os.pathsep + env["PATH"]
         conda = root / "conda"
-        conda.write_text("#!/bin/sh\nexit 0\n")
+        conda.write_text(
+            "#!/bin/sh\n"
+            """[ "$1" = list ] && echo '[{"name":"seqkit","version":"1.0"}]'\n"""
+            "exit 0\n"
+        )
         conda.chmod(0o755)
         envs.write_text(
             json.dumps(
@@ -105,7 +109,13 @@ def main() -> None:
             encoding="utf-8",
         )
         preview = ("plan", *input_args, "--through", "read_qc", "--json")
-        assert json.loads(cli(*preview).stdout)["status"] == "ready_for_review"
+        checked = json.loads(cli(*preview).stdout)
+        assert checked["status"] == "ready_for_review" and not checked["blockers"]
+        assert checked["method_candidates"][0]["runtime_available"]
+        assert any(
+            "version_mismatch" in note and "seqkit 1.0" in note
+            for note in checked["warnings"]
+        )
         # A fresh Agent has only the user's binding, not the original shell.
         del env["GENE_AGENT_ENVS_CONFIG"]
         env["XDG_CONFIG_HOME"] = str(root / "first-use")

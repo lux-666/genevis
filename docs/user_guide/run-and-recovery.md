@@ -193,7 +193,7 @@ cp docs/examples/gapcloser_manifest.template.yaml /server/path/manifest.yaml
 cp docs/examples/gapcloser_run_config.template.json /server/path/run_config.json
 ```
 
-替换组装/读段路径、会话 ID，并让 manifest 的长读段平台与 RunConfig 路由一致：`gapcloser.route=hifi_no_error_correction` 选择完整当前 PacBio HiFi 集，`gapcloser.route=ont_racon` 选择 ONT 集。活动主机配置（默认 `config/envs.yaml`）须把 `gapcloser.tgs_gapcloser` 映射到含 TGS-GapCloser 1.2.1、minimap2、GNU getopt（不是 macOS BSD）的环境；选择 `ont_racon` 时同一方法环境还须提供 Racon，条件预检会检查它。默认 advisor 模板还需 `gapcloser.eval.quast` 环境和 LLM 端点，通过缺口/填补报告与 QUAST 反馈推荐参数；不需 BUSCO 数据库。显式 `deterministic_baseline` 才使用操作者设置执行单轮，不调用 LLM 或 QUAST，不称最优推荐。
+替换组装/读段路径、会话 ID，并让 manifest 的长读段平台与 RunConfig 路由一致：`gapcloser.route=hifi_no_error_correction` 选择完整当前 PacBio HiFi 集，`gapcloser.route=ont_racon` 选择 ONT 集。活动主机配置（默认 `config/envs.yaml`）须把 `gapcloser.tgs_gapcloser` 映射到含 TGS-GapCloser、minimap2、GNU getopt 的环境。TGS-GapCloser 以 1.2.1 为参考，其他版本仅触发警告。选择 `ont_racon` 时同一方法环境还须提供 Racon，条件预检会检查它。默认 advisor 模板还需 `gapcloser.eval.quast` 环境和 LLM 端点，通过缺口/填补报告与 QUAST 反馈推荐参数；不需 BUSCO 数据库。显式 `deterministic_baseline` 才使用操作者设置执行单轮，不调用 LLM 或 QUAST，不称最优推荐。
 
 工具生成候选 FASTA、原生片段细节、索引校验报告，测量缺口/长度变化与复制片段一致性，不是 QV 或改善。用 review 或请求绑定文件执行 accept_candidate、keep_prior_assembly、stop_human_review。本节人工验收配置不自动采纳；完成后 inspect 报告最终采纳/复用组装。无内部 N 缺口则不调用工具，复用输入。
 
