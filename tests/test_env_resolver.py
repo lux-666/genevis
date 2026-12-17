@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -386,6 +387,24 @@ class EnvResolverPrecedenceTests(unittest.TestCase):
 
 
 class EnvPreflightTests(unittest.TestCase):
+    def test_both_probes_have_a_deadline_and_do_not_consume_input(self):
+        for first in (True, False):
+            calls = []
+
+            def hang(argv, **kwargs):
+                calls.append(argv)
+                self.assertEqual(kwargs["timeout"], 30)
+                self.assertEqual(kwargs["stdin"], subprocess.DEVNULL)
+                if first or len(calls) == 2:
+                    raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+                return subprocess.CompletedProcess(argv, 0, "", "")
+
+            with patch.object(env_resolver, "check_conda_available", return_value=True):
+                result = preflight(self._spec(), runner=hang)
+            self.assertEqual(result.status, "blocked_env")
+            self.assertTrue(result.timed_out)
+            self.assertIn("30s", result.detail)
+
     def _spec(self) -> EnvSpec:
         return EnvSpec(
             conda_bin="conda-stub",

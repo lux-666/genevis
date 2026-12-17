@@ -362,6 +362,10 @@ def _print_resume_transaction_warnings(transaction: Any) -> None:
         )
 
 
+def _preflight_progress(message: str) -> None:
+    print(f"[preflight] {message}", file=sys.stderr, flush=True)
+
+
 def _run(args: argparse.Namespace) -> int:
     """Preflight, freeze, and execute one deterministic structured run."""
 
@@ -375,6 +379,7 @@ def _run(args: argparse.Namespace) -> int:
             raise FrozenInputValidationError("--data-dir must not be blank")
         data_dir = _resolve_data_dir(args.data_dir)
         source_session = getattr(args, "from_session", None)
+        _preflight_progress("Validating inputs and requested steps")
         if source_session is None:
             prepared = prepare_session_inputs(
                 manifest_draft=args.manifest,
@@ -433,6 +438,7 @@ def start_prepared_run(
     from app.reference.ncbi import species_name_from_metadata
     from app.storage.frozen_inputs import freeze_session_inputs
 
+    _preflight_progress(f"Checking host dependencies for {paths.session_id}")
     resolved, _ = resolve_cases(prepared.run_config)
     if resolved is not prepared.run_config:
         prepared = replace(prepared, run_config=resolved)
@@ -446,13 +452,16 @@ def start_prepared_run(
         prepared.run_config,
         effective_methods=effective_methods,
         species_name=species_name,
+        progress=_preflight_progress,
     )
+    _preflight_progress("Verifying and freezing session inputs")
     freeze_session_inputs(
         paths,
         prepared_inputs=prepared,
         selected_methods=effective_methods,
         parent_session_id=parent_session_id,
     )
+    _preflight_progress(f"Inputs frozen. Opening session {paths.session_id}")
     if on_frozen is not None:
         on_frozen()
 

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import subprocess
-from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -96,14 +94,12 @@ def plan_methods(
             row.update(
                 runtime_available=False, reason="Invalid method environment mapping"
             )
-    results = preflight_methods(
-        resolver, method_specs=specs, runner=partial(subprocess.run, timeout=30)
-    )
+    results = preflight_methods(resolver, method_specs=specs)
     for result in results:
         row = candidates[result.method_name]
         row.update(
             runtime_available=result.status == "ok",
-            reason=result.status,
+            reason="probe_timeout" if result.timed_out else result.status,
             missing_tools=result.missing_tools,
         )
     alternatives = [r for r in rows if r["selection_state"] == "deferred"]
@@ -124,7 +120,9 @@ def plan_methods(
         failures.extend(alternatives)
     return rows, [
         {
-            "code": "missing_tool",
+            "code": "probe_timeout"
+            if r["reason"] == "probe_timeout"
+            else "missing_tool",
             "method": r["method"],
             "environment": r.get("environment", "unknown"),
             "message": r["reason"],

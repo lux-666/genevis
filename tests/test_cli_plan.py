@@ -1,4 +1,5 @@
 import json
+import subprocess
 from pathlib import Path
 from unittest.mock import patch
 
@@ -96,6 +97,16 @@ def cli(tmp_path, monkeypatch, capsys):
         return result
 
     return invoke
+
+
+def test_probe_timeout_is_not_a_missing_tool(cli):
+    with patch(
+        "app.execution.env_resolver.subprocess.run",
+        side_effect=subprocess.TimeoutExpired(["probe"], 30),
+    ):
+        result = cli(through="read_qc")
+    assert result["status"] == "blocked"
+    assert result["blockers"][0]["code"] == "probe_timeout"
 
 
 def test_plan_exact_scope_and_questions(cli):

@@ -555,6 +555,7 @@ class RunHandlerTests(unittest.TestCase):
             prepared.run_config,
             effective_methods={},
             species_name=None,
+            progress=run_entry._preflight_progress,
         )
 
     def test_structured_run_reuses_canonical_closure_for_readiness_and_freeze(self):
@@ -596,6 +597,7 @@ class RunHandlerTests(unittest.TestCase):
             prepared.run_config,
             effective_methods=effective,
             species_name=None,
+            progress=run_entry._preflight_progress,
         )
         self.assertEqual(freeze.call_args.kwargs["selected_methods"], effective)
 
@@ -707,7 +709,8 @@ class RunHandlerTests(unittest.TestCase):
 
                 self.assertEqual(code, 0)
                 self.assertEqual(stdout, "")
-                self.assertEqual(stderr, "")
+                self.assertIn("[preflight] Checking host dependencies", stderr)
+                self.assertIn("[preflight] Inputs frozen.", stderr)
                 freeze.assert_called_once()
                 self.assertNotIn("selected_stages", freeze.call_args.kwargs)
                 execute.assert_called_once()
@@ -733,6 +736,7 @@ class RunHandlerTests(unittest.TestCase):
         self.assertEqual(stdout, "")
         self.assertEqual(
             stderr,
+            "[preflight] Validating inputs and requested steps\n"
             "error: run preflight failed: malformed run config\n",
         )
         freeze.assert_not_called()
@@ -951,7 +955,7 @@ class PublicRunSQLiteIntegrationTests(unittest.TestCase):
                 )
 
             self.assertEqual(code, 0, stderr)
-            self.assertEqual(stderr, "")
+            self.assertIn("[preflight] Inputs frozen.", stderr)
             self.assertIn("current_stage: assembly_review", stdout)
             self.assertIn("supervision_state: blocked_human", stdout)
             events = Ledger(
@@ -1037,7 +1041,7 @@ class PublicRunSQLiteIntegrationTests(unittest.TestCase):
                 )
 
             self.assertEqual(code, 0, stderr)
-            self.assertEqual(stderr, "")
+            self.assertIn("[preflight] Inputs frozen.", stderr)
             self.assertIn("supervision_state: blocked_human", stdout)
             self.assertIn("checkpoint_persistence: sqlite", stdout)
 

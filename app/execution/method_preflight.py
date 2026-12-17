@@ -30,6 +30,7 @@ class MethodPreflightResult:
     missing_tools: list[str] = field(default_factory=list)
     package_tools: list[str] = field(default_factory=list)
     detail: str = ""
+    timed_out: bool = False
 
 
 def preflight_methods(
@@ -107,5 +108,6 @@ def preflight_methods(
                 missing_tools=method_missing,
                 package_tools=list(spec.package_tools),
                 detail=detail,
+                timed_out=group_result.timed_out,
             )
     return [results_by_method[method_name] for method_name, _ in method_specs]

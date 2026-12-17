@@ -16,7 +16,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from copy import deepcopy
 from hashlib import sha256
 from pathlib import Path
@@ -34,6 +34,7 @@ from pydantic import (
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_CONFIG_PATH = PROJECT_ROOT / "config" / "envs.yaml"
+PROBE_TIMEOUT_SECONDS = 30
 
 
 def active_config() -> tuple[Path, str]:
@@ -101,6 +102,7 @@ class PreflightResult(BaseModel):
     env_target: str
     missing_tools: list[str] = Field(default_factory=list)
     detail: str = ""
+    timed_out: bool = False
 
 
 def _norm_rel(value: object) -> str:
@@ -550,10 +552,26 @@ def check_conda_available(conda_bin: str = "conda") -> bool:
     return shutil.which(conda_bin) is not None
 
 
+def run_probe(
+    argv: list[str], runner: Callable[..., Any] | None = None
+) -> subprocess.CompletedProcess[str]:
+    """Bound readiness probes only. Never consume an operator's input."""
+    run = runner if runner is not None else subprocess.run
+    result: subprocess.CompletedProcess[str] = run(
+        argv,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=PROBE_TIMEOUT_SECONDS,
+        stdin=subprocess.DEVNULL,
+    )
+    return result
+
+
 def preflight(
     spec: EnvSpec,
     *,
-    runner: "subprocess._Run" | None = None,  # type: ignore[name-defined]
+    runner: Callable[..., Any] | None = None,
 ) -> PreflightResult:
     """Run env existence and required-tool probes for one resolved spec.
 
@@ -561,7 +579,27 @@ def preflight(
     PATH is trusted. `runner` allows tests to substitute a fake subprocess
     runner; when None, :func:`subprocess.run` is used.
     """
-    run = runner if runner is not None else subprocess.run
+    try:
+        return _probe_environment(spec, runner)
+    except subprocess.TimeoutExpired as exc:
+        return PreflightResult(
+            status="blocked_env",
+            env_target=spec.display_target(),
+            timed_out=True,
+            detail=f"Environment probe timed out after {exc.timeout}s "
+            f"in {spec.display_target()}",
+        )
+    except OSError as exc:
+        return PreflightResult(
+            status="blocked_env",
+            env_target=spec.display_target(),
+            detail=f"Environment probe failed: {exc}",
+        )
+
+
+def _probe_environment(
+    spec: EnvSpec, runner: Callable[..., Any] | None
+) -> PreflightResult:
     if not check_conda_available(spec.conda_bin):
         return PreflightResult(
             status="blocked_env",
@@ -570,7 +608,7 @@ def preflight(
         )
 
     env_probe = [*spec.conda_run_prefix(), "true"]
-    env_result = run(env_probe, capture_output=True, text=True, check=False)
+    env_result = run_probe(env_probe, runner)
     if env_result.returncode != 0:
         return PreflightResult(
             status="blocked_env",
@@ -589,7 +627,7 @@ def preflight(
             "preflight",
             tool,
         ]
-        tool_result = run(probe, capture_output=True, text=True, check=False)
+        tool_result = run_probe(probe, runner)
         if tool_result.returncode != 0:
             missing.append(tool)
 

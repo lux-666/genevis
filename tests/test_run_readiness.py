@@ -537,11 +537,13 @@ def test_deferred_assembly_does_not_preflight_all_candidates(tmp_path: Path) -> 
 def test_preflight_probes_selected_methods_then_mandatory_llm(tmp_path: Path) -> None:
     probed_commands: list[list[str]] = []
     llm_calls: list[str] = []
+    messages: list[str] = []
 
     def runner(
         command: list[str], **_kwargs: object
     ) -> subprocess.CompletedProcess[str]:
         probed_commands.append(command)
+        assert _kwargs["timeout"] == 30
         stdout = "BUSCO 6.1.0\n" if command[-2:] == ["busco", "--version"] else ""
         return subprocess.CompletedProcess(command, 0, stdout, "")
 
@@ -553,8 +555,11 @@ def test_preflight_probes_selected_methods_then_mandatory_llm(tmp_path: Path) ->
         config_path=_env_config(tmp_path / "envs.yaml"),
         runner=runner,
         llm_probe=lambda: llm_calls.append("called"),
+        progress=messages.append,
     )
 
+    assert len(messages) == len(methods) + 1
+    assert "model endpoint" in messages[-1]
     assert "assembly.candidate.flye" in methods
     assert all("hifiasm" not in command for command in probed_commands)
     assert any(command[-2:] == ["busco", "--version"] for command in probed_commands)

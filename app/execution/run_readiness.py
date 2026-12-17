@@ -18,6 +18,7 @@ from app.execution.env_resolver import (
     EnvSpec,
     package_preflight,
     preflight,
+    run_probe,
 )
 from app.execution.method_capabilities import augment_method_env_spec
 from app.llm.recommender import OutputMethod, StructuredRecommender
@@ -121,6 +122,7 @@ def preflight_run_readiness(
     config_path: str | Path | None = None,
     runner: Callable[..., Any] | None = None,
     llm_probe: Callable[[], None] | None = None,
+    progress: Callable[[str], None] | None = None,
 ) -> list[str]:
     """Check the executor, selected stage dependencies, local tools and LLM."""
 
@@ -169,7 +171,11 @@ def preflight_run_readiness(
         )
     except DatabaseResolutionError as exc:
         raise RunReadinessError(f"database readiness failed: {exc}") from exc
-    for method_name in methods:
+    for index, method_name in enumerate(methods, 1):
+        if progress:
+            progress(
+                f"Checking local environment {index}/{len(methods)}: {method_name}"
+            )
         stage = method_name.split(".", 1)[0]
         try:
             spec = resolver.resolve(stage=stage, method_name=method_name)
@@ -227,6 +233,8 @@ def preflight_run_readiness(
 
     if run_requires_llm(run_config):
         try:
+            if progress:
+                progress("Checking model endpoint capabilities")
             if llm_probe is not None:
                 llm_probe()
             else:
@@ -259,11 +267,10 @@ def _busco_version_failure(
     except ValueError as exc:
         return f"invalid BUSCO descriptor version constraint: {exc}"
 
-    run = runner if runner is not None else subprocess.run
     command = [*spec.conda_run_prefix(), "busco", "--version"]
     try:
-        result = run(command, capture_output=True, text=True, check=False)
-    except OSError as exc:
+        result = run_probe(command, runner)
+    except (OSError, subprocess.TimeoutExpired) as exc:
         return f"BUSCO version probe failed: {exc}"
     if result.returncode != 0:
         detail = (result.stderr or result.stdout or "").strip()

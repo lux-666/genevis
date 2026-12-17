@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 from app.entrypoints.tui import (
     _apply_llm_plan_draft,
@@ -709,6 +709,7 @@ class TuiWorkflowTests(unittest.TestCase):
                 run_config,
                 effective_methods=effective,
                 species_name=None,
+                progress=ANY,
             )
             self.assertEqual(freeze.call_args.kwargs["selected_methods"], effective)
 
