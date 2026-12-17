@@ -10,8 +10,8 @@ import yaml
 from app.control.workflow_plan import workflow_steps_from_run_config
 from app.domains.assembly.selection import (
     NormalizedReadType,
-    compatible_methods,
     default_primary_method,
+    method_input_error,
 )
 from app.execution.env_resolver import EnvResolver, package_preflight
 from app.execution.method_capabilities import augment_method_env_spec
@@ -24,9 +24,11 @@ def plan_methods(
     config: RunConfig,
     read_type: NormalizedReadType | None,
     *,
+    non_fastq_platforms: set[str],
     proposed: bool,
     mapping: Path,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    inputs = config.assembly.hifiasm_inputs if config.assembly else None
     candidates: dict[str, dict[str, Any]] = {}
     for step in workflow_steps_from_run_config(config):
         if step["stage"] == "inventory" or (
@@ -42,11 +44,15 @@ def plan_methods(
         for name in methods:
             if name == "read_qc.length_filter.skip":
                 continue
-            compatible = (
-                (name in compatible_methods(read_type) if read_type else None)
-                if deferred
-                else True
-            )
+            reason = None
+            if deferred and read_type:
+                reason = method_input_error(
+                    name,
+                    read_type,
+                    non_fastq_platforms=non_fastq_platforms,
+                    joint=bool(inputs and inputs.joint),
+                )
+            compatible = None if deferred and not read_type else not reason
             candidates[name] = {
                 "method": name,
                 "registered": True,
@@ -57,7 +63,7 @@ def plan_methods(
                 if deferred
                 else "fixed",
                 "runtime_available": None,
-                "reason": "Incompatible input" if compatible is False else "Not probed",
+                "reason": reason or "Not probed",
             }
     rows = list(candidates.values())
     if not rows:
@@ -110,23 +116,30 @@ def plan_methods(
     ):
         # Other compatible candidates cannot substitute for the baseline.
         primary = default_primary_method(read_type)
-        alternatives = [r for r in alternatives if r["method"] == primary]
+        alternatives = [r for r in rows if r["method"] == primary]
     failures = [
         r
         for r in rows
         if r["selection_state"] == "fixed" and r["runtime_available"] is False
     ]
-    if alternatives and all(r["runtime_available"] is False for r in alternatives):
+    if alternatives and all(
+        r["input_compatible"] is False or r["runtime_available"] is False
+        for r in alternatives
+    ):
         failures.extend(alternatives)
     return rows, [
         {
-            "code": "probe_timeout"
+            "code": "incompatible_input"
+            if r["input_compatible"] is False
+            else "probe_timeout"
             if r["reason"] == "probe_timeout"
             else "missing_tool",
             "method": r["method"],
             "environment": r.get("environment", "unknown"),
             "message": r["reason"],
-            "recovery": "Repair the selected environment and re-plan.",
+            "recovery": "Review the input and method choice before resubmitting."
+            if r["input_compatible"] is False
+            else "Repair the selected environment and re-plan.",
         }
         for r in failures
     ]

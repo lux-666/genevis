@@ -67,3 +67,9 @@ class HifiasmInputConfig(BaseModel):
     @property
     def trio_enabled(self) -> bool:
         return self.trio_maternal_reads_ref is not None
+
+    @property
+    def joint(self) -> bool:
+        return bool(
+            self.ultralong_ont_reads_ref or self.hic_reads_ref or self.trio_enabled
+        )

@@ -25,7 +25,13 @@ from typing import Any, Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
-from app.domains.assembly.selection import PLATFORMS_BY_SHARED_READ_TYPE
+from app.domains.assembly.selection import (
+    PLATFORMS_BY_SHARED_READ_TYPE,
+    NormalizedReadType,
+    default_primary_method,
+    method_input_error,
+    normalize_read_type,
+)
 from app.integrity import sha256_file, validate_sha256
 from app.schemas.manifest import (
     AssetEntryInference,
@@ -177,6 +183,28 @@ class CanonicalInputDeclarations:
     manifest: InputManifest
     manifest_report: dict[str, Any]
     read_declarations: tuple[RegisteredReadDeclaration, ...]
+
+    @property
+    def primary_reads(self) -> tuple[RegisteredReadDeclaration, ...]:
+        return tuple(
+            read
+            for read in self.read_declarations
+            if read.metadata.get("intake_role")
+            not in {"trio_maternal_reads", "trio_paternal_reads"}
+        )
+
+    def assembly_read_type(self, config: RunConfig) -> NormalizedReadType | None:
+        route = config.assembly.assembly_route if config.assembly else None
+        shared = config.shared_parameters
+        platforms = {r.platform for r in self.primary_reads}
+        return normalize_read_type(route) or normalize_read_type(
+            shared.read_type if shared else None,
+            platform=next(iter(platforms)) if len(platforms) == 1 else None,
+        )
+
+    @property
+    def non_fastq_platforms(self) -> set[str]:
+        return {r.platform for r in self.primary_reads if r.format != "fastq"}
 
 
 @dataclass(frozen=True)
@@ -516,15 +544,8 @@ def prepare_session_inputs(
                 + "; ".join(declarations.manifest_report["errors"])
             )
         manifest = declarations.manifest
-        _validate_review_input_contract(manifest, run_config)
-        _validate_assembly_input_contract(
-            manifest,
-            run_config,
-            declarations.read_declarations,
-        )
-        _validate_workflow_input_contract(
-            manifest, run_config, declarations.read_declarations
-        )
+        _validate_input_contracts(declarations, run_config)
+        _validate_new_submission(declarations, run_config)
     except FrozenInputValidationError:
         raise
     except (ValueError, RuntimeError) as exc:
@@ -725,15 +746,7 @@ def validate_frozen_inputs(
             "frozen manifest does not contain the canonical shared platform"
         )
     try:
-        _validate_review_input_contract(manifest, run_config)
-        _validate_assembly_input_contract(
-            manifest,
-            run_config,
-            declarations.read_declarations,
-        )
-        _validate_workflow_input_contract(
-            manifest, run_config, declarations.read_declarations
-        )
+        _validate_input_contracts(declarations, run_config)
     except (FrozenInputValidationError, ValueError) as exc:
         raise FrozenInputIntegrityError(
             f"frozen manifest/run-config biological validation is invalid: {exc}"
@@ -1082,6 +1095,65 @@ def _validate_review_input_contract(
         )
 
 
+def _validate_input_contracts(
+    declarations: CanonicalInputDeclarations, config: RunConfig
+) -> None:
+    manifest = declarations.manifest
+    reads = declarations.primary_reads
+    _validate_review_input_contract(manifest, config)
+    _validate_assembly_input_contract(manifest, config, reads)
+    _validate_workflow_input_contract(manifest, config, reads)
+
+
+def _validate_new_submission(
+    declarations: CanonicalInputDeclarations, config: RunConfig
+) -> None:
+    """Reject impossible new choices without reclassifying old runs as corrupt."""
+    assembly = config.assembly
+    if not assembly or not any(
+        step.stage == "assembly" and step.allow_local_execution
+        for step in config.requested_stages
+    ):
+        return
+    reads = declarations.primary_reads
+    platforms = {r.platform for r in reads}
+    read_type = declarations.assembly_read_type(config)
+    if (
+        read_type
+        and platforms - {"unknown"}
+        and (PLATFORMS_BY_SHARED_READ_TYPE[read_type].isdisjoint(platforms))
+    ):
+        raise FrozenInputValidationError("No registered reads for the assembly route")
+    inputs = assembly.hifiasm_inputs
+    if inputs and inputs.joint:
+        if inputs.ultralong_ont_reads_ref and not set(
+            inputs.ultralong_ont_reads_ref
+        ) <= {r.path for r in reads if r.platform == "ont"}:
+            raise FrozenInputValidationError(
+                "ultralong_ont_reads_ref must select registered ONT members"
+            )
+        if read_type not in {None, "pacbio_hifi"} or (
+            "pacbio_hifi" not in platforms
+            and not (platforms == {"unknown"} and read_type == "pacbio_hifi")
+        ):
+            raise FrozenInputValidationError(
+                "Hifiasm joint assembly requires child HiFi reads"
+            )
+    if assembly.method_route_advisor == "deterministic_baseline":
+        if not read_type:
+            raise FrozenInputValidationError(
+                "Deterministic assembly requires a known read type"
+            )
+        reason = method_input_error(
+            default_primary_method(read_type),
+            read_type,
+            non_fastq_platforms=declarations.non_fastq_platforms,
+            joint=bool(inputs and inputs.joint),
+        )
+        if reason:
+            raise FrozenInputValidationError(reason)
+
+
 def _validate_workflow_input_contract(
     manifest: InputManifest,
     run_config: RunConfig,
@@ -1112,12 +1184,7 @@ def _validate_workflow_input_contract(
         spec.resource_type: [a for a in assets if a.asset_type in spec.asset_types]
         for spec in (ASSEMBLY_SPEC, LONG_READS_SPEC, SHORT_READS_SPEC, HIC_READS_SPEC)
     }
-    long_read_platforms = {
-        declaration.platform
-        for declaration in read_declarations
-        if declaration.metadata.get("intake_role")
-        not in {"trio_maternal_reads", "trio_paternal_reads"}
-    }
+    long_read_platforms = {read.platform for read in read_declarations}
     # Pair requirements apply to the family selected by the runtime resolver.
     for group in SHORT_READS_SPEC.asset_type_priority_groups:
         preferred = [a for a in available["short_reads"] if a.asset_type in group]

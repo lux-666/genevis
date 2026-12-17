@@ -9,6 +9,7 @@ from typing import cast
 from app.configuration import load_descriptor_registry
 from app.control.workflow_plan import current_workflow_step_id
 from app.domains.assembly.constants import HIFIASM_ONT_METHOD
+from app.domains.assembly.selection import ONT_FORMAT_ERROR
 from app.domains.read_inputs import (
     AssemblyInputError,
     AssemblyReadInputType,
@@ -140,8 +141,7 @@ def freeze_hifiasm_ont_attempt(state: TopLevelState) -> StateUpdate:
     if non_fastq:
         return fail_update(
             state,
-            "Hifiasm ONT mode requires FASTQ format (not FASTA). "
-            f"Non-FASTQ files: {non_fastq}",
+            f"{ONT_FORMAT_ERROR} Non-FASTQ files: {non_fastq}",
         )
     thread_binding = execution_contract.l0_executor_values()
     approved_attempt = approved_bundle.attempt

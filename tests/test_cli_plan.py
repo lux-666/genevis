@@ -49,6 +49,8 @@ def cli(tmp_path, monkeypatch, capsys):
     def invoke(
         *args,
         reads=True,
+        platform="pacbio_hifi",
+        path="reads.fq",
         existing=False,
         size=None,
         config=None,
@@ -59,8 +61,8 @@ def cli(tmp_path, monkeypatch, capsys):
             assets.append(
                 {
                     "asset_type": "raw_long_reads",
-                    "paths": ["reads.fq"],
-                    "platform": "pacbio_hifi",
+                    "paths": [path],
+                    "platform": platform,
                 }
             )
         if existing:
@@ -275,3 +277,54 @@ def test_plan_reports_model_and_case_choices_without_polluting_host(cli, monkeyp
         cli(through="assembly", size=100, config=draft)["blockers"][0]["code"]
         == "model_configuration"
     )
+
+
+@pytest.mark.parametrize("platform", ["ont", "cycloneseq"])
+def test_format_exclusion_is_not_a_missing_tool_or_a_global_fasta_ban(
+    cli, capsys, platform
+):
+    config = {
+        "requested_stages": [
+            {"stage": s, "allow_local_execution": True} for s in ("read_qc", "assembly")
+        ],
+        "assembly": {"method_route_advisor": "deterministic_baseline"},
+    }
+    args = dict(through="assembly", size=100, platform=platform, path="source.fa")
+    plan = cli(**args, config=config)
+    assert plan["status"] == "blocked"
+    assert plan["blockers"][0]["code"] == "incompatible_input"
+    check = ["validate", "--manifest", "m.json", "--run-config", "c.json"]
+    assert main(check) == 1
+    assert "FASTQ" in json.loads(capsys.readouterr().out)["error"]
+    config["assembly"]["method_route_advisor"] = "advisor"
+    plan = cli(**args, config=config)
+    assert not plan["blockers"]
+    rows = {m["method"]: m for m in plan["method_candidates"]}
+    excluded = rows["assembly.candidate.hifiasm_ont"]
+    assert excluded["input_compatible"] is False
+    assert excluded["selection_state"] == "ineligible"
+    assert excluded["runtime_available"] is None
+    assert "FASTQ" in excluded["reason"]
+    assert rows["assembly.candidate.flye"]["input_compatible"]
+    assert main(check) == 0
+    assert json.loads(capsys.readouterr().out)["valid"]
+
+
+def test_companion_must_resolve_to_registered_ont(cli):
+    plan = cli(
+        through="assembly",
+        size=100,
+        config={
+            "requested_stages": [
+                {"stage": s, "allow_local_execution": True}
+                for s in ("read_qc", "assembly")
+            ],
+            "assembly": {"hifiasm_inputs": {"ultralong_ont_reads_ref": "reads.fq"}},
+        },
+    )
+    assert any("registered ONT" in q["message"] for q in plan["decisions_required"])
+    assert [
+        m["method"]
+        for m in plan["method_candidates"]
+        if m["selection_state"] == "deferred"
+    ] == ["assembly.candidate.hifiasm"]

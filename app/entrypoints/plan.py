@@ -7,7 +7,6 @@ import os
 import uuid
 from typing import Any
 
-from app.domains.assembly.selection import normalize_read_type
 from app.entrypoints.case_source import resolve_cases
 from app.entrypoints.draft import declared_inputs, draft_error, draft_summary
 from app.entrypoints.environment import load_dotenv_without_override
@@ -58,7 +57,7 @@ def plan(args: argparse.Namespace, *, tty: bool) -> dict[str, Any]:
         )
     manifest = inputs.manifest
     roles = {a.asset_type for a in manifest.assets}
-    reads = roles.intersection({"raw_long_reads", "clean_long_reads"})
+    reads = {r.asset_type for r in inputs.declarations.primary_reads}
     existing = "assembly_fasta_registered" in roles
     target = args.through.strip()
     if not target:
@@ -160,7 +159,9 @@ def plan(args: argparse.Namespace, *, tty: bool) -> dict[str, Any]:
                 )
             )
         try:
-            prepare_session_inputs(manifest_draft=manifest, run_config_draft=draft)
+            inputs = prepare_session_inputs(
+                manifest_draft=manifest, run_config_draft=draft
+            )
         except (ValueError, OSError) as exc:
             questions.append(
                 issue(
@@ -232,18 +233,7 @@ def plan(args: argparse.Namespace, *, tty: bool) -> dict[str, Any]:
                     field="genome_survey.survey_parameters",
                 )
             )
-    shared = draft.shared_parameters if draft else None
-    platforms = {a.platform for a in manifest.assets if a.asset_type in reads}
-    platform = (
-        shared.platform
-        if shared and shared.platform
-        else next(iter(platforms))
-        if len(platforms) == 1
-        else None
-    )
-    read_type = normalize_read_type(
-        shared.read_type if shared else None, platform=platform
-    )
+    read_type = inputs.declarations.assembly_read_type(draft or scope)
     if "assembly" in stages and not read_type:
         questions.append(
             issue(
@@ -367,6 +357,7 @@ def plan(args: argparse.Namespace, *, tty: bool) -> dict[str, Any]:
     methods, failures = plan_methods(
         draft if draft and in_scope else scope,
         read_type,
+        non_fastq_platforms=inputs.declarations.non_fastq_platforms,
         proposed=not in_scope,
         mapping=mapping,
     )

@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Collection
 from typing import Any, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.domains.assembly.constants import (
+    ASSEMBLY_CANDIDATES,
     FLYE_METHOD,
     HIFIASM_METHOD,
     HIFIASM_ONT_METHOD,
@@ -244,17 +246,31 @@ def is_method_read_type_compatible(method: str, read_type: NormalizedReadType) -
     return method_read_type(method, read_type) is not None
 
 
+ONT_FORMAT_ERROR = "Hifiasm ONT mode requires FASTQ format (not FASTA)."
+
+
+def method_input_error(
+    method: str,
+    read_type: NormalizedReadType,
+    *,
+    non_fastq_platforms: Collection[str] = (),
+    joint: bool = False,
+) -> str | None:
+    """Apply constraints to the primary group, never to unrelated companions."""
+    if not is_method_read_type_compatible(method, read_type):
+        return "Incompatible input platform"
+    if joint and (method != HIFIASM_METHOD or read_type != "pacbio_hifi"):
+        return "Hifiasm supplementary inputs require a child HiFi selection"
+    if method == HIFIASM_ONT_METHOD and (
+        "unknown" in non_fastq_platforms
+        or not PLATFORMS_BY_SHARED_READ_TYPE[read_type].isdisjoint(non_fastq_platforms)
+    ):
+        return ONT_FORMAT_ERROR
+    return None
+
+
 def compatible_methods(read_type: NormalizedReadType) -> list[str]:
-    return [
-        method
-        for method in (
-            FLYE_METHOD,
-            NEXTDENOVO_METHOD,
-            HIFIASM_METHOD,
-            HIFIASM_ONT_METHOD,
-        )
-        if is_method_read_type_compatible(method, read_type)
-    ]
+    return [m for m in ASSEMBLY_CANDIDATES if not method_input_error(m, read_type)]
 
 
 def default_primary_method(read_type: NormalizedReadType) -> str:
