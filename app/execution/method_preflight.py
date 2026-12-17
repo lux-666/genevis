@@ -1,20 +1,21 @@
-"""Bootstrap-time preflight for every configured method environment."""
+"""Read-only method probes for bootstrap, planning and execution."""
 
 from __future__ import annotations
 
-import subprocess
-from collections import OrderedDict
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.execution.env_dispatch import DependencyResolver
 from app.execution.env_resolver import (
     EnvResolver,
     EnvSpec,
-    PreflightResult,
     PreflightStatus,
+    package_preflight,
     preflight,
 )
+from app.execution.method_capabilities import augment_method_env_spec
+from app.schemas.run_config import RunConfig
 
 
 @dataclass
@@ -37,54 +38,68 @@ def preflight_methods(
     resolver: EnvResolver,
     *,
     runner: Callable[..., Any] | None = None,
-    method_specs: list[tuple[str, EnvSpec]] | None = None,
 ) -> list[MethodPreflightResult]:
-    """Probe the supplied or configured methods, grouped by conda target.
+    """Bootstrap the full inventory before applying any run-specific conditions."""
+    return _probe_groups(resolver.configured_method_specs(), runner)
 
-    The existing :func:`preflight` function remains the single probe contract.
-    Grouping only reduces duplicate environment/tool probes; the returned list
-    still has one result per method so operators can fix the exact config entry.
-    """
-    grouped: OrderedDict[tuple[str, str | None, str | None], dict[str, Any]] = (
-        OrderedDict()
-    )
-    if method_specs is None:
-        method_specs = resolver.configured_method_specs()
 
-    for method_name, spec in method_specs:
-        key = (spec.conda_bin, spec.conda_env, spec.conda_prefix)
-        group = grouped.setdefault(
-            key,
-            {
-                "spec": spec,
-                "methods": [],
-                "tools": OrderedDict(),
-            },
-        )
-        group["methods"].append((method_name, spec))
-        for tool in spec.required_tools:
-            group["tools"].setdefault(tool, None)
-
-    results_by_method: dict[str, MethodPreflightResult] = {}
-    for group in grouped.values():
-        base_spec: EnvSpec = group["spec"]
-        grouped_spec = base_spec.model_copy(
-            update={"required_tools": list(group["tools"].keys())}
-        )
+def probe_requirements(
+    resolver: DependencyResolver,
+    methods: Iterable[str],
+    *,
+    config: RunConfig | None = None,
+    runner: Callable[..., Any] | None = None,
+) -> dict[str, MethodPreflightResult]:
+    """Frozen specs already include conditional tools."""
+    specs = []
+    results = {}
+    for name in dict.fromkeys(methods):
+        stage = name.split(".", 1)[0]
+        spec = None
         try:
-            group_result = preflight(grouped_spec, runner=runner)
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            group_result = PreflightResult(
+            spec = resolver.resolve(stage=stage, method_name=name)
+            if config:
+                spec = augment_method_env_spec(
+                    spec, run_config=config, method_name=name
+                )
+            if not spec.required_tools and not spec.package_tools:
+                raise ValueError(
+                    "resolved env mapping declares no required_tools or package_tools"
+                )
+            for package in resolver.packages_for_spec(spec):
+                check = package_preflight(package)
+                if check.status != "ok":
+                    raise ValueError(
+                        f"package {package.name} is not ready: {check.detail}"
+                    )
+            specs.append((name, spec))
+        except (OSError, TypeError, ValueError) as exc:
+            results[name] = MethodPreflightResult(
+                method_name=name,
+                stage=stage,
                 status="blocked_env",
-                env_target=base_spec.display_target(),
-                detail=(
-                    f"unable to execute conda probe for {base_spec.display_target()}: "
-                    f"{exc}"
-                ),
+                conda_bin=spec.conda_bin if spec else "",
+                env_target=spec.display_target() if spec else "unknown",
+                detail=str(exc),
             )
+    results.update((r.method_name, r) for r in _probe_groups(specs, runner))
+    return results
 
+
+def _probe_groups(
+    method_specs: list[tuple[str, EnvSpec]], runner: Callable[..., Any] | None
+) -> list[MethodPreflightResult]:
+    grouped: dict[tuple[str, ...], list[tuple[str, EnvSpec]]] = {}
+    for name, spec in method_specs:
+        grouped.setdefault(tuple(spec.conda_run_prefix()), []).append((name, spec))
+
+    results_by_method = {}
+    for group in grouped.values():
+        tools = [tool for _, spec in group for tool in spec.required_tools]
+        grouped_spec = group[0][1].with_required_tools(tools)
+        group_result = preflight(grouped_spec, runner=runner)
         missing = set(group_result.missing_tools)
-        for method_name, spec in group["methods"]:
+        for method_name, spec in group:
             method_missing = [tool for tool in spec.required_tools if tool in missing]
             if group_result.status == "blocked_env":
                 status: PreflightStatus = "blocked_env"

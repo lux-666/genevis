@@ -84,6 +84,12 @@ class EnvSpec(BaseModel):
             raise ValueError("env spec requires conda_env or conda_prefix")
         return self
 
+    def with_required_tools(self, additions: Sequence[str]) -> EnvSpec:
+        if not additions:
+            return self
+        tools = list(dict.fromkeys([*self.required_tools, *additions]))
+        return self.model_copy(update={"required_tools": tools})
+
     def conda_run_prefix(self) -> list[str]:
         """Return the `conda run -n NAME` / `-p PATH` argv prefix."""
         target = (

@@ -38,7 +38,7 @@ class MethodEnvBlock(TypedDict):
     method_name: str
 
 
-class _DependencyResolver(Protocol):
+class DependencyResolver(Protocol):
     def resolve(self, *, stage: str, method_name: str | None = None) -> EnvSpec: ...
 
     def packages_for_spec(self, spec: EnvSpec) -> list[PackageSpec]: ...
@@ -125,7 +125,7 @@ def resolve_method_env(
         # the env-config is absent (e.g. tests that drive the PATH-only bypass with
         # a PATH-only stage output) there are no packages to preflight, fall
         # through to the ``(None, [], None)`` PATH-only bypass.
-        resolver = _dependency_resolver(data_dir=data_dir, config_path=config_path)
+        resolver = dependency_resolver(data_dir=data_dir, config_path=config_path)
         if resolver is not None:
             spec = resolver.resolve(stage=stage, method_name=method_name)
             packages = resolver.packages_for_spec(spec)
@@ -151,7 +151,7 @@ def resolve_method_env(
             return None, packages, None
         return None, [], None
 
-    resolver = _dependency_resolver(data_dir=data_dir, config_path=config_path)
+    resolver = dependency_resolver(data_dir=data_dir, config_path=config_path)
     if resolver is None:
         raise DataLayoutError(
             "method execution requires a frozen dependency contract or an "
@@ -232,11 +232,11 @@ def resolve_method_env(
     return spec, packages, None
 
 
-def _dependency_resolver(
+def dependency_resolver(
     *,
     data_dir: str | Path,
     config_path: Path | None,
-) -> _DependencyResolver | None:
+) -> DependencyResolver | None:
     """Return the frozen resolver, or an explicitly injected config resolver.
 
     A committed frozen session always owns dependency resolution. ``config_path``

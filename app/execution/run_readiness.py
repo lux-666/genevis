@@ -16,11 +16,9 @@ from app.execution.database_resolution import (
 from app.execution.env_resolver import (
     EnvResolver,
     EnvSpec,
-    package_preflight,
-    preflight,
     run_probe,
 )
-from app.execution.method_capabilities import augment_method_env_spec
+from app.execution.method_preflight import probe_requirements
 from app.llm.recommender import OutputMethod, StructuredRecommender
 from app.schemas.run_config import RunConfig
 
@@ -171,41 +169,19 @@ def preflight_run_readiness(
         )
     except DatabaseResolutionError as exc:
         raise RunReadinessError(f"database readiness failed: {exc}") from exc
-    for index, method_name in enumerate(methods, 1):
+    checks = probe_requirements(resolver, methods, config=run_config, runner=runner)
+    for index, (method_name, result) in enumerate(checks.items(), 1):
         if progress:
             progress(
-                f"Checking local environment {index}/{len(methods)}: {method_name}"
+                f"Environment {index}/{len(checks)}: {method_name} {result.status}"
             )
-        stage = method_name.split(".", 1)[0]
-        try:
-            spec = resolver.resolve(stage=stage, method_name=method_name)
-            spec = augment_method_env_spec(
-                spec,
-                run_config=run_config,
-                method_name=method_name,
-            )
-            packages = resolver.packages_for_spec(spec)
-        except (TypeError, ValueError) as exc:
-            failures.append(f"{method_name}: invalid dependency configuration: {exc}")
-            continue
-        if not spec.required_tools and not spec.package_tools:
-            failures.append(
-                f"{method_name}: resolved env mapping declares no required_tools "
-                "or package_tools"
-            )
-            continue
-        try:
-            result = preflight(spec, runner=runner)
-        except OSError as exc:
-            failures.append(f"{method_name}: environment probe failed: {exc}")
-            continue
         if result.status != "ok":
             failures.append(f"{method_name}: {result.detail or result.status}")
             continue
         if method_name == _BUSCO_METHOD:
             version_failure = _busco_version_failure(
                 run_config,
-                spec=spec,
+                spec=resolver.resolve(stage=result.stage, method_name=method_name),
                 runner=runner,
                 lineage_version=(
                     str(
@@ -218,15 +194,6 @@ def preflight_run_readiness(
             )
             if version_failure is not None:
                 failures.append(f"{method_name}: {version_failure}")
-                continue
-        for package in packages:
-            package_result = package_preflight(package)
-            if package_result.status != "ok":
-                missing = ", ".join(package_result.missing_paths)
-                failures.append(
-                    f"{method_name}: package {package.name} is not ready"
-                    + (f": {missing}" if missing else "")
-                )
 
     if failures:
         raise RunReadinessError("local method readiness failed: " + "; ".join(failures))

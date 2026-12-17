@@ -238,13 +238,7 @@ def capture_dependency_snapshot(
             if method not in method_environments:
                 continue
             spec = method_environments[method]
-            method_environments[method] = spec.model_copy(
-                update={
-                    "required_tools": list(
-                        dict.fromkeys([*spec.required_tools, *map(str, additions)])
-                    )
-                }
-            )
+            method_environments[method] = spec.with_required_tools(additions)
         # Only Assembly Review consumes the BUSCO registry and NCBI snapshots.
         databases = (
             resolver.databases

@@ -13,9 +13,8 @@ from app.domains.assembly.selection import (
     default_primary_method,
     method_input_error,
 )
-from app.execution.env_resolver import EnvResolver, package_preflight
-from app.execution.method_capabilities import augment_method_env_spec
-from app.execution.method_preflight import preflight_methods
+from app.execution.env_resolver import EnvResolver
+from app.execution.method_preflight import probe_requirements
 from app.execution.run_readiness import assembly_candidate_method_scope
 from app.schemas.run_config import RunConfig
 
@@ -79,31 +78,12 @@ def plan_methods(
                 "before running gene-agent bootstrap.",
             }
         ]
-    specs = []
-    for name, row in candidates.items():
-        if row["input_compatible"] is not True:
-            continue
-        try:
-            spec = resolver.resolve(stage=name.split(".")[0], method_name=name)
-            spec = augment_method_env_spec(spec, run_config=config, method_name=name)
-            row["environment"] = spec.display_target()
-            if not spec.required_tools and not spec.package_tools:
-                raise ValueError("Missing tool declarations")
-            packages = resolver.packages_for_spec(spec)
-            if any(package_preflight(p).status != "ok" for p in packages):
-                row.update(
-                    runtime_available=False, reason="Required package unavailable"
-                )
-                continue
-            specs.append((name, spec))
-        except (OSError, TypeError, ValueError):
-            row.update(
-                runtime_available=False, reason="Invalid method environment mapping"
-            )
-    results = preflight_methods(resolver, method_specs=specs)
-    for result in results:
-        row = candidates[result.method_name]
-        row.update(
+    eligible = [
+        name for name, row in candidates.items() if row["input_compatible"] is True
+    ]
+    for name, result in probe_requirements(resolver, eligible, config=config).items():
+        candidates[name].update(
+            environment=result.env_target,
             runtime_available=result.status == "ok",
             reason="probe_timeout" if result.timed_out else result.status,
             missing_tools=result.missing_tools,

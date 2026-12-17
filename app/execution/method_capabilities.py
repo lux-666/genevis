@@ -57,11 +57,7 @@ def augment_method_env_spec(
 ) -> EnvSpec:
     """Add conditional tools to the immutable method environment contract."""
 
-    additions = conditional_required_tools(run_config, method_name)
-    if not additions:
-        return spec
-    required_tools = list(dict.fromkeys([*spec.required_tools, *additions]))
-    return spec.model_copy(update={"required_tools": required_tools})
+    return spec.with_required_tools(conditional_required_tools(run_config, method_name))
 
 
 def required_tools_by_method(run_config: RunConfig) -> Mapping[str, Sequence[str]]:
