@@ -7,7 +7,6 @@ from typing import Any
 import yaml
 from pydantic import ValidationError
 
-from app.review.gates import registered_review_stages
 from app.schemas.manifest import InputManifest
 from app.schemas.run_config import AssemblyDedupRunConfig, AssemblyRunConfig, RunConfig
 
@@ -27,14 +26,6 @@ def draft_error(exc: Exception) -> str:
     return str(exc)
 
 
-def review_waits(config: RunConfig) -> dict[str, int]:
-    return {
-        stage: config.review_policy.effective_max_blocked_seconds(stage)
-        for stage in ["inventory", *config.requested_stage_names()]
-        if stage in registered_review_stages()
-    }
-
-
 def declared_inputs(manifest: InputManifest) -> list[dict[str, str]]:
     return [
         {"path": path, "role": asset.asset_type, "evidence": "manifest"}
@@ -44,7 +35,7 @@ def declared_inputs(manifest: InputManifest) -> list[dict[str, str]]:
 
 
 def draft_summary(config: RunConfig) -> dict[str, Any]:
-    waits = review_waits(config)
+    waits = config.review_waits()
     policy = config.review_policy
     stages = config.requested_stage_names()
     settings: dict[str, Any] = {

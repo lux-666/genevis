@@ -895,6 +895,77 @@ class RunHandlerTests(unittest.TestCase):
 
 
 class PublicRunSQLiteIntegrationTests(unittest.TestCase):
+    def test_implicit_inventory_honors_global_and_stage_waits(self):
+        for override in (None, 17):
+            with self.subTest(override=override), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / "reads.fq").write_text("@r\nAC\n+\nII\n")
+                manifest = root / "manifest.yaml"
+                manifest.write_text(
+                    "session_id: pending\nassets:\n"
+                    "  - asset_type: raw_long_reads\n"
+                    "    paths: [reads.fq]\n    metadata: {ambiguous: true}\n"
+                )
+                config = root / "run.json"
+                policy = {"max_blocked_seconds": 0}
+                if override:
+                    policy["stages"] = {"inventory": {"max_blocked_seconds": override}}
+                config.write_text(
+                    json.dumps({"requested_stages": [], "review_policy": policy})
+                )
+                mapping = root / "envs.yaml"
+                mapping.write_text("default: {fallback_env: unused}\n")
+                data = str(root / "store")
+                with (
+                    patch.dict(os.environ, {"GENE_AGENT_ENVS_CONFIG": str(mapping)}),
+                    patch(
+                        "app.entrypoints.run._foreground_review_available",
+                        return_value=bool(override),
+                    ),
+                    patch(
+                        "app.entrypoints.review_interactive.wait_for_gate_claim",
+                        return_value="expired",
+                    ) as waiter,
+                    patch(
+                        "builtins.input",
+                        side_effect=AssertionError("unexpected prompt"),
+                    ),
+                ):
+                    code, _, stderr = _capture_call(
+                        run_entry.main,
+                        [
+                            "run",
+                            "--manifest",
+                            str(manifest),
+                            "--run-config",
+                            str(config),
+                            "--data-dir",
+                            data,
+                        ],
+                    )
+                self.assertEqual(code, 3 if override else 0, stderr)
+                _, stdout, _ = _capture_call(
+                    run_entry.main,
+                    [
+                        "inspect",
+                        "--session-id",
+                        "pending",
+                        "--data-dir",
+                        data,
+                        "--json",
+                    ],
+                )
+                report = json.loads(stdout)
+                if override:
+                    waiter.assert_called_once()
+                    self.assertEqual(
+                        report["decision_requirements"]["max_blocked_seconds"], override
+                    )
+                    self.assertEqual(report["supervision_state"], "blocked_human")
+                else:
+                    waiter.assert_not_called()
+                    self.assertEqual(report["supervision_state"], "completed")
+
     def test_registered_assembly_with_supporting_asset_starts_at_review(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -1292,6 +1363,7 @@ class FrozenHelperTests(unittest.TestCase):
         self.assertEqual(
             invoked_state["stage_seeds"],
             {
+                "inventory": {"review_policy": {"max_blocked_seconds": 300}},
                 "assembly_review": {
                     "busco_parameters": {
                         "lineage_path": str(self._lineage),
@@ -1359,7 +1431,7 @@ class FrozenHelperTests(unittest.TestCase):
                 }
             ],
             stage_plan_ref="control/run_config.json",
-            stage_seeds={},
+            stage_seeds={"inventory": {"review_policy": {"max_blocked_seconds": 300}}},
         )
         ledger.assert_called_once_with(str(paths.run_dir))
         ledger.return_value.create_session.assert_called_once_with(
@@ -1433,7 +1505,10 @@ class FrozenHelperTests(unittest.TestCase):
                 }
             ],
         )
-        self.assertEqual(initial.call_args.kwargs["stage_seeds"], {})
+        self.assertEqual(
+            initial.call_args.kwargs["stage_seeds"],
+            {"inventory": {"review_policy": {"max_blocked_seconds": 300}}},
+        )
 
     def test_interactive_resume_validation_failure_returns_one(self):
         with tempfile.TemporaryDirectory() as tmp:

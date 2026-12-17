@@ -404,10 +404,8 @@ def _run(args: argparse.Namespace) -> int:
                 data_dir, source_session, args.run_config
             )
         paths = SessionPaths(data_dir, prepared.manifest.session_id)
-        from app.entrypoints.draft import review_waits
-
         if not _foreground_review_available() and any(
-            review_waits(prepared.run_config).values()
+            prepared.run_config.review_waits().values()
         ):
             print(
                 "error: run requires a real stdin/stdout TTY before inputs "

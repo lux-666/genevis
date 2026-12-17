@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.review.gates import registered_review_stages
 from app.schemas.run_config import RunConfig
 from app.schemas.shared_parameters import SharedParameters
 from app.schemas.state import StageOutputs, validate_stage_outputs
@@ -155,15 +154,9 @@ def stage_seeds_from_run_config(
             ):
                 seeds[stage]["mode"] = "auto_patch"
 
-    for review_stage in registered_review_stages():
-        if review_stage not in requested:
-            continue
+    for review_stage, seconds in run_config.review_waits().items():
         stage_seed = dict(seeds.get(review_stage) or {})
-        stage_seed["review_policy"] = {
-            "max_blocked_seconds": (
-                run_config.review_policy.effective_max_blocked_seconds(review_stage)
-            )
-        }
+        stage_seed["review_policy"] = {"max_blocked_seconds": seconds}
         seeds[review_stage] = stage_seed
 
     return validate_stage_outputs(seeds)

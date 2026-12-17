@@ -36,7 +36,7 @@ from app.domains.assembly.selection import NormalizedReadType, SelectedAssemblyR
 from app.review.gates import registered_review_stages
 from app.schemas.manifest import Platform
 from app.schemas.shared_parameters import SpeciesFacts
-from app.schemas.state import MAX_WORKFLOW_STEPS
+from app.schemas.state import MAX_WORKFLOW_STEPS, DomainStage
 from app.workflow import MANUAL_ONLY_STAGES
 
 RequestableStage = Literal[
@@ -614,6 +614,15 @@ class RunConfig(BaseModel):
         """Return the exact frozen occurrence sequence, including repeats."""
 
         return [request.stage for request in self.requested_stages]
+
+    def review_waits(self) -> dict[DomainStage, int]:
+        """Include the implicit first step in both launch checks and frozen seeds."""
+        stages = {"inventory", *self.requested_stage_names()}
+        return {
+            stage: self.review_policy.effective_max_blocked_seconds(stage)
+            for stage in registered_review_stages()
+            if stage in stages
+        }
 
     def any_occurrence_allows_local_execution(self, stage: str) -> bool:
         """Return whether any declared occurrence grants local-process consent."""
