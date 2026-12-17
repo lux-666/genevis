@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 
+from packaging.specifiers import SpecifierSet
+from packaging.version import Version
+
 from app.configuration import load_descriptor_registry
 from app.execution.env_resolver import EnvSpec
 from app.schemas.run_config import RunConfig
@@ -12,6 +15,30 @@ _TRIO_HIFIASM_METHOD = "assembly.candidate.hifiasm"
 _AUTOHIC_METHOD = "hic_scaffolding.candidate.autohic"
 _TGS_GAPCLOSER_METHOD = "gapcloser.tgs_gapcloser"
 _BASE_POLISH_METHOD = "base_polish.racon"
+
+
+def method_version_check(
+    method_name: str, versions: Mapping[str, str]
+) -> tuple[str, str]:
+    """Only a positive conflict with the declared package blocks a method."""
+    registry = load_descriptor_registry()
+    descriptor = registry.methods.get(method_name)
+    if not descriptor:
+        return "unverified", ""
+    package = registry.packages[descriptor.package_ref]
+    found = versions.get(package.package_name.lower())
+    if package.install_channel != "conda" or not found:
+        return "unverified", ""
+    try:
+        version = Version(found)
+        if version in SpecifierSet(package.version_constraint):
+            return "matched", ""
+    except ValueError:
+        return "unverified", ""
+    return "mismatch", (
+        f"{package.package_name} {version} does not satisfy "
+        f"{package.version_constraint}"
+    )
 
 
 def trio_enabled(run_config: RunConfig) -> bool:

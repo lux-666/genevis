@@ -11,10 +11,14 @@ from app.execution.env_resolver import (
     EnvResolver,
     EnvSpec,
     PreflightStatus,
+    conda_versions,
     package_preflight,
     preflight,
 )
-from app.execution.method_capabilities import augment_method_env_spec
+from app.execution.method_capabilities import (
+    augment_method_env_spec,
+    method_version_check,
+)
 from app.schemas.run_config import RunConfig
 
 
@@ -32,6 +36,7 @@ class MethodPreflightResult:
     package_tools: list[str] = field(default_factory=list)
     detail: str = ""
     timed_out: bool = False
+    version_check: str = "unverified"
 
 
 def preflight_methods(
@@ -98,8 +103,14 @@ def _probe_groups(
         tools = [tool for _, spec in group for tool in spec.required_tools]
         grouped_spec = group[0][1].with_required_tools(tools)
         group_result = preflight(grouped_spec, runner=runner)
+        versions = (
+            conda_versions(grouped_spec, runner)
+            if group_result.status != "blocked_env"
+            else {}
+        )
         missing = set(group_result.missing_tools)
         for method_name, spec in group:
+            version_check = "unverified"
             method_missing = [tool for tool in spec.required_tools if tool in missing]
             if group_result.status == "blocked_env":
                 status: PreflightStatus = "blocked_env"
@@ -111,8 +122,8 @@ def _probe_groups(
                     f"{', '.join(method_missing)}"
                 )
             else:
-                status = "ok"
-                detail = ""
+                version_check, detail = method_version_check(method_name, versions)
+                status = "blocked_env" if version_check == "mismatch" else "ok"
             results_by_method[method_name] = MethodPreflightResult(
                 method_name=method_name,
                 stage=method_name.split(".", 1)[0],
@@ -124,5 +135,6 @@ def _probe_groups(
                 package_tools=list(spec.package_tools),
                 detail=detail,
                 timed_out=group_result.timed_out,
+                version_check=version_check,
             )
     return [results_by_method[method_name] for method_name, _ in method_specs]

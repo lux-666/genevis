@@ -1943,7 +1943,8 @@ def _run_bootstrap(args: argparse.Namespace) -> int:
         if method_result.status == "ok":
             print(
                 f"  ✓ {method_result.method_name} "
-                f"[{method_result.env_target}]: tools available ({required})"
+                f"[{method_result.env_target}]: tools available ({required}) "
+                f"package version {method_result.version_check}"
             )
             if method_result.package_tools:
                 print("      package refs: " + ", ".join(method_result.package_tools))

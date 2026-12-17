@@ -353,3 +353,40 @@ def test_depth_requires_typed_reads_only_when_committed(cli, capsys, reads):
         q["code"] == "missing_depth_reads" for q in plan["decisions_required"]
     )
     assert main(check) == 0
+
+
+@pytest.mark.parametrize(
+    "version, expected",
+    [("0.20.0", "mismatch"), ("0.21.0", "matched"), ("vendor", "unverified")],
+)
+def test_plan_checks_package_metadata_once_per_environment(cli, version, expected):
+    calls = []
+
+    def probe(command, **kwargs):
+        assert kwargs["timeout"] == 30
+        records = []
+        if command[1] == "list":
+            calls.append(command)
+            records.append({"name": "hifiasm", "version": version})
+        return subprocess.CompletedProcess(command, 0, json.dumps(records), "")
+
+    with patch("app.execution.env_resolver.subprocess.run", side_effect=probe):
+        plan = cli(
+            through="assembly",
+            size=100,
+            config={
+                "requested_stages": [
+                    {"stage": stage, "allow_local_execution": True}
+                    for stage in ("read_qc", "assembly")
+                ],
+                "assembly": {"method_route_advisor": "deterministic_baseline"},
+            },
+        )
+    assert calls == [["/bin/echo", "list", "-n", "fixture", "--json"]]
+    row = next(m for m in plan["method_candidates"] if m["method"].endswith(".hifiasm"))
+    assert row["version_check"] == expected
+    if expected == "mismatch":
+        assert plan["blockers"][0]["code"] == "version_mismatch"
+        assert "0.20.0" in plan["blockers"][0]["message"]
+    else:
+        assert not plan["blockers"]

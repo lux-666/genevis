@@ -13,6 +13,7 @@ top-level ``packages:`` section and are validated by filesystem checks via
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -90,12 +91,17 @@ class EnvSpec(BaseModel):
         tools = list(dict.fromkeys([*self.required_tools, *additions]))
         return self.model_copy(update={"required_tools": tools})
 
+    def conda_target(self) -> list[str]:
+        return ["-p" if self.conda_prefix else "-n", self.display_target()]
+
     def conda_run_prefix(self) -> list[str]:
-        """Return the `conda run -n NAME` / `-p PATH` argv prefix."""
-        target = (
-            ["-p", self.conda_prefix] if self.conda_prefix else ["-n", self.conda_env]
-        )
-        return [self.conda_bin, "run", "--live-stream", "--no-capture-output", *target]
+        return [
+            self.conda_bin,
+            "run",
+            "--live-stream",
+            "--no-capture-output",
+            *self.conda_target(),
+        ]
 
     def display_target(self) -> str:
         return self.conda_prefix or self.conda_env or ""
@@ -572,6 +578,29 @@ def run_probe(
         stdin=subprocess.DEVNULL,
     )
     return result
+
+
+def conda_versions(
+    spec: EnvSpec,
+    runner: Callable[..., Any] | None = None,
+) -> dict[str, str]:
+    """Read package metadata once per target without running analysis commands."""
+    try:
+        result = run_probe(
+            [spec.conda_bin, "list", *spec.conda_target(), "--json"], runner
+        )
+        records = json.loads(result.stdout) if result.returncode == 0 else []
+    except (OSError, subprocess.TimeoutExpired, TypeError, ValueError):
+        return {}
+    if not isinstance(records, list):
+        return {}
+    return {
+        row["name"].lower(): row["version"]
+        for row in records
+        if isinstance(row, dict)
+        and isinstance(row.get("name"), str)
+        and isinstance(row.get("version"), str)
+    }
 
 
 def preflight(

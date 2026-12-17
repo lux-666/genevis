@@ -85,7 +85,12 @@ def plan_methods(
         candidates[name].update(
             environment=result.env_target,
             runtime_available=result.status == "ok",
-            reason="probe_timeout" if result.timed_out else result.status,
+            version_check=result.version_check,
+            reason=result.detail
+            if result.version_check == "mismatch"
+            else "probe_timeout"
+            if result.timed_out
+            else result.status,
             missing_tools=result.missing_tools,
         )
     alternatives = [r for r in rows if r["selection_state"] == "deferred"]
@@ -113,6 +118,8 @@ def plan_methods(
             if r["input_compatible"] is False
             else "probe_timeout"
             if r["reason"] == "probe_timeout"
+            else "version_mismatch"
+            if r.get("version_check") == "mismatch"
             else "missing_tool",
             "method": r["method"],
             "environment": r.get("environment", "unknown"),

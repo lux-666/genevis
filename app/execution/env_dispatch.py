@@ -21,9 +21,11 @@ from app.execution.env_resolver import (
     EnvSpec,
     PackagePreflightResult,
     PackageSpec,
+    conda_versions,
     package_preflight,
     preflight,
 )
+from app.execution.method_capabilities import method_version_check
 from app.storage.ledger import Ledger
 from app.storage.paths import DataLayoutError, SessionPaths
 
@@ -180,6 +182,11 @@ def resolve_method_env(
             ),
         )
     conda_result = preflight(spec)
+    if conda_result.status == "ok":
+        version_check, detail = method_version_check(method_name, conda_versions(spec))
+        if version_check == "mismatch":
+            conda_result.status = "blocked_env"
+            conda_result.detail = detail
     if conda_result.status != "ok":
         return (
             None,
