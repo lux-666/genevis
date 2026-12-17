@@ -340,3 +340,45 @@ def test_config_and_model_route_catalog_share_the_canonical_routes():
             }
         )
         assert config.assembly.assembly_route == route
+
+
+def test_mixed_input_formats_constrain_each_method_in_review_and_resume(tmp_path):
+    from app.control.errors import ResumeValidationError
+    from app.stages.assembly.nodes import _assembly_method_candidates
+
+    assets = []
+    for platform, fmt in [("ont", "fasta"), ("cycloneseq", "fastq")]:
+        reads = tmp_path / f"{platform}.{fmt}"
+        reads.write_text(">r\nAC\n" if fmt == "fasta" else "@r\nAC\n+\nII\n")
+        assets.append(
+            dict(
+                asset_id=platform,
+                asset_type="raw_long_reads",
+                path=str(reads),
+                platform=platform,
+                format=fmt,
+            )
+        )
+    fixture = route_fixtures.InputProfilerTests()
+    state = fixture._state(str(tmp_path), assets=assets)
+    state.update(resolve_extended_inputs(state))
+    assembly = state["stage_outputs"]["assembly"]
+    method = "assembly.candidate.hifiasm_ont"
+    allowed = _assembly_method_candidates(assembly)
+    assert method in allowed
+    with pytest.raises(ValueError, match="incompatible"):
+        _validated_recommended_method(
+            {"recommended_method": method}, assembly, allowed, "ont"
+        )
+    assembly.update(
+        status="profile_ready", input_profile={"recommended_route": "insufficient_data"}
+    )
+    state = fixture._blocked_route_state(state)
+    choices = _request_payload(state)["compatible_methods"]
+    assert method not in choices["ont_raw"]
+    assert method in choices["cyclone"]
+    request = _human_request(state, "select_ont").model_copy(
+        update={"method_name": method}
+    )
+    with pytest.raises(ResumeValidationError):
+        _apply_route_review(state, request)

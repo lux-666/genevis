@@ -269,8 +269,19 @@ def method_input_error(
     return None
 
 
-def compatible_methods(read_type: NormalizedReadType) -> list[str]:
-    return [m for m in ASSEMBLY_CANDIDATES if not method_input_error(m, read_type)]
+def compatible_methods(
+    read_type: NormalizedReadType,
+    *,
+    non_fastq_platforms: Collection[str] = (),
+    joint: bool = False,
+) -> list[str]:
+    return [
+        m
+        for m in ASSEMBLY_CANDIDATES
+        if not method_input_error(
+            m, read_type, non_fastq_platforms=non_fastq_platforms, joint=joint
+        )
+    ]
 
 
 def default_primary_method(read_type: NormalizedReadType) -> str:

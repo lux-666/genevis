@@ -41,7 +41,6 @@ from app.domains.assembly.selection import (
     SelectedAssemblyRoute,
     compatible_methods,
     default_primary_method,
-    is_method_read_type_compatible,
     normalize_method_id,
     normalize_read_type,
     resolve_read_type,
@@ -349,12 +348,10 @@ def resolve_extended_inputs(state: TopLevelState) -> StateUpdate:
     use_ultralong_ont = hifiasm_inputs.ultralong_ont_reads_ref is not None
     use_hic_phasing = hifiasm_inputs.hic_reads_ref is not None
     selected_method = existing_selection.primary_method if existing_selection else None
-    if (
-        use_ultralong_ont or use_hic_phasing or hifiasm_inputs.trio_enabled
-    ) and not hifi_members:
+    if hifiasm_inputs.joint and not hifi_members:
         return _fail_update(state, "Hifiasm joint assembly requires child HiFi reads")
     if (
-        (use_ultralong_ont or use_hic_phasing or hifiasm_inputs.trio_enabled)
+        hifiasm_inputs.joint
         and selected_method is not None
         and selected_method != HIFIASM_METHOD
     ):
@@ -435,14 +432,8 @@ def resolve_extended_inputs(state: TopLevelState) -> StateUpdate:
             return _fail_update(
                 state, "Trio maternal and paternal reads must be distinct"
             )
-        parent_member_ids = {
-            member.member_id
-            for member in [*trio_maternal_members, *trio_paternal_members]
-        }
         primary_members = [
-            member
-            for member in primary_members
-            if member.member_id not in parent_member_ids
+            member for member in primary_members if member.member_id not in parent_ids
         ]
         if not primary_members:
             return _fail_update(
@@ -450,9 +441,7 @@ def resolve_extended_inputs(state: TopLevelState) -> StateUpdate:
                 "Trio assembly requires a distinct primary HiFi read set",
             )
         hifi_members = [
-            member
-            for member in hifi_members
-            if member.member_id not in parent_member_ids
+            member for member in hifi_members if member.member_id not in parent_ids
         ]
 
     primary_refs = [member.path for member in primary_members]
@@ -528,6 +517,9 @@ def resolve_extended_inputs(state: TopLevelState) -> StateUpdate:
                 "trio_maternal": [member.member_id for member in trio_maternal_members],
                 "trio_paternal": [member.member_id for member in trio_paternal_members],
             },
+            "non_fastq_platforms": sorted(
+                {member.platform for member in all_members if member.format != "fastq"}
+            ),
             "assembly_input_member_platforms": {
                 "primary": [member.platform for member in primary_members],
                 "ultralong": [member.platform for member in ont_members],
@@ -658,6 +650,12 @@ def infer_input_profile(state: TopLevelState) -> StateUpdate:
     existing_selection = _selection_from_output(assembly_out)
     if existing_selection:
         selection = existing_selection
+        if selection.primary_method not in _methods_by_read_type(assembly_out).get(
+            selection.read_type, ()
+        ):
+            return _fail_update(
+                state, "Selected assembly method is unavailable for current inputs"
+            )
         profile_source: InputProfileSource
         decided_by: Literal["auto_rule", "human_override", "run_config_explicit"]
         if selection.source == "human" or (
@@ -811,7 +809,7 @@ def _deterministic_method_recommendation(
             "deterministic method baseline requires an explicit route or "
             "single registered platform"
         )
-    candidates = _assembly_method_candidates(assembly_out)
+    candidates = _methods_by_read_type(assembly_out).get(read_type, [])
     primary = default_primary_method(read_type)
     if primary not in candidates:
         return _unavailable_route_recommendation(
@@ -1295,10 +1293,11 @@ def build_assembly_candidate_set(state: TopLevelState) -> StateUpdate:
     genome_size_prior = assembly_out.get("genome_size_prior")
     candidate_plans: list[AssemblyCandidatePlanCursor] = []
     rejected: dict[str, str] = {}
+    eligible = _methods_by_read_type(assembly_out).get(selection.read_type, [])
     for method_name in planned_methods:
         requires_genome_size = method_name in GENOME_SIZE_REQUIRED
         rejection_reason = None
-        if not is_method_read_type_compatible(method_name, selection.read_type):
+        if method_name not in eligible:
             rejection_reason = f"method_read_type_incompatible:{selection.read_type}"
         elif requires_genome_size and not genome_size_prior:
             rejection_reason = "genome_size_required"
@@ -1631,6 +1630,7 @@ def commit_assembly_plan(state: TopLevelState) -> StateUpdate:
         "substeps",
         ASSEMBLY_EXECUTION_CONTRACT_KEY,
         "assembly_input_member_ids",
+        "non_fastq_platforms",
         "assembly_input_member_platforms",
         "assembly_input_artifact_refs",
         "use_ultralong_ont",
@@ -1770,8 +1770,7 @@ def _block_for_route_review(state: TopLevelState, reason: str) -> StateUpdate:
     recommended_selection: Mapping[str, object] = (
         recommended_selection_value if recommended_selection_value is not None else {}
     )
-    observed_read_types = sorted(_assembly_observed_read_types(assembly_out))
-    available_methods = set(_assembly_method_candidates(assembly_out))
+    methods = _methods_by_read_type(assembly_out)
 
     payload = ReviewPayload(
         stage="assembly",
@@ -1798,15 +1797,8 @@ def _block_for_route_review(state: TopLevelState, reason: str) -> StateUpdate:
         "recommendation_reasoning": profile.get("recommendation_reasoning"),
         "uncertainty_notes": profile.get("uncertainty_notes", []),
         "available_routes": _available_routes(assembly_out),
-        "available_read_types": observed_read_types,
-        "compatible_methods": {
-            read_type: [
-                method
-                for method in compatible_methods(read_type)
-                if method in available_methods
-            ]
-            for read_type in observed_read_types
-        },
+        "available_read_types": sorted(methods),
+        "compatible_methods": methods,
     }
     persisted_request = persist_review_request(
         state,
@@ -1848,7 +1840,7 @@ def _block_for_route_review(state: TopLevelState, reason: str) -> StateUpdate:
 
 
 def _available_routes(assembly_out: AssemblyStageCursor) -> list[str]:
-    observed = _assembly_observed_read_types(assembly_out)
+    observed = _methods_by_read_type(assembly_out)
     available = {_route_from_read_type(read_type) for read_type in observed}
     return [route for route in ROUTE_TO_READ_TYPE if route in available]
 
@@ -1968,10 +1960,7 @@ def _requested_method(
                     method = existing.primary_method
                 else:
                     method = default_primary_method(read_type)
-        candidates = _assembly_method_candidates(assembly_out)
-        if method not in candidates or not is_method_read_type_compatible(
-            method, read_type
-        ):
+        if method not in _methods_by_read_type(assembly_out).get(read_type, ()):
             raise ResumeValidationError(
                 f"assembly method {method!r} is not available for current inputs"
             )
@@ -2311,7 +2300,7 @@ def _route_selector_payload(
     audit: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     evidence_status = _route_selector_evidence_status(state)
-    available_read_types = sorted(_assembly_observed_read_types(assembly_out))
+    available_read_types = sorted(_methods_by_read_type(assembly_out))
     allowed_methods = _assembly_method_candidates(assembly_out)
     from app.domains.assembly.material_query import build_material_query, visible_query
     from app.domains.assembly.software_knowledge import candidate_descriptions
@@ -2375,24 +2364,36 @@ def _route_selector_evidence_status(state: TopLevelState) -> dict[str, str]:
     return status
 
 
-def _assembly_method_candidates(assembly_out: AssemblyStageCursor) -> list[str]:
-    """Return descriptor-backed methods compatible with observed read inputs."""
+def _methods_by_read_type(
+    assembly_out: AssemblyStageCursor,
+) -> dict[NormalizedReadType, list[str]]:
+    """One eligibility projection for recommendations, review and resume."""
+    registered = load_descriptor_registry().methods
+    joint = any(
+        assembly_out.get(key)
+        for key in ("use_ultralong_ont", "use_hic_phasing", "trio_enabled")
+    )
+    result = {}
+    for read_type in sorted(_assembly_observed_read_types(assembly_out)):
+        methods = compatible_methods(
+            read_type,
+            joint=joint,
+            non_fastq_platforms=assembly_out.get("non_fastq_platforms", ()),
+        )
+        available = [m for m in methods if m in registered]
+        if available:
+            result[read_type] = available
+    return result
 
-    observed = _assembly_observed_read_types(assembly_out)
-    registry = load_descriptor_registry()
-    if (
-        assembly_out.get("use_ultralong_ont")
-        or assembly_out.get("use_hic_phasing")
-        or assembly_out.get("trio_enabled")
-    ):
-        return [HIFIASM_METHOD] if HIFIASM_METHOD in registry.methods else []
-    compatible = {
-        method for read_type in observed for method in compatible_methods(read_type)
+
+def _assembly_method_candidates(assembly_out: AssemblyStageCursor) -> list[str]:
+    eligible = {
+        m for group in _methods_by_read_type(assembly_out).values() for m in group
     }
     return [
-        method
-        for method in registry.by_stage.get("assembly", ())
-        if method in compatible
+        m
+        for m in load_descriptor_registry().by_stage.get("assembly", ())
+        if m in eligible
     ]
 
 
@@ -2458,15 +2459,11 @@ def _validated_recommended_method(
         raise ValueError(
             f"recommended_read_type {read_type!r} is not available for inputs"
         )
-    if not is_method_read_type_compatible(method, read_type):
+    if method not in _methods_by_read_type(assembly_out).get(read_type, ()):
         raise ValueError(
             f"recommended_method {method!r} is incompatible with "
             f"recommended_read_type {read_type!r}"
         )
-    # Ensure the model cannot select a method supported by a different input
-    # class merely because it appears in a broad descriptor catalog.
-    if method not in _assembly_method_candidates(assembly_out):
-        raise ValueError(f"recommended_method {method!r} is not available for inputs")
     return method
 
 

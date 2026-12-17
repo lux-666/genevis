@@ -153,6 +153,7 @@ class AssemblyStageCursor(TypedDict, total=False):
     trio_enabled: bool
     phased_output_refs: dict[str, list[ArtifactRefJson]]
     assembly_input_member_ids: dict[str, list[str]]
+    non_fastq_platforms: list[str]
     assembly_input_member_platforms: dict[str, list[str]]
     assembly_input_artifact_refs: dict[str, list[ArtifactRefJson | None]]
     use_ultralong_ont: bool

@@ -444,6 +444,7 @@ class InputProfilerTests(unittest.TestCase):
                     {
                         "asset_id": "ont",
                         "asset_type": "clean_long_reads",
+                        "format": "fastq",
                         "path": str(reads),
                     }
                 ],
@@ -647,12 +648,14 @@ class InputProfilerTests(unittest.TestCase):
                     {
                         "asset_id": "ont",
                         "asset_type": "clean_long_reads",
+                        "format": "fastq",
                         "path": str(ont),
                         "platform": "ont",
                     },
                     {
                         "asset_id": "hifi",
                         "asset_type": "clean_long_reads",
+                        "format": "fastq",
                         "path": str(hifi),
                         "platform": "pacbio_hifi",
                     },
