@@ -30,6 +30,10 @@ def main() -> None:
         ):
             text = (skill / page).read_text()
             assert "from app." not in text and "docs/examples" not in text
+        guide = (skill / "SKILL.md").read_text()
+        assert all(
+            word in guide for word in ("incompatible_input", "FASTQ", "version_check")
+        )
         mapping = root / "envs.yaml"
         mapping.write_text(
             json.dumps(
@@ -125,6 +129,28 @@ def main() -> None:
                 reply
             )
             assert reply["blockers"][0]["code"] == "missing_tool"
+            if start == "reads":
+                (root / "input.fa").write_text(">r\nACGT\n")
+                bad = {
+                    "session_id": "bad-format",
+                    "genome_size_estimate": 1200,
+                    "assets": [
+                        {
+                            "asset_type": "raw_long_reads",
+                            "paths": ["input.fa"],
+                            "platform": "ont",
+                        }
+                    ],
+                }
+                (root / "bad.json").write_text(json.dumps(bad))
+                invalid = ("--manifest", "bad.json", *draft)
+                assert "FASTQ" in call("validate", *invalid, expected=1)["error"]
+                rejected = call(
+                    "plan", *invalid, "--through", "assembly_dedup", "--json"
+                )
+                assert any(
+                    b["code"] == "incompatible_input" for b in rejected["blockers"]
+                )
         assert not (root / "runs").exists()
         assert (
             call("audit-route", "--run-dir", "absent", expected=1)["status"]
