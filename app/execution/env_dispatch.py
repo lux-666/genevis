@@ -10,6 +10,7 @@ blocked payload plus a durable `env_preflight_blocked` ledger event.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -158,7 +159,7 @@ def resolve_method_env(
             )
         version, detail = method_version_check(method_name, conda_versions(spec))
         if version == "mismatch":
-            return blocked("blocked_env", spec.display_target(), [], detail)
+            logging.getLogger(__name__).warning("warning: %s", detail)
 
     # An explicit pre-freeze PATH only bypasses Conda, never package checks.
     packages = resolver.packages_for_spec(spec)

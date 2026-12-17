@@ -388,11 +388,13 @@ def test_plan_checks_package_metadata_once_per_environment(cli, version, expecte
     assert calls == [["/bin/echo", "list", "-n", "fixture", "--json"]]
     row = next(m for m in plan["method_candidates"] if m["method"].endswith(".hifiasm"))
     assert row["version_check"] == expected
+    assert row["runtime_available"] and not plan["blockers"]
+    warnings = [w for w in plan["warnings"] if "version_mismatch" in w]
     if expected == "mismatch":
-        assert plan["blockers"][0]["code"] == "version_mismatch"
-        assert "0.20.0" in plan["blockers"][0]["message"]
+        assert warnings == [row["reason"]]
+        assert "0.20.0" in row["reason"] and ">=0.21.0" in row["reason"]
     else:
-        assert not plan["blockers"]
+        assert not warnings
 
 
 def test_native_path_rule_filters_only_the_affected_candidate(cli):
@@ -475,3 +477,17 @@ def test_missing_package_reports_the_specific_canary(cli):
     blocker = cli(through="read_qc")["blockers"][0]
     assert blocker["code"] == "missing_package"
     assert "fixture" in blocker["message"] and "absent.txt" in blocker["message"]
+
+
+def test_jellyfish_reference_warning_keeps_fixed_survey_available(cli):
+    versions = {"kmer-jellyfish": "2.2.10", "jellyfish": "1.2.1"}
+    with patch("app.execution.method_preflight.conda_versions", return_value=versions):
+        plan = cli(through="genome_survey")
+    row = next(
+        m for m in plan["method_candidates"] if m["method"].endswith(".jellyfish")
+    )
+    assert row["selection_state"] == "fixed" and row["runtime_available"]
+    assert not plan["blockers"] and row["version_check"] == "mismatch"
+    assert (
+        row["reason"] in plan["warnings"] and "kmer-jellyfish 2.2.10" in row["reason"]
+    )

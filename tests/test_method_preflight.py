@@ -179,6 +179,10 @@ class MethodPreflightTests(unittest.TestCase):
                     os.environ,
                     {"GENE_AGENT_ENVS_CONFIG": str(config)},
                 ),
+                patch(
+                    "app.execution.method_preflight.conda_versions",
+                    return_value={"flye": "2.8"},
+                ),
                 contextlib.redirect_stdout(stdout),
             ):
                 code = _run_bootstrap(argparse.Namespace(config=None, apply=True))
@@ -187,6 +191,8 @@ class MethodPreflightTests(unittest.TestCase):
             self.assertIn(
                 f"Checking configuration: {config.resolve()}", stdout.getvalue()
             )
+            self.assertIn("warning: version_mismatch", stdout.getvalue())
+            self.assertIn("flye 2.8", stdout.getvalue())
 
     def test_bootstrap_reports_missing_package_paths(self):
         with tempfile.TemporaryDirectory() as tmp:

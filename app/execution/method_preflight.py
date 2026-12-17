@@ -140,7 +140,7 @@ def _probe_groups(
                 )
             else:
                 version_check, detail = method_version_check(method_name, versions)
-                status = "blocked_env" if version_check == "mismatch" else "ok"
+                status = "ok"
             results_by_method[method_name] = MethodPreflightResult(
                 method_name=method_name,
                 stage=method_name.split(".", 1)[0],

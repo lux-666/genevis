@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 import pytest
 
+from app.execution.env_dispatch import resolve_method_env
 from app.execution.run_readiness import (
     RunReadinessError,
     assembly_candidate_method_scope,
@@ -983,3 +984,46 @@ def test_run_checks_only_viable_options_before_llm(tmp_path):
     assert not calls
     assert check("assembly.candidate.flye", "assembly.candidate.hifiasm") == []
     assert calls == [1]
+
+
+@pytest.mark.parametrize("version", ["1.2.0", "1.2.2"])
+def test_exact_gapcloser_reference_warns_at_launch_and_dispatch(
+    tmp_path, caplog, version
+):
+    method = "gapcloser.tgs_gapcloser"
+    mapping = tmp_path / "envs.yaml"
+    mapping.write_text(
+        "default: {conda_bin: /usr/bin/true, fallback_env: fixture}\n"
+        "methods: {gapcloser.tgs_gapcloser: {required_tools: [tgsgapcloser]}}\n"
+    )
+    config = RunConfig.model_validate(
+        {
+            "requested_stages": [{"stage": "gapcloser", "allow_local_execution": True}],
+            "gapcloser": {"recommendation_mode": "deterministic_baseline"},
+        }
+    )
+    versions = {"tgsgapcloser": version}
+    messages = []
+    with patch("app.execution.method_preflight.conda_versions", return_value=versions):
+        methods = preflight_run_readiness(
+            config,
+            effective_methods=effective_method_closure(config),
+            config_path=mapping,
+            progress=messages.append,
+        )
+    assert methods == [method]
+    (warning,) = [m for m in messages if "version_mismatch" in m]
+    assert version in warning and "==1.2.1" in warning
+    with patch("app.execution.env_dispatch.conda_versions", return_value=versions):
+        spec, _, blocked = resolve_method_env(
+            {},
+            stage="gapcloser",
+            method_name=method,
+            workflow_step_id="step-001-gapcloser",
+            session_id="fixture",
+            data_dir=tmp_path,
+            input_manifest_ref="",
+            config_path=mapping,
+        )
+    assert spec is not None and blocked is None
+    assert warning in caplog.text

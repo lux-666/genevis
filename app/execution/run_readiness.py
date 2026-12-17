@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 import subprocess
 from collections.abc import Callable, Mapping, Sequence
@@ -183,6 +184,10 @@ def preflight_run_readiness(
             if method_name in methods or not option_available:
                 failures.append(f"{method_name}: {result.detail or result.status}")
             continue
+        if result.version_check == "mismatch":
+            (progress or logging.getLogger(__name__).warning)(
+                f"warning: {result.detail}"
+            )
         if method_name == _BUSCO_METHOD:
             version_failure = _busco_version_failure(
                 run_config,

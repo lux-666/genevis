@@ -20,7 +20,7 @@ _BASE_POLISH_METHOD = "base_polish.racon"
 def method_version_check(
     method_name: str, versions: Mapping[str, str]
 ) -> tuple[str, str]:
-    """Only a positive conflict with the declared package blocks a method."""
+    """Compare against advisory versions independently of tool availability."""
     registry = load_descriptor_registry()
     descriptor = registry.methods.get(method_name)
     if not descriptor:
@@ -37,7 +37,8 @@ def method_version_check(
     except ValueError:
         return "unverified", ""
     return "mismatch", (
-        f"{conda_name} {version} does not satisfy {package.version_constraint}"
+        f"version_mismatch {method_name} ({conda_name} {version}, "
+        f"reference {package.version_constraint})"
     )
 
 

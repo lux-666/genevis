@@ -1946,6 +1946,8 @@ def _run_bootstrap(args: argparse.Namespace) -> int:
                 f"[{method_result.env_target}]: tools available ({required}) "
                 f"package version {method_result.version_check}"
             )
+            if method_result.version_check == "mismatch":
+                print(f"      warning: {method_result.detail}")
             if method_result.package_tools:
                 print("      package refs: " + ", ".join(method_result.package_tools))
             continue

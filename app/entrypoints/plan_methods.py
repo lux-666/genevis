@@ -121,8 +121,6 @@ def plan_methods(
             code = "probe_timeout"
         elif check.missing_package:
             code = "missing_package"
-        elif check.version_check == "mismatch":
-            code = "version_mismatch"
         blockers.append(
             {
                 "code": code,

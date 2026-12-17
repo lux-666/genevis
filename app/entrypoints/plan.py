@@ -428,5 +428,12 @@ def plan(args: argparse.Namespace, *, tty: bool) -> dict[str, Any]:
         "method_candidates": methods,
         "decisions_required": questions,
         "blockers": blockers,
-        "warnings": inputs.declarations.manifest_report["warnings"],
+        "warnings": [
+            *inputs.declarations.manifest_report["warnings"],
+            *(
+                row["reason"]
+                for row in methods
+                if row.get("version_check") == "mismatch"
+            ),
+        ],
     }
