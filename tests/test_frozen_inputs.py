@@ -1273,6 +1273,43 @@ class FrozenInputTests(unittest.TestCase):
             self.assertEqual(snapshot.stage_environments, {})
             self.assertTrue(paths.run_dir.exists())
 
+    def test_model_binding_blocks_drift_but_allows_inspection_and_key_rotation(self):
+        from app.llm.config import model_binding_sha256
+
+        host = {
+            "GENE_AGENT_LLM_MODEL": "fixture-model",
+            "GENE_AGENT_LLM_PROVIDER": "openai_compatible",
+            "GENE_AGENT_LLM_API_KEY": "private-key-1",
+            "GENE_AGENT_LLM_BASE_URL": "https://private.example/endpoint",
+        }
+        with tempfile.TemporaryDirectory() as tmp, patch.dict("os.environ", host):
+            paths, manifest, config, envs = self._fixture(Path(tmp))
+            manifest.write_text(manifest.read_text() + "genome_size_estimate: 1000\n")
+            config.write_text(
+                json.dumps({"requested_stages": _local_stage_requests("assembly")})
+            )
+            freeze_session_inputs(
+                paths,
+                manifest_draft=manifest,
+                run_config_draft=config,
+                config_path=envs,
+            )
+            snapshot = paths.dependency_manifest_path.read_text()
+            for value in host.values():
+                self.assertNotIn(value, snapshot)
+            original = model_binding_sha256()
+            for key in host:
+                with patch.dict("os.environ", {key: ""}):
+                    self.assertEqual(
+                        validate_frozen_inputs(paths).model_binding_sha256, original
+                    )
+                    with self.assertRaisesRegex(
+                        FrozenInputConflictError, "Model binding changed"
+                    ):
+                        validate_frozen_inputs(paths, for_execution=True)
+            with patch.dict("os.environ", {"GENE_AGENT_LLM_API_KEY": "private-key-2"}):
+                validate_frozen_inputs(paths, for_execution=True)
+
     def test_freeze_is_create_only_and_idempotent(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             paths, manifest, run_config, envs = self._fixture(Path(tmp))

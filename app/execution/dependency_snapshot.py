@@ -77,6 +77,7 @@ class DependencySnapshot(BaseModel):
     captured_at: str
     config: DependencyConfigIdentity
     runtime: RuntimeProvenance
+    model_binding_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     selected_methods: list[str] = Field(default_factory=list)
     default_environment: EnvSpec
     stage_environments: dict[str, EnvSpec] = Field(default_factory=dict)

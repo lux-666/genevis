@@ -131,6 +131,7 @@ class FrozenInputBundle:
     manifest: InputManifest
     run_config: RunConfig
     declarations: CanonicalInputDeclarations
+    model_binding_sha256: str | None = None
 
     def file_sha256(self, key: str) -> str:
         try:
@@ -653,6 +654,8 @@ def freeze_session_inputs(
                 dependency_snapshot_bytes,
             )
             from app.execution.method_capabilities import required_tools_by_method
+            from app.execution.run_readiness import run_requires_llm
+            from app.llm.config import model_binding_sha256
 
             dependency_snapshot = capture_dependency_snapshot(
                 config_path=config_path,
@@ -663,6 +666,8 @@ def freeze_session_inputs(
                 resolver=resolver,
                 required_tools_by_method=required_tools_by_method(run_config),
             )
+            if run_requires_llm(run_config):
+                dependency_snapshot.model_binding_sha256 = model_binding_sha256()
             dependency_bytes = dependency_snapshot_bytes(dependency_snapshot)
             marker = _build_marker(
                 paths,
@@ -685,7 +690,9 @@ def freeze_session_inputs(
             fcntl.flock(lock_handle.fileno(), fcntl.LOCK_UN)
 
 
-def validate_frozen_inputs(paths: SessionPaths) -> FrozenInputBundle:
+def validate_frozen_inputs(
+    paths: SessionPaths, *, for_execution: bool = False
+) -> FrozenInputBundle:
     """Verify a complete frozen input transaction without mutating it."""
 
     marker = _load_marker(paths)
@@ -737,7 +744,7 @@ def validate_frozen_inputs(paths: SessionPaths) -> FrozenInputBundle:
     from app.execution.dependency_snapshot import load_dependency_snapshot
 
     try:
-        load_dependency_snapshot(
+        snapshot = load_dependency_snapshot(
             paths.dependency_manifest_path,
             expected_sha256=marker.files["dependency_manifest"].sha256,
         )
@@ -745,12 +752,21 @@ def validate_frozen_inputs(paths: SessionPaths) -> FrozenInputBundle:
         raise FrozenInputIntegrityError(
             f"frozen dependency manifest is invalid: {exc}"
         ) from exc
+    if for_execution and snapshot.model_binding_sha256:
+        from app.llm.config import model_binding_sha256
+
+        if snapshot.model_binding_sha256 != model_binding_sha256():
+            raise FrozenInputConflictError(
+                "Model binding changed. Restore the original provider, model, "
+                "endpoint and credential availability before continuing this session."
+            )
     return FrozenInputBundle(
         paths=paths,
         marker=marker,
         manifest=manifest,
         run_config=run_config,
         declarations=declarations,
+        model_binding_sha256=snapshot.model_binding_sha256,
     )
 
 

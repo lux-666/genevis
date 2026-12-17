@@ -15,7 +15,7 @@ from app.entrypoints.plan_methods import plan_methods
 from app.execution.env_resolver import active_config
 from app.execution.project_bootstrap import project_root_for_config
 from app.execution.run_readiness import run_requires_llm
-from app.llm.config import load_llm_profile
+from app.llm.config import load_llm_profile, model_binding_sha256
 from app.schemas.run_config import (
     DEFAULT_REVIEW_MAX_BLOCKED_SECONDS,
     RunConfig,
@@ -298,9 +298,18 @@ def plan(args: argparse.Namespace, *, tty: bool) -> dict[str, Any]:
         "dotenv_path": str(dotenv) if dotenv else None,
         "model": model or None,
         "model_source": model_source if model else "unset",
+        "model_binding_sha256": model_binding_sha256(env),
     }
     if draft and in_scope and run_requires_llm(draft):
-        if not (profile.api_key and model):
+        if profile.provider != "openai_compatible":
+            blockers.append(
+                issue(
+                    "model_configuration",
+                    "Unsupported model provider.",
+                    "Check the selected host configuration before continuing.",
+                )
+            )
+        elif not ((profile.api_key or "").strip() and model):
             blockers.append(
                 issue(
                     "model_configuration",

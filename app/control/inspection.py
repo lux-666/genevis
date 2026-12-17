@@ -971,6 +971,8 @@ def _inspect_execution_read_model(
         "durable_progress": durable_progress,
         "execution_lock_held": lock_held,
     }
+    if bundle.model_binding_sha256:
+        execution["model_binding_sha256"] = bundle.model_binding_sha256
     if "assembly" in bundle.run_config.requested_stage_names():
         from app.schemas.run_config import AssemblyRunConfig
 

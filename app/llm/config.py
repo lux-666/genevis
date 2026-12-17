@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 from dataclasses import dataclass
 from typing import Mapping
@@ -44,6 +46,25 @@ def load_llm_profile(env: Mapping[str, str] | None = None) -> LLMProfile:
         max_tokens=max_tokens,
         timeout_seconds=timeout_seconds,
     )
+
+
+def model_binding_sha256(env: Mapping[str, str] | None = None) -> str:
+    """Compare the selected model and endpoint without persisting URLs or keys."""
+    source = os.environ if env is None else env
+    profile = load_llm_profile(source)
+    endpoint = (
+        profile.base_url
+        or source.get("OPENAI_API_BASE")
+        or source.get("OPENAI_BASE_URL")
+        or ""
+    )
+    binding = [
+        profile.provider,
+        profile.model,
+        endpoint.rstrip("/"),
+        bool((profile.api_key or "").strip()),
+    ]
+    return hashlib.sha256(json.dumps(binding).encode()).hexdigest()
 
 
 def _float(value: str | None, field_name: str) -> float:

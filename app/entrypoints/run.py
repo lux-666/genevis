@@ -450,9 +450,12 @@ def start_prepared_run(
         preflight_run_readiness,
     )
     from app.reference.ncbi import species_name_from_metadata
-    from app.storage.frozen_inputs import freeze_session_inputs
+    from app.storage.frozen_inputs import freeze_session_inputs, validate_frozen_inputs
 
     _preflight_progress(f"Checking host dependencies for {paths.session_id}")
+    if paths.frozen_inputs_path.is_file():
+        # Reject drift before the readiness probe can contact a different endpoint.
+        validate_frozen_inputs(paths, for_execution=True)
     resolved, _ = resolve_cases(prepared.run_config)
     if resolved is not prepared.run_config:
         prepared = replace(prepared, run_config=resolved)
@@ -552,7 +555,7 @@ def execute_frozen_session(
     try:
         paths = SessionPaths(data_dir, session_id)
         with frozen_execution_lock(paths) as lease:
-            bundle = validate_frozen_inputs(paths)
+            bundle = validate_frozen_inputs(paths, for_execution=True)
             progress = frozen_execution_progress(paths)
             if progress == "partial":
                 raise FrozenExecutionRecoveryError(
@@ -1535,7 +1538,7 @@ def _run_resume(args: argparse.Namespace) -> int:
         )
 
         with frozen_execution_lock(paths) as lease:
-            verified_inputs = validate_frozen_inputs(paths)
+            verified_inputs = validate_frozen_inputs(paths, for_execution=True)
             graph = build_graph(
                 backend=backend,
                 data_dir=str(data_dir),

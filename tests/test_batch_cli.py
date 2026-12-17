@@ -127,7 +127,7 @@ def test_noninteractive_parent_delivers_once(tmp_path, interrupt):
         )
     )
 
-    def cli(*args, crash=False):
+    def cli(*args, crash=False, model="fixture-model"):
         command = (
             [
                 "-c",
@@ -138,7 +138,12 @@ def test_noninteractive_parent_delivers_once(tmp_path, interrupt):
         )
         return subprocess.run(
             [sys.executable, *command, *args],
-            env={**os.environ, "GENE_AGENT_ENVS_CONFIG": str(envs)},
+            env={
+                **os.environ,
+                "GENE_AGENT_ENVS_CONFIG": str(envs),
+                "GENE_AGENT_LLM_MODEL": model,
+                "GENE_AGENT_LLM_API_KEY": "fixture-only",
+            },
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
@@ -174,7 +179,7 @@ def test_noninteractive_parent_delivers_once(tmp_path, interrupt):
             "hifiasm",
             "purge_dups",
         ]
-        first = cli(
+        resume = (
             "resume",
             "--session-id",
             "batch",
@@ -184,6 +189,12 @@ def test_noninteractive_parent_delivers_once(tmp_path, interrupt):
             "sqlite",
             *root,
         )
+        for args in [resume, ("run", *inputs, *root)]:
+            drift = cli(*args, model="different-model")
+            assert drift.returncode == 1
+            assert "Model binding changed" in drift.stderr
+            assert "fixture-only" not in drift.stderr
+        first = cli(*resume)
     assert first.returncode == 0, first.stdout + first.stderr
     inspect = cli("inspect", "--session-id", "batch", "--json", *root)
     assert inspect.returncode == 0, inspect.stderr

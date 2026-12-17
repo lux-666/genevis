@@ -1111,7 +1111,7 @@ class FrozenExecutionBoundaryTests(unittest.TestCase):
 
         self.assertEqual(code, 0)
         lock.assert_called_once_with(expected_paths)
-        validate.assert_called_once_with(expected_paths)
+        validate.assert_called_once_with(expected_paths, for_execution=True)
         progress.assert_called_once_with(expected_paths)
         execute.assert_called_once()
         self.assertEqual(execute.call_args.args, (bundle,))

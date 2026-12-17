@@ -102,7 +102,9 @@ def _verified_inputs_for_review(stage: str) -> SimpleNamespace:
         payload["assembly_review"] = assembly_review_config(
             "/data/busco/embryophyta_odb10"
         )
-    return SimpleNamespace(run_config=RunConfig.model_validate(payload))
+    return SimpleNamespace(
+        run_config=RunConfig.model_validate(payload), model_binding_sha256=None
+    )
 
 
 def _assembly_blocked_session(tmp: str) -> tuple[str, str]:

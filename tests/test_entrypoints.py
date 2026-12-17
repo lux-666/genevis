@@ -1333,7 +1333,7 @@ class ResumeCLITests(unittest.TestCase):
 
         self.assertEqual(code, 0)
         self.assertEqual(stderr, "")
-        validate.assert_called_once_with(paths)
+        validate.assert_called_once_with(paths, for_execution=True)
         self.assertIs(build.call_args.kwargs["verified_inputs"], verified_inputs)
         self.assertIsInstance(
             build.call_args.kwargs["projection_boundary"], ProjectionBoundary

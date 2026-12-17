@@ -1291,7 +1291,7 @@ def run_interactive_review(
         paths = SessionPaths.from_run_dir(data_dir)
         from app.storage.frozen_inputs import validate_frozen_inputs
 
-        verified_inputs = validate_frozen_inputs(paths)
+        verified_inputs = validate_frozen_inputs(paths, for_execution=not dry_run)
     except (OSError, ValueError) as exc:
         print(f"error: frozen inputs could not be verified: {exc}", file=sys.stderr)
         return 1
@@ -1350,7 +1350,7 @@ def run_interactive_review(
     def apply_with_lease(active_lease: "FrozenExecutionLease") -> int:
         try:
             active_lease.require_active(paths)
-            current_inputs = validate_frozen_inputs(paths)
+            current_inputs = validate_frozen_inputs(paths, for_execution=True)
             graph = build_graph(
                 backend="sqlite",
                 data_dir=data_dir,
