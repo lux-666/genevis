@@ -38,7 +38,7 @@ from app.control.workflow_plan import workflow_steps_from_run_config
 from app.entrypoints.environment import (
     load_dotenv_without_override,
 )
-from app.entrypoints.review_interactive import render_applied_review
+from app.entrypoints.review_interactive import render_applied_review, workflow_exit_code
 from app.graph.builder import build_graph
 from app.graph.checkpointer import (
     DEFAULT_CHECKPOINTER_BACKEND,
@@ -87,14 +87,26 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     plan_parser.add_argument("--start-from", choices=("reads", "assembly"))
     plan_parser.add_argument(
+        "--launch-context",
+        choices=("current", "terminal", "noninteractive"),
+        default="current",
+        help="Plan for the intended executor when capturing JSON. "
+        "Actual launch always verifies both terminal streams.",
+    )
+    plan_parser.add_argument(
         "--run-config", help="Optional RunConfig draft to compare without editing"
     )
     plan_parser.add_argument(
         "--json", action="store_true", help="Single JSON object (default)"
     )
+    workflow_exits = (
+        "Execution exits 0 on completion, 3 when waiting for review, "
+        "1 on failure. Inspect the session before continuing."
+    )
     run_parser = subparsers.add_parser(
         "run",
         help="Start a deterministic workflow from structured input files",
+        epilog=workflow_exits,
     )
     validate_parser = subparsers.add_parser(
         "validate",
@@ -185,6 +197,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
     resume_parser = subparsers.add_parser(
         "resume",
+        epilog=workflow_exits,
         help="Resume a blocked workflow session from a structured decision file",
     )
     resume_parser.add_argument(
@@ -214,6 +227,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
     review_parser = subparsers.add_parser(
         "review",
+        epilog=workflow_exits + " Dry-run exits 0 for a valid preview.",
         help="Interactively review and resume a blocked human gate",
     )
     review_parser.add_argument(
@@ -786,7 +800,7 @@ def _execute_verified_frozen_session(
         print(f"error: {result.get('last_error', 'unknown failure')}", file=sys.stderr)
         return 1
 
-    return 0
+    return workflow_exit_code(supervision)
 
 
 def _print_blocked_gate_guidance(paths: SessionPaths) -> None:
@@ -863,54 +877,6 @@ def _record_automatic_review_failure(
     )
 
 
-def _same_verified_blocked_review(
-    original: dict[str, Any],
-    current: dict[str, Any],
-) -> bool:
-    """Return whether two inspect summaries name the same verified human gate."""
-
-    if (
-        current.get("supervision_state") != "blocked_human"
-        or current.get("error")
-        or current.get("review_request_verification_error")
-        or current.get("session_id") != original.get("session_id")
-    ):
-        return False
-
-    original_requirements = original.get("decision_requirements") or {}
-    current_requirements = current.get("decision_requirements") or {}
-    for key in (
-        "stage",
-        "gate_id",
-        "review_request_id",
-        "request_hash",
-        "review_request_artifact_ref",
-    ):
-        value = original_requirements.get(key)
-        if not value or current_requirements.get(key) != value:
-            return False
-
-    original_step_id = original.get("current_workflow_step_id")
-    if (
-        original_step_id is not None
-        and current.get("current_workflow_step_id") != original_step_id
-    ):
-        return False
-
-    original_interrupt = original.get("active_interrupt") or {}
-    current_interrupt = current.get("active_interrupt") or {}
-    for key in (
-        "workflow_step_id",
-        "review_request_id",
-        "request_hash",
-        "request_ref",
-    ):
-        value = original_interrupt.get(key)
-        if value is not None and current_interrupt.get(key) != value:
-            return False
-    return True
-
-
 def _interactive_gate_loop(
     graph: Any,
     config: RunnableConfig,
@@ -984,7 +950,7 @@ def _interactive_gate_loop(
             print(f"error: {reason}", file=sys.stderr)
             result = {**result, "last_error": reason}
             break
-        if wait_seconds == -1 or automatic_label is None:
+        if wait_seconds == -1:
             gate_result = collect_gate_decision(
                 session_id,
                 data_dir,
@@ -1001,23 +967,10 @@ def _interactive_gate_loop(
                 "blocked_at_missing",
                 "blocked_at_invalid",
             }:
-                if wait_seconds == 0:
-                    reason = "zero-wait request has no valid blocked_at"
-                    print(f"error: {reason}", file=sys.stderr)
-                    result = {**result, "last_error": reason}
-                    break
-                print(
-                    "error: foreground countdown requires a valid blocked_at; "
-                    "continuing with manual review",
-                    file=sys.stderr,
-                )
-                gate_result = collect_gate_decision(
-                    session_id,
-                    data_dir,
-                    summary=summary,
-                )
-                if gate_result is not None:
-                    request, _raw_decision = gate_result
+                reason = "foreground review requires a valid blocked_at"
+                print(f"error: {reason}", file=sys.stderr)
+                result = {**result, "last_error": reason}
+                break
             else:
                 initial_elapsed = float(timeout.get("elapsed_seconds") or 0.0)
                 if timeout.get("expired") or wait_seconds == 0:
@@ -1032,7 +985,7 @@ def _interactive_gate_loop(
                     claim = waiter(
                         stage=stage,
                         gate_id=gate_id,
-                        automatic_resolver=automatic_label,
+                        automatic_resolver=automatic_label or "none (pause on expiry)",
                         remaining_seconds=remaining,
                     )
                 if claim == "claimed":
@@ -1045,6 +998,9 @@ def _interactive_gate_loop(
                         request, _raw_decision = gate_result
                 elif claim == "cancelled":
                     print("review countdown cancelled; session remains blocked")
+                    break
+                elif automatic_label is None:
+                    print(f"No automatic action for {stage}/{gate_id}. Review pending.")
                     break
                 else:
                     final_timeout = (
@@ -1085,32 +1041,9 @@ def _interactive_gate_loop(
                             f"error: automatic review failed: {exc}",
                             file=sys.stderr,
                         )
-                        if wait_seconds == 0:
-                            result = {**result, "last_error": str(exc)}
-                            print(
-                                "zero-wait run stopped on automatic review error; "
-                                "checkpoint preserved",
-                                file=sys.stderr,
-                            )
-                            break
-                        fallback_summary = load_blocked_gate_summary(
-                            session_id, data_dir
-                        )
-                        if not _same_verified_blocked_review(summary, fallback_summary):
-                            print(
-                                "error: automatic review fallback refused because "
-                                "the blocked gate is no longer the same verified "
-                                "request",
-                                file=sys.stderr,
-                            )
-                            break
-                        gate_result = collect_gate_decision(
-                            session_id,
-                            data_dir,
-                            summary=fallback_summary,
-                        )
-                        if gate_result is not None:
-                            request, _raw_decision = gate_result
+                        result = {**result, "last_error": str(exc)}
+                        print("Review checkpoint preserved.", file=sys.stderr)
+                        break
                     else:
                         source = "foreground_countdown"
                         blocked_timeout_seconds = float(wait_seconds)
@@ -1198,63 +1131,11 @@ def _interactive_gate_loop(
                     _print_resume_transaction_warnings(transaction)
                     result = transaction.state
                     continue
-                if wait_seconds == 0:
-                    result = {**result, "last_error": str(exc)}
-                    print(
-                        "zero-wait run stopped on automatic review error; "
-                        "checkpoint preserved",
-                        file=sys.stderr,
-                    )
-                    break
-                print(
-                    "automatic failure occurred before intent commit; checking "
-                    "whether manual review can continue",
-                    file=sys.stderr,
-                )
-                fallback_summary = load_blocked_gate_summary(session_id, data_dir)
-                if not _same_verified_blocked_review(summary, fallback_summary):
-                    print(
-                        "error: automatic review fallback refused because the "
-                        "blocked gate is no longer the same verified request",
-                        file=sys.stderr,
-                    )
-                    break
-                gate_result = collect_gate_decision(
-                    session_id,
-                    data_dir,
-                    summary=fallback_summary,
-                )
-                if gate_result is None:
-                    print("review skipped; session remains blocked")
-                    break
-                manual_request, _raw_decision = gate_result
-                try:
-                    transaction = execute_resume_transaction(
-                        graph=graph,
-                        config=config,
-                        session_id=session_id,
-                        data_dir=data_dir,
-                        request=manual_request,
-                        source="interactive_gate",
-                        checkpointer="sqlite",
-                        blocked_timeout_seconds=None,
-                        event_context=None,
-                        lease=lease,
-                        projection_boundary=projection_boundary,
-                        on_review_applied=render_applied_review,
-                    )
-                except ResumeTransactionError as manual_exc:
-                    print(
-                        f"error: resume {manual_exc.phase} failed: {manual_exc}",
-                        file=sys.stderr,
-                    )
-                    break
+                print("Review checkpoint preserved.", file=sys.stderr)
             else:
-                print(
-                    f"error: resume {exc.phase} failed: {exc}",
-                    file=sys.stderr,
-                )
-                break
+                print(f"error: resume {exc.phase} failed: {exc}", file=sys.stderr)
+            result = {**result, "last_error": str(exc)}
+            break
 
         _print_resume_transaction_warnings(transaction)
         result = transaction.state
@@ -1716,7 +1597,7 @@ def _run_resume(args: argparse.Namespace) -> int:
     if supervision == "failed_terminal":
         print(f"error: {result.get('last_error', 'unknown failure')}", file=sys.stderr)
         return 1
-    return 0
+    return workflow_exit_code(supervision)
 
 
 def _run_review(args: argparse.Namespace) -> int:

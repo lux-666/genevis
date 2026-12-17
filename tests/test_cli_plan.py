@@ -161,6 +161,16 @@ def test_explicit_wait_and_draft_scope(cli):
     draft["review_policy"]["max_blocked_seconds"] = 300
     p = cli(reads=False, existing=True, config=draft)
     assert p["blockers"][0]["code"] == "tty_required"
+    p = cli("--launch-context", "terminal", reads=False, existing=True, config=draft)
+    assert p["status"] == "ready_for_review"
+    assert p["launch"]["planner_has_tty"] is False
+    assert p["launch"]["requires_tty"] is True
+    assert p["launch"]["review_waits"]["inventory"]["seconds"] == 300
+    assert p["launch"]["context"] == "terminal"
+    p = cli(
+        "--launch-context", "noninteractive", reads=False, existing=True, config=draft
+    )
+    assert p["blockers"][0]["code"] == "tty_required"
     del draft["review_policy"]
     draft["requested_stages"].append(
         {"stage": "assembly_review", "allow_local_execution": True}

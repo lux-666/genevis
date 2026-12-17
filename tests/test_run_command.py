@@ -954,7 +954,7 @@ class PublicRunSQLiteIntegrationTests(unittest.TestCase):
                     ],
                 )
 
-            self.assertEqual(code, 0, stderr)
+            self.assertEqual(code, 3, stderr)
             self.assertIn("[preflight] Inputs frozen.", stderr)
             self.assertIn("current_stage: assembly_review", stdout)
             self.assertIn("supervision_state: blocked_human", stdout)
@@ -1040,7 +1040,7 @@ class PublicRunSQLiteIntegrationTests(unittest.TestCase):
                     ],
                 )
 
-            self.assertEqual(code, 0, stderr)
+            self.assertEqual(code, 3, stderr)
             self.assertIn("[preflight] Inputs frozen.", stderr)
             self.assertIn("supervision_state: blocked_human", stdout)
             self.assertIn("checkpoint_persistence: sqlite", stdout)
@@ -1344,7 +1344,7 @@ class FrozenHelperTests(unittest.TestCase):
                     lease=_active_lease(paths),
                 )
 
-        self.assertEqual(code, 0)
+        self.assertEqual(code, 3)
         self.assertEqual(stderr, "")
         initial.assert_called_once_with(
             session_id="frozen-session",
@@ -1522,7 +1522,7 @@ class FrozenHelperTests(unittest.TestCase):
                     lease=_active_lease(paths),
                 )
 
-        self.assertEqual(code, 0)
+        self.assertEqual(code, 3)
         self.assertEqual(stderr, "")
         graph.invoke.assert_not_called()
         gate_loop.assert_not_called()

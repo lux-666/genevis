@@ -98,7 +98,7 @@ def checkpoint(paths, frozen, initial=None):
         graph.checkpointer.conn.close()
 
 
-def resume_cli(tmp_path, paths, blocked, decision, **fields):
+def resume_cli(tmp_path, paths, blocked, decision, *, complete=False, **fields):
     gate = blocked["active_interrupt"]
     decision_file = tmp_path / "decision.json"
     decision_file.write_text(
@@ -114,17 +114,14 @@ def resume_cli(tmp_path, paths, blocked, decision, **fields):
             }
         )
     )
-    assert (
-        _run_resume(
-            argparse.Namespace(
-                session_id=paths.session_id,
-                decision_file=str(decision_file),
-                data_dir=str(paths.run_dir),
-                checkpointer="sqlite",
-            )
+    assert _run_resume(
+        argparse.Namespace(
+            session_id=paths.session_id,
+            decision_file=str(decision_file),
+            data_dir=str(paths.run_dir),
+            checkpointer="sqlite",
         )
-        == 0
-    )
+    ) == (0 if complete else 3)
 
 
 ASSEMBLY_MODES = [
@@ -497,6 +494,7 @@ def test_assembly_modes_parent_cli_recovery(
             paths,
             blocked,
             "approve_parameters",
+            complete=not depth_preset,
             metadata={
                 key: gate[key]
                 for key in (
@@ -531,7 +529,9 @@ def test_assembly_modes_parent_cli_recovery(
                 event["event_type"] == "attempt_started"
                 for event in Ledger(paths.run_dir).read_event_rows(paths.session_id)
             )
-            resume_cli(tmp_path, paths, evaluated, "follow_recommendation")
+            resume_cli(
+                tmp_path, paths, evaluated, "follow_recommendation", complete=True
+            )
             final = checkpoint(paths, frozen)
             assert (
                 final["resource_refs"]["assembly"]["metadata"]["candidate_bundle_ref"]
@@ -716,7 +716,7 @@ def test_dedup_parent_multiround_cli_recovery(tmp_path, coverage_mode, selection
             if coverage_mode == "read_depth":
                 assert str(reads) in json.dumps(attempt["input_dependencies"])
                 assert attempt["metadata"]["read_mapping_presets"]
-        resume_cli(tmp_path, paths, blocked, "follow_recommendation")
+        resume_cli(tmp_path, paths, blocked, "follow_recommendation", complete=True)
     final = checkpoint(paths, frozen)
     assert final["supervision_state"] == "completed"
     assert calls.read_bytes() == before and sha256_file(source) == raw_hash

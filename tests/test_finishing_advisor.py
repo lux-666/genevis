@@ -1031,7 +1031,7 @@ def test_frozen_parent_sqlite_cli_resume_does_not_repeat_tools(
                     "labels=['source']",
                 )
             )
-        assert resume(blocked) == (1 if malformed_report else 0)
+        assert resume(blocked) == (1 if malformed_report else 3)
         graph = build_graph(
             backend="sqlite", data_dir=str(paths.run_dir), verified_inputs=frozen
         )

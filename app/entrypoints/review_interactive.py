@@ -34,6 +34,16 @@ GateClaimResult = Literal["claimed", "expired", "cancelled"]
 InputWaiter = Callable[[TextIO, float], bool]
 
 
+def workflow_exit_code(supervision: object) -> int:
+    """Reserve success for a completed workflow, including after one review."""
+    if supervision == "completed":
+        return 0
+    if supervision == "blocked_human":
+        print("Review pending. Inspect the session before continuing. Do not restart.")
+        return 3
+    return 1
+
+
 # ---------------------------------------------------------------------------
 # Rendering
 # ---------------------------------------------------------------------------
@@ -185,7 +195,7 @@ def wait_for_gate_claim(
             print(file=output, flush=True)
             return "cancelled"
         print(file=output, flush=True)
-        if line == "":
+        if line not in {"\n", "\r\n"}:
             return "cancelled"
         return "claimed"
 
@@ -1401,7 +1411,7 @@ def run_interactive_review(
                 file=sys.stderr,
             )
             return 1
-        return 0
+        return workflow_exit_code(final.get("supervision_state"))
 
     if lease is not None:
         return apply_with_lease(lease)

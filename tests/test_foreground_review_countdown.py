@@ -171,6 +171,20 @@ class GateClaimWaitTests(unittest.TestCase):
 
         self.assertEqual(result, "cancelled")
 
+    def test_pasted_text_does_not_claim_an_indefinite_review(self):
+        self.assertEqual(
+            wait_for_gate_claim(
+                stage="inventory",
+                gate_id="inventory_review",
+                automatic_resolver="continue",
+                remaining_seconds=30,
+                input_stream=io.StringIO("other command\n"),
+                output_stream=io.StringIO(),
+                input_waiter=lambda *_: True,
+            ),
+            "cancelled",
+        )
+
     def test_keyboard_interrupt_cancels_without_accepting(self):
         def interrupt(_stream: io.StringIO, _timeout: float) -> bool:
             raise KeyboardInterrupt
@@ -282,13 +296,15 @@ class ForegroundGateLoopTests(unittest.TestCase):
         self.assertTrue(final.get("last_error"))
         execute.assert_not_called()
 
-    def test_empty_route_recommendation_prompts_without_starting_countdown(self):
+    def test_no_automatic_action_pauses_after_claim_window(self):
         summary = _route_summary(300)
         summary["decision_requirements"]["recommended_assembly_selection"] = {}
-        final, execute, collect, waiter = self._run_loop(300, summary=summary)
+        final, execute, collect, waiter = self._run_loop(
+            300, claim="expired", summary=summary
+        )
         self.assertEqual(final["supervision_state"], "blocked_human")
-        collect.assert_called_once()
-        waiter.assert_not_called()
+        collect.assert_not_called()
+        waiter.assert_called_once()
         execute.assert_not_called()
 
     def test_zero_immediately_runs_existing_route_resolver(self):
@@ -356,42 +372,24 @@ class ForegroundGateLoopTests(unittest.TestCase):
         collect.assert_not_called()
         execute.assert_not_called()
 
-    def test_auto_transaction_failure_falls_back_to_manual_on_same_verified_gate(self):
-        human = _human_request(stage="assembly", gate_id="route_selection")
-        completed = SimpleNamespace(
-            state={"supervision_state": "completed", "current_stage": "done"},
-            decision_artifact_path=None,
-            operational_warnings=(),
-            compaction_warning=None,
-        )
+    def test_expired_window_does_not_open_an_unbounded_prompt_on_failure(self):
         final, execute, collect, waiter = self._run_loop(
             1,
             claim="expired",
             summary=_route_summary(1),
-            collected=(human, human.model_dump(mode="json")),
             execute_side_effect=[
                 ResumeTransactionError(
                     "decision_apply",
                     "resolver failed",
                     review_status="awaiting_decision",
-                ),
-                completed,
+                )
             ],
         )
-
-        self.assertEqual(final["supervision_state"], "completed")
+        self.assertEqual(final["supervision_state"], "blocked_human")
+        self.assertIn("resolver failed", final["last_error"])
         waiter.assert_called_once()
-        collect.assert_called_once()
-        self.assertEqual(execute.call_count, 2)
-        self.assertEqual(
-            execute.call_args_list[0].kwargs["source"],
-            "foreground_countdown",
-        )
-        self.assertEqual(
-            execute.call_args_list[1].kwargs["source"],
-            "interactive_gate",
-        )
-        self.assertIsNone(execute.call_args_list[1].kwargs["blocked_timeout_seconds"])
+        collect.assert_not_called()
+        execute.assert_called_once()
 
     def test_auto_transaction_failure_does_not_prompt_after_integrity_drift(self):
         original = _route_summary(0)

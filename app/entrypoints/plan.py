@@ -128,6 +128,8 @@ def plan(args: argparse.Namespace, *, tty: bool) -> dict[str, Any]:
         }
     )
     summary = draft_summary(draft or scope)
+    context = getattr(args, "launch_context", "current")
+    launch_tty = tty if context == "current" else context == "terminal"
     if draft and stages:
         actual = draft.requested_stage_names()
         if (
@@ -192,12 +194,14 @@ def plan(args: argparse.Namespace, *, tty: bool) -> dict[str, Any]:
                     runtime_default=DEFAULT_REVIEW_MAX_BLOCKED_SECONDS,
                 )
             )
-        elif draft and summary["requires_tty"] and not tty:
+        elif draft and summary["requires_tty"] and not launch_tty:
             blockers.append(
                 issue(
                     "tty_required",
                     "This launch needs real stdin and stdout terminals.",
-                    "Use a terminal. Never change waits without consent.",
+                    "Use an attached terminal for run. If only plan output is "
+                    "captured, plan with --launch-context terminal. "
+                    "Never change waits without consent.",
                 )
             )
     if "genome_survey" in stages and not manifest.genome_size_estimate:
@@ -396,6 +400,12 @@ def plan(args: argparse.Namespace, *, tty: bool) -> dict[str, Any]:
         "start_from": start,
         "inputs": declared_inputs(manifest),
         "configuration": configuration,
+        "launch": {
+            "context": context,
+            "planner_has_tty": tty,
+            "requires_tty": summary["requires_tty"] if draft else None,
+            "review_waits": summary["review_waits"] if draft else None,
+        },
         "draft": summary if draft else None,
         "stages": [
             {
