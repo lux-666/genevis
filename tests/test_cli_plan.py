@@ -293,6 +293,7 @@ def test_format_exclusion_is_not_a_missing_tool_or_a_global_fasta_ban(
     plan = cli(**args, config=config)
     assert plan["status"] == "blocked"
     assert plan["blockers"][0]["code"] == "incompatible_input"
+    assert not any(q["code"] == "draft_conflict" for q in plan["decisions_required"])
     check = ["validate", "--manifest", "m.json", "--run-config", "c.json"]
     assert main(check) == 1
     assert "FASTQ" in json.loads(capsys.readouterr().out)["error"]
@@ -307,7 +308,9 @@ def test_format_exclusion_is_not_a_missing_tool_or_a_global_fasta_ban(
     assert "FASTQ" in excluded["reason"]
     assert rows["assembly.candidate.flye"]["input_compatible"]
     assert main(check) == 0
-    assert json.loads(capsys.readouterr().out)["valid"]
+    validated = json.loads(capsys.readouterr().out)
+    assert validated["valid"]
+    assert any("FASTQ" in w for w in validated["warnings"])
 
 
 def test_companion_must_resolve_to_registered_ont(cli):

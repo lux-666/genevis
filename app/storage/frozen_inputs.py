@@ -208,9 +208,12 @@ class CanonicalInputDeclarations:
         route = config.assembly.assembly_route if config.assembly else None
         shared = config.shared_parameters
         platforms = {r.platform for r in self.primary_reads}
+        platform = next(iter(platforms)) if len(platforms) == 1 else None
+        if platform == "unknown" and shared:
+            platform = shared.platform
         return normalize_read_type(route) or normalize_read_type(
             shared.read_type if shared else None,
-            platform=next(iter(platforms)) if len(platforms) == 1 else None,
+            platform=platform,
         )
 
     def exclusions(self, run_dir: str | None = None) -> dict[str, dict[str, str]]:
@@ -1151,9 +1154,9 @@ def _validate_new_submission(
                 if reason := declarations.depth_input_error():
                     raise FrozenInputValidationError(reason)
                 break
-    assembly = config.assembly
-    if not assembly or not config.any_occurrence_allows_local_execution("assembly"):
+    if not config.any_occurrence_allows_local_execution("assembly"):
         return
+    assembly = config.assembly
     reads = declarations.primary_reads
     platforms = {r.platform for r in reads}
     read_type = declarations.assembly_read_type(config)
@@ -1163,7 +1166,7 @@ def _validate_new_submission(
         and (PLATFORMS_BY_SHARED_READ_TYPE[read_type].isdisjoint(platforms))
     ):
         raise FrozenInputValidationError("No registered reads for the assembly route")
-    inputs = assembly.hifiasm_inputs
+    inputs = assembly.hifiasm_inputs if assembly else None
     if inputs and inputs.joint:
         if inputs.ultralong_ont_reads_ref and not set(
             inputs.ultralong_ont_reads_ref
@@ -1178,19 +1181,20 @@ def _validate_new_submission(
             raise FrozenInputValidationError(
                 "Hifiasm joint assembly requires child HiFi reads"
             )
-    if assembly.method_route_advisor == "deterministic_baseline":
-        if not read_type:
+    fixed = assembly and assembly.method_route_advisor == "deterministic_baseline"
+    if not read_type:
+        if fixed:
             raise FrozenInputValidationError(
                 "Deterministic assembly requires a known read type"
             )
-        reason = method_input_error(
-            default_primary_method(read_type),
-            read_type,
-            exclusions=declarations.exclusions(),
-            joint=bool(inputs and inputs.joint),
-        )
-        if reason:
+        return
+    exclusions = declarations.exclusions()
+    for method in compatible_methods(read_type, joint=bool(inputs and inputs.joint)):
+        reason = method_input_error(method, read_type, exclusions=exclusions)
+        if reason and fixed and method == default_primary_method(read_type):
             raise FrozenInputValidationError(reason)
+        if reason:
+            declarations.manifest_report["warnings"].append(f"{method}: {reason}")
 
 
 def _validate_workflow_input_contract(

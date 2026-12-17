@@ -134,6 +134,7 @@ def plan(args: argparse.Namespace, *, tty: bool) -> dict[str, Any]:
     summary = draft_summary(draft or scope)
     context = getattr(args, "launch_context", "current")
     launch_tty = tty if context == "current" else context == "terminal"
+    conflict = None
     if draft and stages:
         actual = draft.requested_stage_names()
         if (
@@ -168,13 +169,7 @@ def plan(args: argparse.Namespace, *, tty: bool) -> dict[str, Any]:
                 manifest_draft=manifest, run_config_draft=draft
             )
         except (ValueError, OSError) as exc:
-            questions.append(
-                issue(
-                    "draft_conflict",
-                    draft_error(exc),
-                    "Resolve the input conflict and validate again.",
-                )
-            )
+            conflict = draft_error(exc)
     if stages:
         if not draft:
             questions.append(
@@ -367,6 +362,14 @@ def plan(args: argparse.Namespace, *, tty: bool) -> dict[str, Any]:
         mapping=mapping,
     )
     blockers.extend(failures)
+    if conflict and not any(q["message"] == conflict for q in questions + blockers):
+        questions.append(
+            issue(
+                "draft_conflict",
+                conflict,
+                "Resolve the input conflict and validate again.",
+            )
+        )
     # Only questions that change the route belong in a planning conversation.
     # Keep the single v1 decision list so older clients still see all approvals.
     for question in questions:
