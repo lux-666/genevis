@@ -12,11 +12,11 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Protocol
 
 from typing_extensions import TypedDict
 
 from app.execution.env_resolver import (
+    DependencyResolver,
     EnvResolver,
     EnvSpec,
     PackagePreflightResult,
@@ -38,12 +38,6 @@ class MethodEnvBlock(TypedDict):
     env_target: str
     missing_tools: list[str]
     method_name: str
-
-
-class DependencyResolver(Protocol):
-    def resolve(self, *, stage: str, method_name: str | None = None) -> EnvSpec: ...
-
-    def packages_for_spec(self, spec: EnvSpec) -> list[PackageSpec]: ...
 
 
 def has_explicit_path_override(stage_out: Mapping[str, object]) -> bool:

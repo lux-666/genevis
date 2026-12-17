@@ -459,3 +459,16 @@ def test_format_uses_the_same_preferred_group_as_execution(
     assert main(["plan", *args, "--through", "assembly", "--json"]) == 0
     plan = json.loads(capsys.readouterr().out)
     assert (not plan["blockers"]) is valid
+
+
+def test_missing_package_reports_the_specific_canary(cli):
+    mapping = Path("config/envs.yaml")
+    config = json.loads(mapping.read_text())
+    config["stages"]["read_qc"]["package_tools"] = ["fixture"]
+    config["packages"] = {
+        "fixture": {"install_root": str(Path.cwd()), "canary_paths": ["absent.txt"]}
+    }
+    mapping.write_text(json.dumps(config))
+    blocker = cli(through="read_qc")["blockers"][0]
+    assert blocker["code"] == "missing_package"
+    assert "fixture" in blocker["message"] and "absent.txt" in blocker["message"]

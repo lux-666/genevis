@@ -6,8 +6,8 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
-from app.execution.env_dispatch import DependencyResolver
 from app.execution.env_resolver import (
+    DependencyResolver,
     EnvResolver,
     EnvSpec,
     PreflightStatus,
@@ -37,6 +37,20 @@ class MethodPreflightResult:
     detail: str = ""
     timed_out: bool = False
     version_check: str = "unverified"
+    missing_package: bool = False
+
+    @property
+    def public_reason(self) -> str:
+        # Environment stderr and YAML parsing exceptions may contain secrets.
+        if self.timed_out:
+            return "probe_timeout"
+        if (
+            self.missing_package
+            or self.version_check == "mismatch"
+            or self.missing_tools
+        ):
+            return self.detail
+        return self.status
 
 
 def preflight_methods(
@@ -61,6 +75,7 @@ def probe_requirements(
     for name in dict.fromkeys(methods):
         stage = name.split(".", 1)[0]
         spec = None
+        missing_package = False
         try:
             spec = resolver.resolve(stage=stage, method_name=name)
             if config:
@@ -74,6 +89,7 @@ def probe_requirements(
             for package in resolver.packages_for_spec(spec):
                 check = package_preflight(package)
                 if check.status != "ok":
+                    missing_package = True
                     raise ValueError(
                         f"package {package.name} is not ready: {check.detail}"
                     )
@@ -86,6 +102,7 @@ def probe_requirements(
                 conda_bin=spec.conda_bin if spec else "",
                 env_target=spec.display_target() if spec else "unknown",
                 detail=str(exc),
+                missing_package=missing_package,
             )
     results.update((r.method_name, r) for r in _probe_groups(specs, runner))
     return results

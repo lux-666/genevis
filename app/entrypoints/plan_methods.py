@@ -81,16 +81,13 @@ def plan_methods(
     eligible = [
         name for name, row in candidates.items() if row["input_compatible"] is True
     ]
-    for name, result in probe_requirements(resolver, eligible, config=config).items():
+    checks = probe_requirements(resolver, eligible, config=config)
+    for name, result in checks.items():
         candidates[name].update(
             environment=result.env_target,
             runtime_available=result.status == "ok",
             version_check=result.version_check,
-            reason=result.detail
-            if result.version_check == "mismatch"
-            else "probe_timeout"
-            if result.timed_out
-            else result.status,
+            reason=result.public_reason,
             missing_tools=result.missing_tools,
         )
     alternatives = [r for r in rows if r["selection_state"] == "deferred"]
@@ -112,21 +109,27 @@ def plan_methods(
         for r in alternatives
     ):
         failures.extend(alternatives)
-    return rows, [
-        {
-            "code": "incompatible_input"
-            if r["input_compatible"] is False
-            else "probe_timeout"
-            if r["reason"] == "probe_timeout"
-            else "version_mismatch"
-            if r.get("version_check") == "mismatch"
-            else "missing_tool",
-            "method": r["method"],
-            "environment": r.get("environment", "unknown"),
-            "message": r["reason"],
-            "recovery": "Review the input and method choice before resubmitting."
-            if r["input_compatible"] is False
-            else "Repair the selected environment and re-plan.",
-        }
-        for r in failures
-    ]
+    blockers = []
+    for row in failures:
+        check = checks.get(row["method"])
+        code = "missing_tool"
+        recovery = "Repair the selected environment and re-plan."
+        if not check:
+            code = "incompatible_input"
+            recovery = "Review the input and method choice before resubmitting."
+        elif check.timed_out:
+            code = "probe_timeout"
+        elif check.missing_package:
+            code = "missing_package"
+        elif check.version_check == "mismatch":
+            code = "version_mismatch"
+        blockers.append(
+            {
+                "code": code,
+                "method": row["method"],
+                "environment": row.get("environment", "unknown"),
+                "message": row["reason"],
+                "recovery": recovery,
+            }
+        )
+    return rows, blockers

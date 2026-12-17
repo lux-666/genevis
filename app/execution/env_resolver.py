@@ -21,7 +21,7 @@ from collections.abc import Callable, Mapping, Sequence
 from copy import deepcopy
 from hashlib import sha256
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import Any, Literal, Protocol, cast
 
 import yaml
 from pydantic import (
@@ -327,6 +327,12 @@ def _entry(raw: ConfigMapping, keys: tuple[str, ...]) -> ConfigMapping | None:
         if node is None:
             return None
     return cast(ConfigMapping, node) if isinstance(node, dict) else None
+
+
+class DependencyResolver(Protocol):
+    def resolve(self, *, stage: str, method_name: str | None = None) -> EnvSpec: ...
+
+    def packages_for_spec(self, spec: EnvSpec) -> list[PackageSpec]: ...
 
 
 class EnvResolver:
