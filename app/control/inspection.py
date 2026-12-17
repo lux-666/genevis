@@ -279,6 +279,23 @@ def inspect_session(
         ),
         latest_unresolved_review_request=latest_unresolved_review_request,
     )
+    if execution["execution_lock_held"] is False and supervision_state in {
+        "running",
+        "failed_terminal",
+    }:
+        indexed = {
+            record.get("attempt_id")
+            for record in artifacts
+            if record.get("artifact_type") == f"{record.get('stage')}.execution_result"
+        }
+        unresolved = [
+            event["subject_id"]
+            for event in authoritative_events
+            if event["event_type"] == "attempt_started"
+            and event["subject_id"] not in indexed
+        ]
+        if unresolved:
+            execution["unresolved_attempts"] = unresolved
     durable_available = execution.get("durable_progress") == "checkpoint"
     workflow_progress_integrity = workflow_progress.pop(
         "integrity_diagnostics",

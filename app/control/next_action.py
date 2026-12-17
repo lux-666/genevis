@@ -38,6 +38,18 @@ def build_next_action(
             "relevant_refs": [],
         }
 
+    if (summary.get("execution") or {}).get("unresolved_attempts"):
+        return {
+            "kind": "execution_outcome_unknown",
+            "summary": (
+                "A launch was recorded without an indexed result. Do not restart. "
+                "Check the original process, logs and outputs before authorizing "
+                "any new run."
+            ),
+            "required_fields": [],
+            "relevant_refs": [],
+        }
+
     review_status = summary.get("latest_review_status")
     if (
         summary.get("supervision_state") == "blocked_human"

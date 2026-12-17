@@ -147,7 +147,7 @@ def run_frozen_attempt(
     try:
         ledger = ledger or Ledger(data_dir)
         ledger.create_session(attempt.session_id, input_manifest_ref)
-        ledger.record_attempt_started(attempt.session_id, attempt)
+        ledger.record_attempt_started(attempt.session_id, attempt, claim=True)
     except EXPECTED_RUN_ERRORS as exc:
         # The storage boundary failed before the process could start.
         return _bounded_execution_failure(

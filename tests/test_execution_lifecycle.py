@@ -856,6 +856,48 @@ class ExecutionLifecycleContractTests(unittest.TestCase):
                 frozen_ref,
             )
 
+    def test_interruption_before_result_indexing_never_relaunches(self):
+        from app.control.inspection import inspect_session
+        from app.storage.frozen_inputs import frozen_execution_lock
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            state = _state(tmpdir)
+            frozen = _merge(state, _freeze_contract(state))
+            runner = _OutcomeRunner(set())
+            ledger = Ledger(state["data_dir"])
+            with frozen_execution_lock(ledger.paths):
+                with (
+                    patch(
+                        "app.execution.lifecycle.persist_execution_result",
+                        side_effect=SystemExit(75),
+                    ),
+                    self.assertRaises(SystemExit),
+                ):
+                    run_method_attempts(frozen, DIRECT_LIFECYCLE, runner=runner)
+                active = inspect_session("s1", state["data_dir"])
+                self.assertNotIn("unresolved_attempts", active["execution"])
+            inspection = inspect_session("s1", state["data_dir"])
+            self.assertEqual(
+                inspection["next_action"]["kind"], "execution_outcome_unknown"
+            )
+            self.assertEqual(
+                inspection["execution"]["unresolved_attempts"], runner.attempt_ids
+            )
+            events = ledger.read_events("s1")
+            files = {
+                p: p.read_bytes()
+                for p in ledger.paths.run_dir.rglob("*")
+                if p.is_file()
+            }
+            replay = run_method_attempts(frozen, DIRECT_LIFECYCLE, runner=runner)
+            output = replay["stage_outputs"][DIRECT_LIFECYCLE.stage]
+            self.assertEqual(output["status"], "failed")
+            self.assertIn("Refusing to relaunch", output["reason"])
+            self.assertEqual(len(runner.attempt_ids), 1)
+            self.assertEqual(ledger.read_events("s1"), events)
+            for path, contents in files.items():
+                self.assertEqual(path.read_bytes(), contents)
+
     def test_discarded_run_update_recovers_evidence_without_reexecuting(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             state = _state(tmpdir)

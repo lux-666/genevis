@@ -40,7 +40,7 @@ from app.schemas.state import (
     stage_output,
     update_stage_output,
 )
-from app.storage.ledger import LedgerConflictError
+from app.storage.ledger import AttemptAlreadyStartedError, LedgerConflictError
 from app.storage.paths import DataLayoutError
 
 ProcessFailurePolicy = Literal["fail", "collect"]
@@ -326,9 +326,8 @@ def run_method_attempts(
                 f"{lifecycle.name} input integrity check failed: {exc}",
             )
 
-        # run_frozen_attempt bounds every expected execution/storage error in
-        # its RunOutcome. What escapes is either the explicit runner identity
-        # contract or a programming bug, both of which must stay visible.
+        # A previous launch without a result must not synthesize a new
+        # execution failure or touch files a surviving child may still own.
         try:
             outcome = run_frozen_attempt(
                 attempt,
@@ -338,7 +337,7 @@ def run_method_attempts(
                 cleanup_outputs=lifecycle.cleanup_outputs,
                 runner=runner,
             )
-        except RunnerResultIdentityError as exc:
+        except (AttemptAlreadyStartedError, RunnerResultIdentityError) as exc:
             return _failure_update(
                 state,
                 lifecycle,

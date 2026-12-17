@@ -104,6 +104,10 @@ class LedgerConflictError(RuntimeError):
     """Raised when one idempotency key is reused for different facts."""
 
 
+class AttemptAlreadyStartedError(RuntimeError):
+    """A process may have started, but no result was recovered."""
+
+
 def project_stage_terminal_events(
     events: Iterable[Mapping[str, Any]],
 ) -> tuple[
@@ -289,11 +293,11 @@ class Ledger:
         )
 
     def record_attempt_started(
-        self, session_id: str, attempt: FrozenAttemptSpec
+        self, session_id: str, attempt: FrozenAttemptSpec, *, claim: bool = False
     ) -> None:
-        """Append an idempotent attempt-start event."""
+        """Only a newly appended start can authorize a process launch."""
         workflow_step_id = _workflow_step_id_from_attempt(attempt)
-        self.record_event(
+        self._record_event(
             session_id,
             "attempt_started",
             {"method_name": attempt.method_name},
@@ -301,6 +305,7 @@ class Ledger:
             workflow_step_id=workflow_step_id,
             subject_id=attempt.attempt_id,
             idempotency_key=f"attempt:{attempt.attempt_id}:started",
+            claim_attempt=claim,
         )
 
     def record_attempt_succeeded(
@@ -850,6 +855,7 @@ class Ledger:
         refs: Iterable[Any] | None = None,
         idempotency_key: str | None = None,
         selected_method_names: Iterable[str] | None = None,
+        claim_attempt: bool = False,
     ) -> dict[str, Any]:
         """Internal append primitive used after a typed writer has verified facts."""
         self.paths.require_session_id(session_id)
@@ -879,6 +885,17 @@ class Ledger:
             try:
                 handle.seek(0)
                 rows = self._rows_from_locked_handle(handle)
+                if claim_attempt and any(
+                    row["subject_id"] == subject_id
+                    and row["event_type"]
+                    in {"attempt_started", "attempt_succeeded", "attempt_failed"}
+                    for row in rows
+                ):
+                    raise AttemptAlreadyStartedError(
+                        f"Attempt {subject_id} already recorded without a recoverable "
+                        "result. Refusing to relaunch. Check the original process, "
+                        "logs and outputs before authorizing any new run."
+                    )
                 existing_attempt_terminal = self._existing_attempt_terminal_locked(
                     rows, semantic
                 )
