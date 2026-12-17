@@ -30,6 +30,7 @@ from app.domains.assembly.selection import (
     NormalizedReadType,
     compatible_methods,
     default_primary_method,
+    input_exclusions,
     method_input_error,
     normalize_read_type,
 )
@@ -214,9 +215,11 @@ class CanonicalInputDeclarations:
             platform=next(iter(platforms)) if len(platforms) == 1 else None,
         )
 
-    @property
-    def non_fastq_platforms(self) -> set[str]:
-        return {r.platform for r in self.primary_reads if r.format != "fastq"}
+    def exclusions(self, run_dir: str | None = None) -> dict[str, dict[str, str]]:
+        return input_exclusions(
+            ((r.platform, r.format, r.path) for r in self.primary_reads),
+            run_dir=run_dir,
+        )
 
 
 @dataclass(frozen=True)
@@ -231,7 +234,7 @@ class PreparedSessionInputs:
     run_config: RunConfig
     declarations: CanonicalInputDeclarations
 
-    def assembly_options(self) -> list[str]:
+    def assembly_options(self, run_dir: str) -> list[str]:
         """Only a confirmed input group can constrain startup readiness."""
         config = self.run_config
         if not config.any_occurrence_allows_local_execution("assembly"):
@@ -248,7 +251,7 @@ class PreparedSessionInputs:
         return compatible_methods(
             read_type,
             joint=bool(inputs and inputs.joint),
-            non_fastq_platforms=self.declarations.non_fastq_platforms,
+            exclusions=self.declarations.exclusions(run_dir),
         )
 
 
@@ -1185,7 +1188,7 @@ def _validate_new_submission(
         reason = method_input_error(
             default_primary_method(read_type),
             read_type,
-            non_fastq_platforms=declarations.non_fastq_platforms,
+            exclusions=declarations.exclusions(),
             joint=bool(inputs and inputs.joint),
         )
         if reason:
@@ -1352,7 +1355,11 @@ def _validate_assembly_input_contract(
         for declaration in read_declarations
         if declaration.platform == "pacbio_hifi"
     }
-    paired_entries = [asset for asset in manifest.assets if asset.paired_reads]
+    paired_entries = [
+        asset
+        for asset in manifest.assets
+        if asset.paired_reads and asset.asset_type == "hic_reads_registered"
+    ]
     if assembly.hifi_reads_ref:
         selected = str(Path(assembly.hifi_reads_ref).resolve(strict=False))
         if selected not in hifi_paths:
@@ -1372,7 +1379,7 @@ def _validate_assembly_input_contract(
             if len(matching_entries) != 1:
                 raise FrozenInputValidationError(
                     "assembly.hifiasm_inputs.hic_reads_ref must select exactly "
-                    "one registered paired-read group"
+                    "one registered paired-read group of type hic_reads_registered"
                 )
 
 

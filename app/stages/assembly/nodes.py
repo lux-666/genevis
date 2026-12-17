@@ -42,6 +42,7 @@ from app.domains.assembly.selection import (
     SelectedAssemblyRoute,
     compatible_methods,
     default_primary_method,
+    input_exclusions,
     normalize_method_id,
     normalize_read_type,
     resolve_read_type,
@@ -520,8 +521,9 @@ def resolve_extended_inputs(state: TopLevelState) -> StateUpdate:
                 "trio_maternal": [member.member_id for member in trio_maternal_members],
                 "trio_paternal": [member.member_id for member in trio_paternal_members],
             },
-            "non_fastq_platforms": sorted(
-                {member.platform for member in all_members if member.format != "fastq"}
+            "input_exclusions": input_exclusions(
+                ((m.platform, m.format, m.path) for m in all_members),
+                run_dir=str(state["data_dir"]),
             ),
             "assembly_input_member_platforms": {
                 "primary": [member.platform for member in primary_members],
@@ -1654,7 +1656,7 @@ def commit_assembly_plan(state: TopLevelState) -> StateUpdate:
         ASSEMBLY_EXECUTION_CONTRACT_KEY,
         "assembly_input_member_ids",
         "unavailable_methods",
-        "non_fastq_platforms",
+        "input_exclusions",
         "assembly_input_member_platforms",
         "assembly_input_artifact_refs",
         "use_ultralong_ont",
@@ -2348,6 +2350,7 @@ def _route_selector_payload(
         "facts": query["facts"],
         "target_level": assembly_out.get("target_level"),
         "available_read_types": available_read_types,
+        "compatible_methods": _methods_by_read_type(assembly_out),
         "evidence_status": evidence_status,
         "rules": ctx.get("rules") or {},
         "knowledge_evidence": project_assembly_evidence(knowledge["evidence"]),
@@ -2405,7 +2408,7 @@ def _methods_by_read_type(
         methods = compatible_methods(
             read_type,
             joint=joint,
-            non_fastq_platforms=assembly_out.get("non_fastq_platforms", ()),
+            exclusions=assembly_out.get("input_exclusions"),
         )
         available = [m for m in methods if m in registered]
         if available:

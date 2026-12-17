@@ -357,7 +357,7 @@ def plan(args: argparse.Namespace, *, tty: bool) -> dict[str, Any]:
     methods, failures = plan_methods(
         draft if draft and in_scope else scope,
         read_type,
-        non_fastq_platforms=inputs.declarations.non_fastq_platforms,
+        exclusions=inputs.declarations.exclusions(),
         proposed=not in_scope,
         mapping=mapping,
     )

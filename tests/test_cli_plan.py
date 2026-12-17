@@ -390,3 +390,40 @@ def test_plan_checks_package_metadata_once_per_environment(cli, version, expecte
         assert "0.20.0" in plan["blockers"][0]["message"]
     else:
         assert not plan["blockers"]
+
+
+def test_native_path_rule_filters_only_the_affected_candidate(cli):
+    Path("space name.fq").write_bytes(Path("reads.fq").read_bytes())
+    plan = cli(through="assembly", path="space name.fq", size=100)
+    rows = {m["method"]: m for m in plan["method_candidates"]}
+    excluded = rows["assembly.candidate.nextdenovo"]
+    assert "native paths" in excluded["reason"]
+    assert excluded["runtime_available"] is None
+    assert rows["assembly.candidate.hifiasm"]["runtime_available"]
+    assert not plan["blockers"]
+
+
+def test_ordinary_paired_reads_cannot_fill_a_hic_role(cli, capsys):
+    cli(through="assembly", size=100)
+    for name in ("r1.fq", "r2.fq"):
+        Path(name).write_bytes(Path("reads.fq").read_bytes())
+    manifest = json.loads(Path("m.json").read_text())
+    manifest["assets"].append(
+        {
+            "asset_type": "raw_short_dna_reads",
+            "paired_reads": [{"r1": "r1.fq", "r2": "r2.fq"}],
+        }
+    )
+    Path("m.json").write_text(json.dumps(manifest))
+    Path("c.json").write_text(
+        json.dumps(
+            {
+                "requested_stages": [
+                    {"stage": "assembly", "allow_local_execution": True}
+                ],
+                "assembly": {"hifiasm_inputs": {"hic_reads_ref": "r1.fq"}},
+            }
+        )
+    )
+    assert main(["validate", "--manifest", "m.json", "--run-config", "c.json"]) == 1
+    assert "hic_reads_registered" in json.loads(capsys.readouterr().out)["error"]

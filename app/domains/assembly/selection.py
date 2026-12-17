@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Collection
+import re
+from collections.abc import Iterable
 from typing import Any, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -247,13 +248,37 @@ def is_method_read_type_compatible(method: str, read_type: NormalizedReadType) -
 
 
 ONT_FORMAT_ERROR = "Hifiasm ONT mode requires FASTQ format (not FASTA)."
+NEXTDENOVO_PATH_ERROR = (
+    "NextDenovo native paths require only ASCII letters, digits, "
+    "'_', '.', '/', '+', '-'. Whitespace and shell metacharacters are unsupported"
+)
+
+
+def nextdenovo_path_supported(path: str) -> bool:
+    # Native commands in NextDenovo v2.5.2 interpolate unquoted paths.
+    return bool(re.fullmatch(r"[A-Za-z0-9_./+\-]+", path))
+
+
+def input_exclusions(
+    reads: Iterable[tuple[str, str, str]], *, run_dir: str | None = None
+) -> dict[str, dict[str, str]]:
+    """Keep one reason per method and platform, regardless of file count."""
+    errors: dict[str, dict[str, str]] = {}
+    for platform, fmt, path in reads:
+        if fmt != "fastq":
+            errors.setdefault(HIFIASM_ONT_METHOD, {})[platform] = ONT_FORMAT_ERROR
+        if not nextdenovo_path_supported(path):
+            errors.setdefault(NEXTDENOVO_METHOD, {})[platform] = NEXTDENOVO_PATH_ERROR
+    if run_dir and not nextdenovo_path_supported(run_dir):
+        errors[NEXTDENOVO_METHOD] = {"*": NEXTDENOVO_PATH_ERROR}
+    return errors
 
 
 def method_input_error(
     method: str,
     read_type: NormalizedReadType,
     *,
-    non_fastq_platforms: Collection[str] = (),
+    exclusions: dict[str, dict[str, str]],
     joint: bool = False,
 ) -> str | None:
     """Apply constraints to the primary group, never to unrelated companions."""
@@ -261,25 +286,26 @@ def method_input_error(
         return "Incompatible input platform"
     if joint and (method != HIFIASM_METHOD or read_type != "pacbio_hifi"):
         return "Hifiasm supplementary inputs require a child HiFi selection"
-    if method == HIFIASM_ONT_METHOD and (
-        "unknown" in non_fastq_platforms
-        or not PLATFORMS_BY_SHARED_READ_TYPE[read_type].isdisjoint(non_fastq_platforms)
-    ):
-        return ONT_FORMAT_ERROR
+    for platform, reason in exclusions.get(method, {}).items():
+        if (
+            platform in {"*", "unknown"}
+            or platform in PLATFORMS_BY_SHARED_READ_TYPE[read_type]
+        ):
+            return reason
     return None
 
 
 def compatible_methods(
     read_type: NormalizedReadType,
     *,
-    non_fastq_platforms: Collection[str] = (),
+    exclusions: dict[str, dict[str, str]] | None = None,
     joint: bool = False,
 ) -> list[str]:
     return [
         m
         for m in ASSEMBLY_CANDIDATES
         if not method_input_error(
-            m, read_type, non_fastq_platforms=non_fastq_platforms, joint=joint
+            m, read_type, exclusions=exclusions or {}, joint=joint
         )
     ]
 

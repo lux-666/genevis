@@ -23,7 +23,7 @@ def plan_methods(
     config: RunConfig,
     read_type: NormalizedReadType | None,
     *,
-    non_fastq_platforms: set[str],
+    exclusions: dict[str, dict[str, str]],
     proposed: bool,
     mapping: Path,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
@@ -48,7 +48,7 @@ def plan_methods(
                 reason = method_input_error(
                     name,
                     read_type,
-                    non_fastq_platforms=non_fastq_platforms,
+                    exclusions=exclusions,
                     joint=bool(inputs and inputs.joint),
                 )
             compatible = None if deferred and not read_type else not reason

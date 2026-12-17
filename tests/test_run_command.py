@@ -122,7 +122,7 @@ def _prepared_inputs(
     if "assembly_review" in stages:
         payload["assembly_review"] = {"busco": _busco_config()}
     return SimpleNamespace(
-        assembly_options=lambda: [],
+        assembly_options=lambda run_dir: [],
         manifest=SimpleNamespace(session_id=session_id),
         run_config=RunConfig.model_validate(payload),
     )

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 import shlex
 import shutil
 from pathlib import Path
@@ -11,6 +10,10 @@ from typing import Any
 from app.configuration import load_descriptor_registry
 from app.control.workflow_plan import current_workflow_step_id
 from app.domains.assembly.constants import NEXTDENOVO_METHOD
+from app.domains.assembly.selection import (
+    NEXTDENOVO_PATH_ERROR,
+    nextdenovo_path_supported,
+)
 from app.domains.read_inputs import AssemblyInputError, resolve_assembly_read_paths
 from app.execution.attempt_owners import ParameterAttemptOwner
 from app.execution.env_dispatch import resolve_method_env
@@ -394,10 +397,5 @@ def _run_cfg(
 
 
 def _validate_native_path(path: str) -> None:
-    # NextDenovo v2.5.2 interpolates native paths into unquoted shell commands.
-    if not re.fullmatch(r"[A-Za-z0-9_./+\-]+", path):
-        raise ParameterCommandError(
-            "NextDenovo native paths require only ASCII letters, digits, "
-            "'_', '.', '/', '+', '-'; whitespace and shell metacharacters "
-            f"are unsupported: {path!r}"
-        )
+    if not nextdenovo_path_supported(path):
+        raise ParameterCommandError(f"{NEXTDENOVO_PATH_ERROR}: {path!r}")
