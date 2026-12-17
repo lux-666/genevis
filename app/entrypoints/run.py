@@ -1779,6 +1779,8 @@ def _check_bootstrap(config: str | None) -> int:
         json.dumps(
             {
                 "status": status,
+                "scope": "mapping_only",
+                "runtime_status": "not_checked",
                 "envs_config": str(path) if path is not None else None,
                 "next_action": {
                     "configured": "plan",
@@ -1817,6 +1819,7 @@ def _run_bootstrap(args: argparse.Namespace) -> int:
     print(f"Checking configuration: {config_path}")
     interactive = bool(getattr(sys.stdin, "isatty", lambda: False)())
     effective_apply = False
+    method_results = None
     needs_initialization = (
         not config_path.exists()
         or interactive
@@ -1861,7 +1864,7 @@ def _run_bootstrap(args: argparse.Namespace) -> int:
                 print(f"  - {field}")
             return 1
         try:
-            validate_project_bootstrap_plan(init_plan)
+            candidate = validate_project_bootstrap_plan(init_plan)
         except (OSError, ValueError, yaml.YAMLError) as exc:
             print(f"\n❌ Candidate configuration is invalid: {exc}", file=sys.stderr)
             return 1
@@ -1903,9 +1906,30 @@ def _run_bootstrap(args: argparse.Namespace) -> int:
                     break
                 print("Type nothing and press Enter to apply, or interrupt to cancel.")
             try:
+                # Do not publish an unusable first binding or replace a working
+                # target. Missing individual tools can still permit other routes.
+                if init_plan.config_changed:
+                    print(
+                        "Checking proposed method environments before writing...",
+                        flush=True,
+                    )
+                    method_results = preflight_methods(candidate)
+                    if method_results and all(
+                        r.status == "blocked_env" for r in method_results
+                    ):
+                        print(
+                            "No proposed method environment is usable. "
+                            "No configuration or credentials were written.",
+                            file=sys.stderr,
+                        )
+                        for target, detail in {
+                            r.env_target: r.detail for r in method_results
+                        }.items():
+                            print(f"  {target}: {detail}", file=sys.stderr)
+                        return 1
                 apply_project_bootstrap_plan(init_plan)
                 _load_dotenv_without_override([init_plan.dotenv_path])
-            except (OSError, ValueError, yaml.YAMLError) as exc:
+            except (OSError, RuntimeError, ValueError, yaml.YAMLError) as exc:
                 print(
                     f"\n❌ Failed to initialize project configuration: {exc}",
                     file=sys.stderr,
@@ -2017,9 +2041,10 @@ def _run_bootstrap(args: argparse.Namespace) -> int:
             )
             all_ok = False
 
-    print("\nMethod environment preflight:")
+    print("\nMethod environment preflight:", flush=True)
     try:
-        method_results = preflight_methods(resolver)
+        if method_results is None:
+            method_results = preflight_methods(resolver)
     except (OSError, ValueError, RuntimeError) as exc:
         method_results = []
         print(f"  ❌ method preflight could not run: {exc}")
@@ -2068,6 +2093,7 @@ def _run_bootstrap(args: argparse.Namespace) -> int:
         return 0
     else:
         print("❌ Bootstrap failed: fix the specific errors listed above")
+        print("A saved mapping alone cannot verify readiness. Recheck the plan.")
         return 1
 
 

@@ -55,6 +55,8 @@ class ProjectBootstrapTests(unittest.TestCase):
                     code = main(args)
                 report = json.loads(output.getvalue())
                 self.assertEqual(report["status"], status)
+                self.assertEqual(report["scope"], "mapping_only")
+                self.assertEqual(report["runtime_status"], "not_checked")
                 self.assertEqual(report["envs_config"], str(path.resolve()))
                 self.assertEqual(code, int(status != "configured"))
                 self.assertNotIn("secret-value", output.getvalue())
@@ -62,6 +64,31 @@ class ProjectBootstrapTests(unittest.TestCase):
                     self.assertFalse(path.parent.exists())
                 else:
                     self.assertEqual(path.read_text(), content)
+
+    def test_unusable_first_binding_cannot_publish_mapping_or_credentials(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = root / "config/envs.yaml"
+            args = ["bootstrap", "--config", str(config)]
+            output = io.StringIO()
+            with (
+                patch.dict(os.environ, {"PATH": tmp}, clear=True),
+                patch(
+                    "builtins.input", side_effect=["tools", "n", "n", "y", "", "", ""]
+                ),
+                patch("getpass.getpass", return_value="do-not-write"),
+                contextlib.redirect_stderr(output),
+                contextlib.redirect_stdout(output),
+            ):
+                self.assertEqual(main(args), 1)
+            self.assertIn("No proposed method environment", output.getvalue())
+            self.assertNotIn("do-not-write", output.getvalue())
+            self.assertFalse(config.exists())
+            self.assertFalse((root / ".env").exists())
+            report = io.StringIO()
+            with contextlib.redirect_stdout(report):
+                self.assertEqual(main([*args, "--check"]), 1)
+            self.assertEqual(json.loads(report.getvalue())["status"], "missing")
 
     def test_bootstrap_rejects_unknown_database_keys_before_prompt_or_write(self):
         with tempfile.TemporaryDirectory() as tmp:
