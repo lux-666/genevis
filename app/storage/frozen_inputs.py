@@ -189,12 +189,10 @@ class CanonicalInputDeclarations:
 
     @property
     def primary_reads(self) -> tuple[RegisteredReadDeclaration, ...]:
-        return tuple(
-            read
-            for read in self.read_declarations
-            if read.metadata.get("intake_role")
-            not in {"trio_maternal_reads", "trio_paternal_reads"}
-        )
+        from app.stages.resource_resolution import preferred_records
+        from app.stages.resource_specs import LONG_READS_SPEC
+
+        return tuple(preferred_records(list(self.read_declarations), LONG_READS_SPEC))
 
     def depth_input_error(self) -> str | None:
         if not self.primary_reads:

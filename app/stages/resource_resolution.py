@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from app.control.workflow_plan import current_workflow_step_id
 from app.schemas.artifacts import ArtifactRef
@@ -139,7 +139,7 @@ def resolve_stage_resource(
                 [str(asset_id) for asset_id in asset_ids],
                 expected_paths=resource_ref.paths,
             )
-            selected_records = _preferred_records(records, resource_spec)
+            selected_records = preferred_records(records, resource_spec)
             if not resource_spec.allow_multiple:
                 selected_records = selected_records[:1]
             paths = [str(record.path) for record in selected_records]
@@ -167,7 +167,7 @@ def resolve_stage_resource(
             state,
             set(resource_spec.asset_types),
         )
-        records = _preferred_records(records, resource_spec)
+        records = preferred_records(records, resource_spec)
         if records:
             if not resource_spec.allow_multiple:
                 records = records[:1]
@@ -191,10 +191,16 @@ def resolve_stage_resource(
     )
 
 
-def _preferred_records(
-    records: list[AssetRecord],
+if TYPE_CHECKING:
+    from app.storage.frozen_inputs import RegisteredReadDeclaration
+
+_Record = TypeVar("_Record", AssetRecord, "RegisteredReadDeclaration")
+
+
+def preferred_records(
+    records: list[_Record],
     resource_spec: ResourceSpec,
-) -> list[AssetRecord]:
+) -> list[_Record]:
     """Apply lifecycle priority without collapsing distinct read platforms."""
 
     # Trio parent files are deliberately registered so the Trio adapter can
@@ -215,24 +221,20 @@ def _preferred_records(
     if not groups:
         return records
     if resource_spec.resource_type == "long_reads":
-        selected_ids: set[str] = set()
-        platforms = list(
-            dict.fromkeys(str(record.platform or "unknown") for record in records)
-        )
-        for platform in platforms:
-            platform_records = [
-                record
-                for record in records
-                if str(record.platform or "unknown") == platform
-            ]
-            for group in groups:
-                selected = [
-                    record for record in platform_records if record.asset_type in group
-                ]
-                if selected:
-                    selected_ids.update(record.asset_id for record in selected)
-                    break
-        return [record for record in records if record.asset_id in selected_ids]
+        rank = {kind: i for i, group in enumerate(groups) for kind in group}
+        best: dict[str, int] = {}
+        for record in records:
+            platform = record.platform or "unknown"
+            if record.asset_type in rank:
+                best[platform] = min(
+                    best.get(platform, len(groups)), rank[record.asset_type]
+                )
+        return [
+            record
+            for record in records
+            if record.asset_type in rank
+            and rank[record.asset_type] == best[record.platform or "unknown"]
+        ]
     for group in groups:
         selected = [record for record in records if record.asset_type in group]
         if selected:

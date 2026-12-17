@@ -427,3 +427,35 @@ def test_ordinary_paired_reads_cannot_fill_a_hic_role(cli, capsys):
     )
     assert main(["validate", "--manifest", "m.json", "--run-config", "c.json"]) == 1
     assert "hic_reads_registered" in json.loads(capsys.readouterr().out)["error"]
+
+
+@pytest.mark.parametrize(
+    "clean, raw, valid",
+    [("reads.fq", "source.fa", True), ("source.fa", "reads.fq", False)],
+)
+def test_format_uses_the_same_preferred_group_as_execution(
+    cli, capsys, clean, raw, valid
+):
+    cli(through="assembly", size=100, platform="ont", path=raw)
+    manifest = json.loads(Path("m.json").read_text())
+    manifest["assets"].append(
+        {"asset_type": "clean_long_reads", "paths": [clean], "platform": "ont"}
+    )
+    Path("m.json").write_text(json.dumps(manifest))
+    Path("c.json").write_text(
+        json.dumps(
+            {
+                "requested_stages": [
+                    {"stage": s, "allow_local_execution": True}
+                    for s in ("read_qc", "assembly")
+                ],
+                "assembly": {"method_route_advisor": "deterministic_baseline"},
+            }
+        )
+    )
+    args = ["--manifest", "m.json", "--run-config", "c.json"]
+    assert main(["validate", *args]) == int(not valid)
+    assert json.loads(capsys.readouterr().out)["valid"] is valid
+    assert main(["plan", *args, "--through", "assembly", "--json"]) == 0
+    plan = json.loads(capsys.readouterr().out)
+    assert (not plan["blockers"]) is valid

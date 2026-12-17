@@ -57,7 +57,12 @@ def plan(args: argparse.Namespace, *, tty: bool) -> dict[str, Any]:
         )
     manifest = inputs.manifest
     roles = {a.asset_type for a in manifest.assets}
-    reads = {r.asset_type for r in inputs.declarations.primary_reads}
+    reads = {
+        r.asset_type
+        for r in inputs.declarations.read_declarations
+        if r.metadata.get("intake_role")
+        not in {"trio_maternal_reads", "trio_paternal_reads"}
+    }
     existing = "assembly_fasta_registered" in roles
     target = args.through.strip()
     if not target:
