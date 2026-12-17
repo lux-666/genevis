@@ -1,4 +1,7 @@
 package_name: jellyfish
+# The Conda package named jellyfish is an unrelated string matching library.
+conda_package: kmer-jellyfish
+# Reference range from the initial descriptor, not a proven compatibility floor.
 version_constraint: ">=2.3"
 language: cli
 install_channel: conda

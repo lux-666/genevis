@@ -15,8 +15,20 @@ from unittest.mock import patch
 
 from app.entrypoints.run import _run_bootstrap
 from app.execution.env_resolver import EnvResolver
+from app.execution.method_capabilities import method_version_check
 from app.execution.method_preflight import preflight_methods
 from tests.busco_fixture import ensure_test_host_envs
+
+
+def test_jellyfish_uses_the_conda_distribution_not_the_python_library():
+    method = "genome_survey.kmer_count.jellyfish"
+    records = {"jellyfish": "1.2.1"}
+    assert method_version_check(method, records) == ("unverified", "")
+    records["kmer-jellyfish"] = "2.3.1"
+    assert method_version_check(method, records) == ("matched", "")
+    records["kmer-jellyfish"] = "2.2.10"
+    status, reason = method_version_check(method, records)
+    assert status == "mismatch" and "kmer-jellyfish 2.2.10" in reason
 
 
 class MethodPreflightTests(unittest.TestCase):

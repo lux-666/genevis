@@ -26,7 +26,8 @@ def method_version_check(
     if not descriptor:
         return "unverified", ""
     package = registry.packages[descriptor.package_ref]
-    found = versions.get(package.package_name.lower())
+    conda_name = package.conda_package or package.package_name
+    found = versions.get(conda_name.lower())
     if package.install_channel != "conda" or not found:
         return "unverified", ""
     try:
@@ -36,8 +37,7 @@ def method_version_check(
     except ValueError:
         return "unverified", ""
     return "mismatch", (
-        f"{package.package_name} {version} does not satisfy "
-        f"{package.version_constraint}"
+        f"{conda_name} {version} does not satisfy {package.version_constraint}"
     )
 
 

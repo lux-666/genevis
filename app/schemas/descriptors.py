@@ -61,6 +61,7 @@ class PackageDescriptor(StrictDescriptorModel):
     """Tool-level capability descriptor."""
 
     package_name: str
+    conda_package: str | None = Field(default=None, min_length=1)
     version_constraint: str
     conditional_version_constraints: dict[str, str] = Field(default_factory=dict)
     conditional_required_tools: dict[str, list[str]] = Field(default_factory=dict)
