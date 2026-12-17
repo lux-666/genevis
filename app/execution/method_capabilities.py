@@ -18,7 +18,7 @@ _BASE_POLISH_METHOD = "base_polish.racon"
 
 
 def method_version_check(
-    method_name: str, versions: Mapping[str, str]
+    method_name: str, versions: Mapping[str, str], *, selector: str = ""
 ) -> tuple[str, str]:
     """Compare against advisory versions independently of tool availability."""
     registry = load_descriptor_registry()
@@ -30,15 +30,20 @@ def method_version_check(
     found = versions.get(conda_name.lower())
     if package.install_channel != "conda" or not found:
         return "unverified", ""
+    reference = package.version_constraint
+    conditional = package.conditional_version_constraints.get(selector)
+    if conditional:
+        reference = f"{reference},{conditional}"
     try:
         version = Version(found)
-        if version in SpecifierSet(package.version_constraint):
+        if version in SpecifierSet(reference):
             return "matched", ""
     except ValueError:
         return "unverified", ""
+    context = f" for {selector}" if conditional else ""
     return "mismatch", (
         f"version_mismatch {method_name} ({conda_name} {version}, "
-        f"reference {package.version_constraint})"
+        f"reference {reference}{context})"
     )
 
 

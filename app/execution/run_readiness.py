@@ -19,6 +19,7 @@ from app.execution.env_resolver import (
     EnvSpec,
     run_probe,
 )
+from app.execution.method_capabilities import method_version_check
 from app.execution.method_preflight import probe_requirements
 from app.llm.recommender import OutputMethod, StructuredRecommender
 from app.schemas.run_config import RunConfig
@@ -184,26 +185,19 @@ def preflight_run_readiness(
             if method_name in methods or not option_available:
                 failures.append(f"{method_name}: {result.detail or result.status}")
             continue
-        if result.version_check == "mismatch":
-            (progress or logging.getLogger(__name__).warning)(
-                f"warning: {result.detail}"
-            )
+        warning = result.detail if result.version_check == "mismatch" else ""
         if method_name == _BUSCO_METHOD:
-            version_failure = _busco_version_failure(
-                run_config,
-                spec=resolver.resolve(stage=result.stage, method_name=method_name),
-                runner=runner,
-                lineage_version=(
-                    str(
-                        review_database_projection.get("busco_parameters", {}).get(
-                            "lineage_version", ""
-                        )
-                    )
-                    or None
-                ),
+            lineage = review_database_projection.get("busco_parameters", {}).get(
+                "lineage_version"
             )
-            if version_failure is not None:
-                failures.append(f"{method_name}: {version_failure}")
+            executable_warning = _busco_version_warning(
+                resolver.resolve(stage=result.stage, method_name=method_name),
+                runner=runner,
+                lineage_version=lineage,
+            )
+            warning = executable_warning or warning
+        if warning:
+            (progress or logging.getLogger(__name__).warning)(f"warning: {warning}")
 
     if failures:
         raise RunReadinessError("local method readiness failed: " + "; ".join(failures))
@@ -222,65 +216,28 @@ def preflight_run_readiness(
     return methods
 
 
-def _busco_version_failure(
-    run_config: RunConfig,
-    *,
+def _busco_version_warning(
     spec: EnvSpec,
+    *,
     runner: Callable[..., Any] | None,
-    lineage_version: str | None = None,
-) -> str | None:
-    """Return a run-specific BUSCO compatibility failure, if any."""
-
-    from app.configuration import load_descriptor_registry
-
-    descriptor = load_descriptor_registry().packages["busco"]
-    selector = f"lineage_version={lineage_version or 'unknown'}"
-    constraints = [descriptor.version_constraint]
-    conditional = descriptor.conditional_version_constraints.get(selector)
-    if conditional is not None:
-        constraints.append(conditional)
+    lineage_version: str | None,
+) -> str:
+    """Apply the same advisory policy to BUSCO's dataset-specific reference."""
+    unknown = f"version_unverified {_BUSCO_METHOD} (busco --version)"
     try:
-        minimum = max(_minimum_version(constraint) for constraint in constraints)
-    except ValueError as exc:
-        return f"invalid BUSCO descriptor version constraint: {exc}"
-
-    command = [*spec.conda_run_prefix(), "busco", "--version"]
-    try:
-        result = run_probe(command, runner)
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        return f"BUSCO version probe failed: {exc}"
-    if result.returncode != 0:
-        detail = (result.stderr or result.stdout or "").strip()
-        return "BUSCO --version failed" + (f": {detail}" if detail else "")
-    output = "\n".join(
-        part for part in (result.stdout, result.stderr) if isinstance(part, str)
-    )
-    actual = _parse_busco_version(output)
-    if actual is None:
-        return f"BUSCO --version returned an unrecognized value: {output.strip()!r}"
-    if _pad_version(actual, len(minimum)) < _pad_version(minimum, len(actual)):
-        expected = ".".join(str(part) for part in minimum)
-        found = ".".join(str(part) for part in actual)
-        return f"BUSCO {found} does not satisfy >={expected} required for {selector}"
-    return None
-
-
-def _minimum_version(constraint: str) -> tuple[int, ...]:
-    match = re.fullmatch(r"\s*>=\s*(\d+(?:\.\d+)*)\s*", constraint)
-    if match is None:
-        raise ValueError(f"unsupported constraint {constraint!r}")
-    return tuple(int(part) for part in match.group(1).split("."))
-
-
-def _parse_busco_version(output: str) -> tuple[int, ...] | None:
+        result = run_probe([*spec.conda_run_prefix(), "busco", "--version"], runner)
+    except (OSError, subprocess.TimeoutExpired, UnicodeError):
+        return unknown
+    output = f"{result.stdout or ''}\n{result.stderr or ''}"
     match = re.search(r"(?im)^\s*BUSCO\s+v?(\d+(?:\.\d+)+)\b", output)
-    if match is None:
-        return None
-    return tuple(int(part) for part in match.group(1).split("."))
-
-
-def _pad_version(version: tuple[int, ...], size: int) -> tuple[int, ...]:
-    return version + (0,) * max(0, size - len(version))
+    if result.returncode or not match:
+        return unknown
+    _, detail = method_version_check(
+        _BUSCO_METHOD,
+        {"busco": match[1]},
+        selector=f"lineage_version={lineage_version}",
+    )
+    return detail
 
 
 def probe_llm_endpoint(method: OutputMethod = "prompt_json") -> None:

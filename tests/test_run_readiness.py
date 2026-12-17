@@ -659,118 +659,45 @@ def test_gapcloser_preflight_requires_racon_for_ont(
         assert preflight() == ["gapcloser.tgs_gapcloser"]
 
 
-def test_odb12_2_rejects_busco_before_6_1(tmp_path: Path) -> None:
-    llm_calls: list[str] = []
-
-    def runner(
-        command: list[str], **_kwargs: object
-    ) -> subprocess.CompletedProcess[str]:
-        stdout = "BUSCO 6.0.0\n" if command[-2:] == ["busco", "--version"] else ""
+@pytest.mark.parametrize(
+    "lineage, output, expected",
+    [
+        ("odb12.2", "BUSCO 6.0.0", ">=6.1"),
+        ("odb12.2", "BUSCO 6.1.0", None),
+        ("odb12", "BUSCO 5.7.1", ">=5.8"),
+        ("odb12", "BUSCO 5.8.0", None),
+        ("odb10", "BUSCO 5.3.0", ">=5.4"),
+        ("odb10", "BUSCO 5.4.0", None),
+        ("odb10", "unexpected banner", "version_unverified"),
+    ],
+)
+def test_busco_version_is_advisory_for_each_lineage(
+    tmp_path, lineage, output, expected
+):
+    def runner(command, **_kwargs):
+        stdout = output if command[-2:] == ["busco", "--version"] else ""
         return subprocess.CompletedProcess(command, 0, stdout, "")
 
-    run_config = _assembly_config()
-    env_config = _env_config(tmp_path / "envs.yaml", lineage_version="odb12.2")
-    with pytest.raises(
-        RunReadinessError,
-        match=r"BUSCO 6\.0\.0 does not satisfy >=6\.1 required for "
-        r"lineage_version=odb12\.2",
-    ):
-        preflight_run_readiness(
-            run_config,
-            effective_methods=_assembly_selected_closure(run_config),
-            config_path=env_config,
-            runner=runner,
-            llm_probe=lambda: llm_calls.append("called"),
-        )
-
-    assert llm_calls == []
-
-
-def test_odb12_2_accepts_busco_6_1(tmp_path: Path) -> None:
-    def runner(
-        command: list[str], **_kwargs: object
-    ) -> subprocess.CompletedProcess[str]:
-        stdout = "BUSCO 6.1.0\n" if command[-2:] == ["busco", "--version"] else ""
-        return subprocess.CompletedProcess(command, 0, stdout, "")
-
-    run_config = _assembly_config()
-    env_config = _env_config(tmp_path / "envs.yaml", lineage_version="odb12.2")
+    config = _assembly_config()
+    messages = []
     methods = preflight_run_readiness(
-        run_config,
-        effective_methods=_assembly_selected_closure(run_config),
-        config_path=env_config,
+        config,
+        effective_methods=_assembly_selected_closure(config),
+        config_path=_env_config(tmp_path / "envs.yaml", lineage_version=lineage),
         runner=runner,
-        llm_probe=lambda: None,
+        llm_probe=lambda: messages.append("model checked"),
+        progress=messages.append,
     )
-
     assert "assembly_review.eval.busco" in methods
-
-
-def test_odb12_rejects_busco_before_5_8(tmp_path: Path) -> None:
-    llm_calls: list[str] = []
-
-    def runner(
-        command: list[str], **_kwargs: object
-    ) -> subprocess.CompletedProcess[str]:
-        stdout = "BUSCO 5.7.1\n" if command[-2:] == ["busco", "--version"] else ""
-        return subprocess.CompletedProcess(command, 0, stdout, "")
-
-    run_config = _assembly_config()
-    env_config = _env_config(tmp_path / "envs.yaml", lineage_version="odb12")
-    with pytest.raises(
-        RunReadinessError,
-        match=r"BUSCO 5\.7\.1 does not satisfy >=5\.8 required for "
-        r"lineage_version=odb12",
-    ):
-        preflight_run_readiness(
-            run_config,
-            effective_methods=_assembly_selected_closure(run_config),
-            config_path=env_config,
-            runner=runner,
-            llm_probe=lambda: llm_calls.append("called"),
-        )
-
-    assert llm_calls == []
-
-
-def test_odb12_accepts_busco_5_8(tmp_path: Path) -> None:
-    def runner(
-        command: list[str], **_kwargs: object
-    ) -> subprocess.CompletedProcess[str]:
-        stdout = "BUSCO 5.8.0\n" if command[-2:] == ["busco", "--version"] else ""
-        return subprocess.CompletedProcess(command, 0, stdout, "")
-
-    run_config = _assembly_config()
-    env_config = _env_config(tmp_path / "envs.yaml", lineage_version="odb12")
-    methods = preflight_run_readiness(
-        run_config,
-        effective_methods=_assembly_selected_closure(run_config),
-        config_path=env_config,
-        runner=runner,
-        llm_probe=lambda: None,
-    )
-
-    assert "assembly_review.eval.busco" in methods
-
-
-def test_odb10_accepts_descriptor_minimum_busco_5_4(tmp_path: Path) -> None:
-    def runner(
-        command: list[str], **_kwargs: object
-    ) -> subprocess.CompletedProcess[str]:
-        stdout = "BUSCO 5.4.0\n" if command[-2:] == ["busco", "--version"] else ""
-        return subprocess.CompletedProcess(command, 0, stdout, "")
-
-    run_config = _assembly_config()
-    env_config = _env_config(tmp_path / "envs.yaml", lineage_version="odb10")
-    methods = preflight_run_readiness(
-        run_config,
-        effective_methods=_assembly_selected_closure(run_config),
-        config_path=env_config,
-        runner=runner,
-        llm_probe=lambda: None,
-    )
-
-    assert "assembly_review.eval.busco" in methods
+    assert messages[-1] == "model checked"
+    warnings = [m for m in messages if m.startswith("warning:")]
+    if expected is None:
+        assert not warnings
+    else:
+        assert len(warnings) == 1 and expected in warnings[0]
+        assert "unexpected banner" not in warnings[0]
+        if lineage != "odb10":
+            assert f"lineage_version={lineage}" in warnings[0]
 
 
 def test_local_method_failure_stops_before_llm_probe(tmp_path: Path) -> None:
