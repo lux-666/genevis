@@ -122,6 +122,7 @@ def _prepared_inputs(
     if "assembly_review" in stages:
         payload["assembly_review"] = {"busco": _busco_config()}
     return SimpleNamespace(
+        assembly_options=lambda: [],
         manifest=SimpleNamespace(session_id=session_id),
         run_config=RunConfig.model_validate(payload),
     )
@@ -554,6 +555,7 @@ class RunHandlerTests(unittest.TestCase):
         readiness.assert_called_once_with(
             prepared.run_config,
             effective_methods={},
+            assembly_options=[],
             species_name=None,
             progress=run_entry._preflight_progress,
         )
@@ -596,6 +598,7 @@ class RunHandlerTests(unittest.TestCase):
         readiness.assert_called_once_with(
             prepared.run_config,
             effective_methods=effective,
+            assembly_options=[],
             species_name=None,
             progress=run_entry._preflight_progress,
         )

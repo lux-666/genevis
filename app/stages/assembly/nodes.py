@@ -16,6 +16,7 @@ from app.control.errors import ResumeValidationError
 from app.control.workflow_plan import (
     advance_workflow_step,
     assembly_delivery,
+    current_workflow_step,
     current_workflow_step_id,
     fail_workflow_step,
 )
@@ -51,6 +52,8 @@ from app.domains.assembly.selection import (
 )
 from app.domains.genome_size import resolve_genome_size
 from app.domains.read_inputs import AssemblyReadInputType
+from app.execution.env_dispatch import dependency_resolver
+from app.execution.method_preflight import probe_requirements
 from app.execution.parameter_attempts import (
     ParameterAttemptStateError,
     current_parameter_attempt,
@@ -720,6 +723,25 @@ def infer_input_profile(state: TopLevelState) -> StateUpdate:
             },
         )
 
+    # Resolve from the immutable run snapshot. The current host mapping may
+    # belong to another session. Dispatch still checks the approved method.
+    resolver = dependency_resolver(data_dir=state["data_dir"], config_path=None)
+    if (
+        resolver
+        and (step := current_workflow_step(state))
+        and step["allow_local_execution"]
+    ):
+        checks = probe_requirements(resolver, _assembly_method_candidates(assembly_out))
+        assembly_out["unavailable_methods"] = {
+            name: result.detail or result.status
+            for name, result in checks.items()
+            if result.status != "ok"
+        }
+        if checks and not _assembly_method_candidates(assembly_out):
+            return _fail_update(
+                state,
+                f"No available assembly method: {assembly_out['unavailable_methods']}",
+            )
     if policy == "deterministic_baseline":
         recommendation = _deterministic_method_recommendation(assembly_out)
     elif _assembly_method_candidates(assembly_out):
@@ -766,6 +788,7 @@ def infer_input_profile(state: TopLevelState) -> StateUpdate:
                 AssemblyInputProfileCursor, profile.model_dump(mode="json")
             ),
             "input_profile_ref": profile_ref,
+            "unavailable_methods": assembly_out.get("unavailable_methods", {}),
             "recommended_assembly_selection": cast(
                 AssemblySelectionCursor,
                 recommended_selection.model_dump(mode="json"),
@@ -1630,6 +1653,7 @@ def commit_assembly_plan(state: TopLevelState) -> StateUpdate:
         "substeps",
         ASSEMBLY_EXECUTION_CONTRACT_KEY,
         "assembly_input_member_ids",
+        "unavailable_methods",
         "non_fastq_platforms",
         "assembly_input_member_platforms",
         "assembly_input_artifact_refs",
@@ -2368,7 +2392,10 @@ def _methods_by_read_type(
     assembly_out: AssemblyStageCursor,
 ) -> dict[NormalizedReadType, list[str]]:
     """One eligibility projection for recommendations, review and resume."""
-    registered = load_descriptor_registry().methods
+    registered = (
+        load_descriptor_registry().methods.keys()
+        - assembly_out.get("unavailable_methods", {}).keys()
+    )
     joint = any(
         assembly_out.get(key)
         for key in ("use_ultralong_ont", "use_hic_phasing", "trio_enabled")

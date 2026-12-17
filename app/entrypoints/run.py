@@ -466,6 +466,7 @@ def start_prepared_run(
     preflight_run_readiness(
         prepared.run_config,
         effective_methods=effective_methods,
+        assembly_options=prepared.assembly_options(),
         species_name=species_name,
         progress=_preflight_progress,
     )

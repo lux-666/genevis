@@ -116,6 +116,7 @@ def preflight_run_readiness(
     run_config: RunConfig,
     *,
     effective_methods: Mapping[str, str | Sequence[str]],
+    assembly_options: Sequence[str] = (),
     species_name: str | None = None,
     config_path: str | Path | None = None,
     runner: Callable[..., Any] | None = None,
@@ -169,14 +170,18 @@ def preflight_run_readiness(
         )
     except DatabaseResolutionError as exc:
         raise RunReadinessError(f"database readiness failed: {exc}") from exc
-    checks = probe_requirements(resolver, methods, config=run_config, runner=runner)
+    checks = probe_requirements(
+        resolver, [*methods, *assembly_options], config=run_config, runner=runner
+    )
+    option_available = any(checks[m].status == "ok" for m in assembly_options)
     for index, (method_name, result) in enumerate(checks.items(), 1):
         if progress:
             progress(
                 f"Environment {index}/{len(checks)}: {method_name} {result.status}"
             )
         if result.status != "ok":
-            failures.append(f"{method_name}: {result.detail or result.status}")
+            if method_name in methods or not option_available:
+                failures.append(f"{method_name}: {result.detail or result.status}")
             continue
         if method_name == _BUSCO_METHOD:
             version_failure = _busco_version_failure(

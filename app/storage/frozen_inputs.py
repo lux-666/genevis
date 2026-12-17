@@ -28,6 +28,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from app.domains.assembly.selection import (
     PLATFORMS_BY_SHARED_READ_TYPE,
     NormalizedReadType,
+    compatible_methods,
     default_primary_method,
     method_input_error,
     normalize_read_type,
@@ -229,6 +230,26 @@ class PreparedSessionInputs:
     manifest: InputManifest
     run_config: RunConfig
     declarations: CanonicalInputDeclarations
+
+    def assembly_options(self) -> list[str]:
+        """Only a confirmed input group can constrain startup readiness."""
+        config = self.run_config
+        if not config.any_occurrence_allows_local_execution("assembly"):
+            return []
+        read_type = self.declarations.assembly_read_type(config)
+        if not read_type:
+            return []
+        if (
+            config.assembly
+            and config.assembly.method_route_advisor == "deterministic_baseline"
+        ):
+            return [default_primary_method(read_type)]
+        inputs = config.assembly.hifiasm_inputs if config.assembly else None
+        return compatible_methods(
+            read_type,
+            joint=bool(inputs and inputs.joint),
+            non_fastq_platforms=self.declarations.non_fastq_platforms,
+        )
 
 
 def canonicalize_input_declarations(

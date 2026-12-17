@@ -141,13 +141,13 @@ ASSEMBLY_MODES = [
     ("hifiasm_ont", "cycloneseq", "cyclone", "ont"),
 ]
 
-# Model recommendation, manual menu index, and expected Dedup depth preset.
+# Model recommendation, and expected Dedup depth preset.
 CONTIG_HANDOFFS = {
-    ("hifiasm_ont", "cyclone"): ("flye", "2", "map-ont"),
-    ("nextdenovo", "ont_raw"): ("flye", "1", "map-ont"),
-    ("flye", "ont_hq"): ("nextdenovo", "1", None),
-    ("hifiasm", "pacbio_hifi"): ("flye", "2", "map-hifi"),
-    ("flye", "pacbio_clr"): ("nextdenovo", "1", "map-pb"),
+    ("hifiasm_ont", "cyclone"): ("flye", "map-ont"),
+    ("nextdenovo", "ont_raw"): ("flye", "map-ont"),
+    ("flye", "ont_hq"): ("nextdenovo", None),
+    ("hifiasm", "pacbio_hifi"): ("flye", "map-hifi"),
+    ("flye", "pacbio_clr"): ("nextdenovo", "map-pb"),
 }
 
 DEDUP_TOOLS = ["minimap2", "split_fa", "purge_dups", "get_seqs", "pbcstat", "calcuts"]
@@ -338,11 +338,13 @@ def test_assembly_modes_parent_cli_recovery(
         path.write_text("@r1\nACGT\n+\n!!!!\n")
     method_id = f"assembly.candidate.{method}"
     contig = CONTIG_HANDOFFS.get((method, read_type))
-    recommended, menu_index, depth_preset = contig or (method, None, None)
+    recommended, depth_preset = contig or (method, None)
     stages = ["assembly"]
     settings = {}
     methods = {method_id: [tool]}
     if contig:
+        # Only the selectable alternative and the chosen method are provisioned.
+        methods[f"assembly.candidate.{recommended}"] = ["true"]
         stages = ["read_qc", "assembly", "assembly_dedup"]
         settings = {
             "read_qc": {
@@ -404,7 +406,10 @@ def test_assembly_modes_parent_cli_recovery(
         def invoke(self, messages):
             self.calls += 1
             payload = json.loads(messages[1]["content"])
-            assert method_id in payload["allowed_methods"]
+            assert set(payload["allowed_methods"]) == {
+                method_id,
+                f"assembly.candidate.{recommended}",
+            }
             if contig:
                 assert payload["evidence_status"]["read_qc"] == "available"
             return json.dumps(
@@ -450,7 +455,9 @@ def test_assembly_modes_parent_cli_recovery(
                 excluded_read = qc_members[0].path
                 qc_members = qc_members[1:]
             expected_reads = [Path(member.path) for member in qc_members]
-            with patch("builtins.input", side_effect=["2", menu_index, ""]):
+            with patch(
+                "builtins.input", side_effect=["2", f"{method} ({read_type})", ""]
+            ):
                 request, _ = collect_gate_decision(
                     paths.session_id, str(paths.run_dir), summary=inspect_state(blocked)
                 )

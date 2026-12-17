@@ -955,3 +955,31 @@ def test_review_closure_canonicalizes_quast_only_selection_to_fixed_pipeline() -
         "assembly_review.eval.quast",
         "assembly_review.eval.busco",
     )
+
+
+def test_run_checks_only_viable_options_before_llm(tmp_path):
+    config = RunConfig.model_validate(
+        {
+            "requested_stages": [{"stage": "assembly", "allow_local_execution": True}],
+        }
+    )
+    calls = []
+
+    def runner(command, **kwargs):
+        return subprocess.CompletedProcess(command, int(command[-1] == "flye"), "", "")
+
+    def check(*names):
+        return preflight_run_readiness(
+            config,
+            effective_methods={},
+            config_path=_env_config(tmp_path / "envs.yaml"),
+            assembly_options=names,
+            runner=runner,
+            llm_probe=lambda: calls.append(1),
+        )
+
+    with pytest.raises(RunReadinessError, match="flye"):
+        check("assembly.candidate.flye")
+    assert not calls
+    assert check("assembly.candidate.flye", "assembly.candidate.hifiasm") == []
+    assert calls == [1]
