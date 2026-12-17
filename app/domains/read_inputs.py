@@ -84,3 +84,16 @@ def parse_fofn_paths(fofn_ref: str | Path) -> list[Path]:
             path = (source.parent / path).resolve(strict=False)
         paths.append(path)
     return paths
+
+
+def depth_mapping_preset(platform: str) -> str:
+    normalized = platform.lower()
+    if normalized == "pacbio_hifi":
+        return "map-hifi"
+    if normalized in {"clr", "pacbio_clr"}:
+        return "map-pb"
+    if normalized in {"ont", "cycloneseq"}:
+        return "map-ont"
+    raise ValueError(
+        f"unsupported long-read platform for purge_dups mapping: {platform!r}"
+    )

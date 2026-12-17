@@ -256,14 +256,14 @@ def plan(args: argparse.Namespace, *, tty: bool) -> dict[str, Any]:
                 )
             )
         if (
-            not reads
-            and (not dedup or dedup.coverage_mode == "read_depth")
-            and (not dedup or dedup.automatic_purge_approved)
+            start == "assembly"
+            and (not dedup or dedup.requires_read_depth)
+            and (reason := inputs.declarations.depth_input_error())
         ):
             questions.append(
                 issue(
                     "missing_depth_reads",
-                    "No long reads supplied for the depth route.",
+                    reason,
                     "Supply reads or confirm a different supported route.",
                     field="assembly_dedup.coverage_mode",
                 )

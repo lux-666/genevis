@@ -17,6 +17,7 @@ from app.control.workflow_plan import (
     current_workflow_step_id,
     fail_workflow_step,
 )
+from app.domains.read_inputs import depth_mapping_preset as _minimap2_preset
 from app.execution.env_dispatch import resolve_method_env
 from app.execution.input_integrity import (
     artifact_input_dependency,
@@ -1055,17 +1056,4 @@ def read_depth_members(
         state,
         list(output.get("input_member_ids") or []),
         list(output.get("input_member_platforms") or []),
-    )
-
-
-def _minimap2_preset(platform: str) -> str:
-    normalized = platform.lower()
-    if normalized == "pacbio_hifi":
-        return "map-hifi"
-    if normalized in {"clr", "pacbio_clr"}:
-        return "map-pb"
-    if normalized in {"ont", "cycloneseq"}:
-        return "map-ont"
-    raise ValueError(
-        f"unsupported long-read platform for purge_dups mapping: {platform!r}"
     )

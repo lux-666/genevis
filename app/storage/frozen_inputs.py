@@ -32,6 +32,7 @@ from app.domains.assembly.selection import (
     method_input_error,
     normalize_read_type,
 )
+from app.domains.read_inputs import depth_mapping_preset
 from app.integrity import sha256_file, validate_sha256
 from app.schemas.manifest import (
     AssetEntryInference,
@@ -192,6 +193,16 @@ class CanonicalInputDeclarations:
             if read.metadata.get("intake_role")
             not in {"trio_maternal_reads", "trio_paternal_reads"}
         )
+
+    def depth_input_error(self) -> str | None:
+        if not self.primary_reads:
+            return "registered assembly read_depth requires registered long reads"
+        try:
+            for platform in {r.platform for r in self.primary_reads}:
+                depth_mapping_preset(platform)
+        except ValueError as error:
+            return str(error)
+        return None
 
     def assembly_read_type(self, config: RunConfig) -> NormalizedReadType | None:
         route = config.assembly.assembly_route if config.assembly else None
@@ -1109,11 +1120,17 @@ def _validate_new_submission(
     declarations: CanonicalInputDeclarations, config: RunConfig
 ) -> None:
     """Reject impossible new choices without reclassifying old runs as corrupt."""
+    dedup = config.assembly_dedup
+    if dedup and dedup.requires_read_depth:
+        for step in config.requested_stages:
+            if step.stage == "assembly":
+                break  # Generated assemblies bind their own primary members.
+            if step.stage == "assembly_dedup" and step.allow_local_execution:
+                if reason := declarations.depth_input_error():
+                    raise FrozenInputValidationError(reason)
+                break
     assembly = config.assembly
-    if not assembly or not any(
-        step.stage == "assembly" and step.allow_local_execution
-        for step in config.requested_stages
-    ):
+    if not assembly or not config.any_occurrence_allows_local_execution("assembly"):
         return
     reads = declarations.primary_reads
     platforms = {r.platform for r in reads}
@@ -1289,11 +1306,7 @@ def _validate_assembly_input_contract(
     if assembly is None:
         return
     _validate_trio_parent_roles(manifest, assembly)
-    local_assembly = any(
-        request.stage == "assembly" and request.allow_local_execution
-        for request in run_config.requested_stages
-    )
-    if not local_assembly:
+    if not run_config.any_occurrence_allows_local_execution("assembly"):
         return
     shared_read_type = (
         run_config.shared_parameters.read_type

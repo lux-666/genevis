@@ -261,8 +261,7 @@ def test_registered_assembly_depth_requires_unambiguous_registered_reads():
             _registered_assembly_read_members({})
 
 
-@pytest.mark.parametrize("coverage_mode", ["read_depth", "self_alignment"])
-def test_unknown_registered_platform_is_handled_by_parent(tmp_path, coverage_mode):
+def test_self_alignment_accepts_unknown_registered_platform(tmp_path):
     _, source = _state(tmp_path)
     reads = tmp_path / "unknown.fastq"
     reads.write_text("@r1\nACGT\n+\n!!!!\n")
@@ -290,7 +289,7 @@ def test_unknown_registered_platform_is_handled_by_parent(tmp_path, coverage_mod
             "assembly_dedup": {
                 "automatic_purge_approved": True,
                 "recommendation_mode": "deterministic_baseline",
-                "coverage_mode": coverage_mode,
+                "coverage_mode": "self_alignment",
             },
         },
         {
@@ -302,20 +301,8 @@ def test_unknown_registered_platform_is_handled_by_parent(tmp_path, coverage_mod
             ]
         },
     )
-    if coverage_mode == "read_depth":
-        with patch("app.stages.assembly_dedup.nodes.freeze_method_attempts") as freeze:
-            final = checkpoint(paths, frozen, initial)
-            freeze.assert_not_called()
-    else:
-        final = checkpoint(paths, frozen, initial)
-        assert final["supervision_state"] == "completed"
-        return
-    assert final["supervision_state"] == "failed_terminal"
-    cursor = final["stage_outputs"]["assembly_dedup"]
-    assert cursor["status"] == "failed"
-    assert cursor["purge_dups_status"] == "not_started"
-    assert "unsupported long-read platform" in cursor["reason"]
-    assert "unknown" in cursor["reason"]
+    final = checkpoint(paths, frozen, initial)
+    assert final["supervision_state"] == "completed"
 
 
 @pytest.mark.parametrize("method,platform,read_type,native_mode", ASSEMBLY_MODES)

@@ -328,3 +328,28 @@ def test_companion_must_resolve_to_registered_ont(cli):
         for m in plan["method_candidates"]
         if m["selection_state"] == "deferred"
     ] == ["assembly.candidate.hifiasm"]
+
+
+@pytest.mark.parametrize("reads", [False, True])
+def test_depth_requires_typed_reads_only_when_committed(cli, capsys, reads):
+    config = {
+        "requested_stages": [
+            {"stage": "assembly_dedup", "allow_local_execution": True}
+        ],
+        "assembly_dedup": {"automatic_purge_approved": True},
+    }
+    kwargs = dict(reads=reads, existing=True, platform="unknown", config=config)
+    plan = cli("--start-from", "assembly", **kwargs)
+    assert any(q["code"] == "missing_depth_reads" for q in plan["decisions_required"])
+    check = ["validate", "--manifest", "m.json", "--run-config", "c.json"]
+    assert main(check) == 1
+    error = json.loads(capsys.readouterr().out)["error"]
+    assert (
+        "unsupported long-read platform" if reads else "requires registered long reads"
+    ) in error
+    config["assembly_dedup"]["recommendation_mode"] = "advisor"
+    plan = cli("--start-from", "assembly", **kwargs)
+    assert not any(
+        q["code"] == "missing_depth_reads" for q in plan["decisions_required"]
+    )
+    assert main(check) == 0

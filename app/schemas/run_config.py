@@ -393,6 +393,14 @@ class AssemblyDedupRunConfig(BaseModel):
     max_attempts: int = Field(default=3, ge=1, le=10, strict=True)
     coverage_mode: Literal["read_depth", "self_alignment"] = "read_depth"
 
+    @property
+    def requires_read_depth(self) -> bool:
+        return (
+            self.automatic_purge_approved
+            and self.recommendation_mode == "deterministic_baseline"
+            and self.coverage_mode == "read_depth"
+        )
+
 
 class BuscoRunParameters(BaseModel):
     """BUSCO execution knobs; database identity is host-owned.
