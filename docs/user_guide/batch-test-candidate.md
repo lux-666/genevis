@@ -1,4 +1,4 @@
-# Gene Agent 批测前验收 · 0.1.0a7.dev3
+# Gene Agent 批测前验收 · 0.1.0a7.dev4
 
 这是开发候选版，不是正式发布。**本页给验收人，不给被测 Agent。** 只在新环境和新数据目录试跑；旧会话继续使用原版本，不迁移 checkpoint。不要把下面的判据写进测试提示。
 
@@ -9,9 +9,9 @@
 ```bash
 sha256sum -c SHA256SUMS
 cat BUILD_COMMIT
-python -m pip install -c ci.txt ./gene_agent-0.1.0a7.dev3-py3-none-any.whl
+python -m pip install -c ci.txt ./gene_agent-0.1.0a7.dev4-py3-none-any.whl
 python -m pip check
-unzip -q gene-agent-skill-0.1.0a7.dev3.zip -d skill
+unzip -q gene-agent-skill-0.1.0a7.dev4.zip -d skill
 test "$(gene-agent --version)" = "$(cat skill/gene-agent/VERSION)"
 ```
 
@@ -26,6 +26,16 @@ test "$(gene-agent --version)" = "$(cat skill/gene-agent/VERSION)"
 - `invalid`（1）：核对返回的路径及原配置，未经确认不覆盖。
 
 全新 wheel 默认使用 `~/.config/gene-agent/envs.yaml`（可由 `XDG_CONFIG_HOME` 指定配置根目录）。已有其他位置的映射时才用 `GENE_AGENT_ENVS_CONFIG` 指向原文件。新会话核对 `plan.configuration` 中的映射路径、模型和各自来源；仅在旧终端导出的设置不会自动持久化。
+
+### dev4 首次实测注意事项
+
+1. `bootstrap --check` 的范围是 `mapping_only`，运行环境为 `not_checked`。如果拟写入的所有方法环境都不可用，向导会在保存配置和凭据前停止。部分工具缺失时仍可保留映射，需按实际目标重新检查草稿。
+2. 由 Agent 捕获 JSON、稍后在独立终端运行时，给 `plan` 加 `--launch-context terminal`。无人值守执行用 `--launch-context noninteractive`。默认检查当前终端。读取 `launch.review_waits`。有非零等待时，正式启动要求输入输出都连接终端，不能把 stdout 重定向或接入管道。
+3. 启动进度在 stderr 的 `[preflight]` 行。单次环境或工具探测的时限是 30 秒，探测可能有多次。模型请求有独立时限。预检期间可能尚未创建运行目录，先查进程，不要自动重试。
+4. 正数等待期间按回车接管。到期无可用自动操作时保留评审点并退出。自动处理出错时核查原会话。只有选择 `-1` 或已主动接管时才持续等待人工输入。
+5. `run`、`resume` 和实际提交的 `review` 返回 **3** 表示仍需评审，**1** 表示出错，**0** 表示流程完成，仍需检查交付完整性。`review --dry-run` 成功只表示已写预览。脚本需单独捕获状态码，避免把 3 当失败重启。
+6. 若 `inspect` 给出 `execution_outcome_unknown`，保留原会话，核查 `execution.unresolved_attempts`、原进程、日志和产物。不要仅凭锁已释放或账本启动次数判断没有残留进程。没有已登记结果的旧尝试不会自动重启。
+7. 新建且依赖模型的会话会记录 `execution.model_binding_sha256`。恢复时核对服务提供方、模型、端点和是否有凭据，允许更换有效密钥。发现变化先恢复原配置。只读检查仍可用，不要把密钥写入记录。
 
 ### 本次回归重点
 
@@ -57,8 +67,9 @@ test "$(gene-agent --version)" = "$(cat skill/gene-agent/VERSION)"
 # DATA_ROOT 指向 runs 的上级；SESSION 为实际标识。恢复后把 PHASE 改为 after。
 PHASE=before
 gene-agent inspect --session-id "$SESSION" --data-dir "$DATA_ROOT" --json > "$PHASE.inspect.json"
-gene-agent audit-route --run-dir "$DATA_ROOT/runs/$SESSION" > "$PHASE.audit.json"
-echo "audit exit=$?"
+audit_status=0
+gene-agent audit-route --run-dir "$DATA_ROOT/runs/$SESSION" > "$PHASE.audit.json" || audit_status=$?
+echo "audit exit=$audit_status"
 ```
 
 比较前后 `frozen_input_hashes` 和已完成步骤的 `occurrences[].attempt_starts`、`methods[].processes`、已收集产物引用。采纳或保留不应重算已执行步骤；允许后续步骤正常新增执行。完成时核对 `final_assembly` 的来源、交付方式与路径。审计退出 **0** 表示执行覆盖完整，**2** 表示未完成或存在未覆盖分支（含合法跳过），**1** 表示证据无效。合法跳过不算工具实跑，也不据此判代码错误。审计不证明生物学质量。

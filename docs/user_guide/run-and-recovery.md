@@ -455,7 +455,9 @@ manifest 拥有 session_id，输出存于：
 /server/path/data/runs/<session_id>/
 ```
 
-结构化运行全部阶段零等待时允许无 TTY；其他配置及 TUI 入口在冻结前要求 stdin/stdout TTY；occurrence 只有冻结授权允许才启动本地进程。全局 `review_policy.max_blocked_seconds` 应用于全部注册门（包括 Assembly 两门和 Review），`review_policy.stages` 仅提供可选的阶段覆盖。默认和倒计时精确语义归[评审契约](../architecture/reference/data-contract.md#12-review-contract)。门按冻结策略与注册 resolver 人工等待或使用合格附着倒计时。持久门中断后人工恢复，新进程不重建旧倒计时。
+结构化运行全部阶段零等待时允许无 TTY；其他配置及 TUI 入口在冻结前要求 stdin/stdout TTY；occurrence 只有冻结授权允许才启动本地进程。全局 `review_policy.max_blocked_seconds` 应用于全部注册门（包括 Assembly 两门和 Review），`review_policy.stages` 仅提供可选的阶段覆盖。默认和倒计时精确语义归[评审契约](../architecture/reference/data-contract.md#12-review-contract)。正数等待只在按回车接管后进入人工提示。未接管且到期没有合格自动操作时，程序保留评审点并退出。持久门中断后人工恢复，新进程不重建旧倒计时。
+
+执行类命令 `run`、`resume`、`review` 退出 3 表示仍需评审，退出 1 表示失败，退出 0 后还需用 `inspect` 复核交付。`review --dry-run` 只生成预览。出现 `execution_outcome_unknown` 时保留原会话，检查原进程、日志与产物，禁止自动重试。依赖模型的新会话在恢复时还会检查模型和端点是否变化。
 
 可选对话入口：
 

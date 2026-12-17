@@ -136,7 +136,7 @@ T2T 执行脚本使用编排器解释器内的 `pyspoa`；安装由上述项目�
 首次使用没有配置时，经用户同意再运行交互式 `gene-agent bootstrap`，确认预览后才写入。
 wheel 首次初始化使用用户配置目录，通常为 `~/.config/gene-agent/envs.yaml`。
 已有独立配置时才需要用 `GENE_AGENT_ENVS_CONFIG` 覆盖路径。
-检查配置不代表工具或模型可用。
+检查只覆盖映射，输出 `runtime_status=not_checked`。正式启动会检查所需工具与模型。
 
 ```bash
 gene-agent bootstrap --check
@@ -201,6 +201,11 @@ gene-agent run \
 
 结构化运行的所有评审等待均为零时可无 TTY 启动。其他等待配置要求 stdin/stdout 都连接真实 TTY。计划顺序、重复 occurrence、本地执行授权和
 gate 行为来自已验证并冻结的 RunConfig，README 不维护它们的第二份精确说明。
+
+捕获规划 JSON 时可用 `plan --launch-context terminal` 指明稍后使用真实终端，
+或用 `--launch-context noninteractive` 检查无人值守条件。启动时仍检查实际终端。
+`run`、`resume` 和实际提交的 `review` 退出 3 表示评审待处理，退出 1 表示失败。
+退出 0 后用 `inspect` 核实交付。禁止自动重试结果不明的执行。
 
 ### 5. Inspect or recover
 

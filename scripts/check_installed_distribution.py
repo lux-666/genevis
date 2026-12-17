@@ -117,12 +117,18 @@ def main() -> None:
         answers = "fixture\nn\nn\nn\n"
         cancelled = cli("bootstrap", answers=answers)
         assert cancelled.returncode == 1 and not expected.exists()
+        conda.write_text("#!/bin/sh\nexit 1\n")
+        unavailable = cli("bootstrap", answers=answers + "\n")
+        assert unavailable.returncode == 1 and not expected.exists()
+        assert json.loads(cli("bootstrap", "--check").stdout)["status"] == "missing"
+        conda.write_text("#!/bin/sh\nexit 0\n")
         applied = cli("bootstrap", answers=answers + "\n")
         assert applied.returncode == 0 and expected.is_file(), applied
         check = cli("bootstrap", "--check", cwd=expected.parent)
         assert (
             check.returncode == 0 and json.loads(check.stdout)["status"] == "configured"
         )
+        assert json.loads(check.stdout)["runtime_status"] == "not_checked"
         assert json.loads(cli(*preview).stdout)["configuration"]["envs_config"] == str(
             expected.resolve()
         )
@@ -153,6 +159,24 @@ def main() -> None:
         assert config["envs_config_source"] == "user"
         assert config["envs_config"] == str(envs.resolve())
         assert config["model_source"] == "dotenv" and config["model"] == "host-model"
+        draft = json.loads((root / "run.json").read_text())
+        draft["review_policy"]["max_blocked_seconds"] = 5
+        (root / "terminal.json").write_text(json.dumps(draft))
+        terminal_inputs = (
+            "--manifest",
+            "manifest.yaml",
+            "--run-config",
+            "terminal.json",
+        )
+        terminal = ("plan", *terminal_inputs, "--through", "read_qc", "--json")
+        captured = json.loads(cli(*terminal).stdout)
+        assert captured["blockers"][0]["code"] == "tty_required"
+        attached = json.loads(cli(*terminal, "--launch-context", "terminal").stdout)
+        assert attached["status"] == "ready_for_review"
+        assert attached["launch"]["requires_tty"]
+        refused = cli("run", *terminal_inputs, "--data-dir", "runs-data")
+        assert refused.returncode == 1 and "TTY" in refused.stderr
+        assert not (root / "runs-data").exists()
         conda.write_text('#!/bin/sh\ncase "$*" in *seqkit) exit 1;; esac\nexit 0\n')
         failed = cli("run", *input_args, "--data-dir", "runs-data")
         assert failed.returncode == 1, failed
