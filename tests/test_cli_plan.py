@@ -244,11 +244,10 @@ def test_plan_reports_model_and_case_choices_without_polluting_host(cli, monkeyp
     for _ in range(2):
         reply = cli(through="assembly", size=100)
         assert reply["configuration"]["model_source"] == "dotenv"
-        assert {
-            "assembly.method_route_advisor",
-            "assembly.parameter_advisor",
-            "assembly.case_source",
-        } <= {q.get("field") for q in reply["decisions_required"]}
+        questions = reply["decisions_required"]
+        assert any(q.get("field") == "assembly.case_source" for q in questions)
+        assert not any(q["code"] == "advisor_choice" for q in questions)
+        assert "deterministic_baseline" not in json.dumps(questions)
         assert "GENE_AGENT_LLM_MODEL" not in os.environ
     monkeypatch.setenv("GENE_AGENT_LLM_MODEL", "explicit")
     monkeypatch.setenv("GENE_AGENT_CASE_DIRECTORY", "/missing/cases")
@@ -258,11 +257,7 @@ def test_plan_reports_model_and_case_choices_without_polluting_host(cli, monkeyp
             {"stage": s, "allow_local_execution": True} for s in ("read_qc", "assembly")
         ],
         "review_policy": {"max_blocked_seconds": 0},
-        "assembly": {
-            "method_route_advisor": "advisor",
-            "parameter_advisor": "advisor",
-            "disable_cases": True,
-        },
+        "assembly": {"disable_cases": True},
     }
     reply = cli(through="assembly", size=100, config=draft)
     assert reply["status"] == "ready_for_review"

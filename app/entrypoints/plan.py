@@ -304,7 +304,7 @@ def plan(args: argparse.Namespace, *, tty: bool) -> dict[str, Any]:
                 issue(
                     "model_configuration",
                     "Mandatory model or credentials missing.",
-                    "Configure the requested model; do not switch strategy.",
+                    "Check the model and credentials configured on this host.",
                 )
             )
         elif model_source == "default":
@@ -330,18 +330,6 @@ def plan(args: argparse.Namespace, *, tty: bool) -> dict[str, Any]:
         )
     if "assembly" in stages:
         assembly = draft.assembly if draft else None
-        for key in ("method_route_advisor", "parameter_advisor"):
-            if not assembly or key not in assembly.model_fields_set:
-                questions.append(
-                    issue(
-                        "advisor_choice",
-                        f"Which strategy for {key}?",
-                        "Confirm the intended strategy, including experiment controls.",
-                        field=f"assembly.{key}",
-                        options=["advisor", "deterministic_baseline"],
-                        runtime_default="advisor",
-                    )
-                )
         if configuration["case_source"] == "unset" and (
             not assembly
             or "advisor" in (assembly.method_route_advisor, assembly.parameter_advisor)

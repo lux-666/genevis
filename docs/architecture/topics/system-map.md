@@ -87,7 +87,7 @@ checkpoint 是恢复游标，不是工作流数据库。当前逻辑文件通过
 |---|---|
 | 熟练用户和批量任务 | 直接用 `gene-agent run` 提交 manifest 与 RunConfig，无需额外确认。 |
 | 需要交互填写配置 | `gene-agent tui` 负责采集和确认，首次生成阶段草稿需要 LLM。 |
-| 使用同机 Coding Agent | 用户说明目录和目标，Coding Agent 依据匹配版本的 [Skill](../../../skills/gene-agent/SKILL.md) 调用公开 CLI。在授权范围内自主执行，涉及实验设计的变更交给用户决定。 |
+| 使用同机 Coding Agent | 用户说明目录和目标，Coding Agent 依据匹配版本的 [Skill](../../../skills/gene-agent/SKILL.md) 调用公开 CLI。在授权范围内自主执行，涉及输入、执行范围和资源授权的变更交给用户决定。 |
 
 本轮只支持同机调用。生产方法以本地子进程执行，不引入远程控制或 MCP 服务。wheel 提供阶段、方法、校验和执行能力。主机提供工具、数据库和可选的外置案例库。Skill 只说明操作顺序、必填信息和决策边界。
 
@@ -97,7 +97,7 @@ checkpoint 是恢复游标，不是工作流数据库。当前逻辑文件通过
 
 **跨运行分析的边界**
 
-`inspect --json` 提供单次会话的状态、证据引用和已核验交付。需要报告时再用 `inspect --trace`。指标口径、两次运行的可比性及差异解释由用户或同机 Coding Agent 决定。这样日常执行无需为潜在对照重复扫描序列，评审与交付也只维护一套产物身份。[证据与限制](../reference/stage-contracts.md#质量警告与交付归因)
+`inspect --json` 提供单次会话的状态、证据引用和已核验交付。需要报告时再用 `inspect --trace`。用户可按需复用结果。项目内部的[推荐效果对照](../reference/conformance.md#assembly-parameter-evaluation)由开发者单独组织，分组、配置和评判口径不进入用户 Skill、模板或规划提问。评审与交付只维护一套产物身份。[证据与限制](../reference/stage-contracts.md#质量警告与交付归因)
 
 <a id="navigate-by-edge"></a>
 
