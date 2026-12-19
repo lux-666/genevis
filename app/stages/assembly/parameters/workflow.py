@@ -304,7 +304,12 @@ def recommend_assembly_parameters(state: TopLevelState) -> StateUpdate:
 
     try:
         if basis_snapshot is not None:
-            if basis_snapshot["catalog_snapshot"] != catalog.model_dump(mode="json"):
+            if (
+                MethodParameterCatalog.model_validate(
+                    basis_snapshot["catalog_snapshot"]
+                )
+                != catalog
+            ):
                 raise ValueError("recovered basis catalog differs from retry lineage")
         else:
             basis_snapshot = build_parameter_basis_snapshot(

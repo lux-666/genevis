@@ -453,6 +453,11 @@ parameters:
     description: "Keep-rate parameter."
 
   low_heterozygosity_mode:
+    notes: "Build 0.25.0-r726 accepts this flag. Its effect is unconfirmed."
+    version_evidence:
+      "0.25.0-r726":
+        behavior: implementation_uncertain
+        source: "ONT benchmark source inspection, flag accepted but use unconfirmed"
     value_type: boolean
     application:
       kind: cli_switch
@@ -688,6 +693,12 @@ parameters:
     description: "Use homology information to correct trio phasing errors."
 
   purge_level:
+    notes: "Build 0.25.0-r726 defaults to 3 in this ONT mode."
+    version_evidence:
+      "0.25.0-r726":
+        behavior: configured
+        source: "ONT benchmark build default check"
+        default: 3
     value_type: int
     application:
       kind: cli_option
@@ -983,6 +994,11 @@ parameters:
     description: "Chimeric read detection flanking length."
 
   read_length_cutoff:
+    notes: "Compare against the minimum length of the actual ONT input set."
+    version_evidence:
+      "0.25.0-r726":
+        behavior: read_length_filter
+        source: "ONT benchmark input filter check"
     value_type: int
     application:
       kind: cli_option
@@ -995,6 +1011,12 @@ parameters:
     description: "Filter out ONT simplex reads shorter than INT."
 
   score_cutoff:
+    notes: "Build 0.25.0-r726 defaults to 10 in this ONT mode."
+    version_evidence:
+      "0.25.0-r726":
+        behavior: configured
+        source: "ONT benchmark build default check"
+        default: 10
     value_type: int
     application:
       kind: cli_option

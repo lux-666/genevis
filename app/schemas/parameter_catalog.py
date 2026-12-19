@@ -228,6 +228,17 @@ class ParameterLayers(BaseModel):
 # ---------------------------------------------------------------------------
 
 
+class VersionEvidence(BaseModel):
+    """Descriptive evidence for one exact build. Never applied as a default."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    behavior: Literal[
+        "configured", "read_length_filter", "implementation_uncertain", "unsupported"
+    ]
+    default: int | float | str | bool | None = None
+    source: str = Field(min_length=1)
+
+
 class ParameterSpec(BaseModel):
     """One execution parameter with typed application and layer declarations."""
 
@@ -242,6 +253,7 @@ class ParameterSpec(BaseModel):
     max: int | float | None = None
     description: str | None = None
     notes: str | None = None
+    version_evidence: dict[str, VersionEvidence] = Field(default_factory=dict)
 
 
 class MethodParameterCatalog(BaseModel):

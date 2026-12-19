@@ -59,6 +59,7 @@ from app.schemas.parameter_recommendation import (
     ResolvedParameterSources,
 )
 from app.schemas.state import StateUpdate, TopLevelState
+from app.stages.assembly.parameters.audit import ont_parameter_audit
 from app.stages.assembly.parameters.storage import (
     write_artifact as _write_attempt_artifact,
 )
@@ -600,6 +601,12 @@ def collect_method_artifacts(
             f"expected {lifecycle.name} draft assembly is empty: {draft_assembly}"
         )
 
+    provenance: dict[str, Any] = {}
+    if lifecycle.method_name == HIFIASM_ONT_METHOD:
+        current = current_parameter_attempt(
+            output, method_id=lifecycle.method_name, label=lifecycle.name
+        )
+        provenance["parameter_audit"] = ont_parameter_audit(state, execution, current)
     artifacts = [
         ArtifactMeta.from_file(
             draft_assembly,
@@ -609,6 +616,7 @@ def collect_method_artifacts(
             metadata={
                 "attempt_id": attempt.attempt_id,
                 "candidate_id": plan.candidate_id,
+                **({"provenance": provenance} if provenance else {}),
             },
         )
     ]

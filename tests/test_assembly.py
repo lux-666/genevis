@@ -46,7 +46,11 @@ from app.stages.assembly.method_application.hifiasm import (
 from app.stages.assembly.method_application.nextdenovo import build_nextdenovo_graph
 from app.stages.assembly.nodes import _route_selector_payload, infer_input_profile
 from app.stages.assembly.routing import route_after_commit
-from app.storage.artifacts import publish_artifact_record, resolve_artifact_ref
+from app.storage.artifacts import (
+    publish_artifact_record,
+    read_artifact_index_view,
+    resolve_artifact_ref,
+)
 from app.storage.assembly_candidates import (
     load_executed_candidate_bundle,
     load_planned_candidate_bundle,
@@ -819,6 +823,7 @@ class AssemblyStageTests(unittest.TestCase):
                 "  shift\n"
                 "done\n"
                 "printf 'S\\tcontig1\\tACGTACGT\\n' > \"$prefix.bp.p_ctg.gfa\"\n"
+                "echo '[M::main] Version: 0.25.0-r726' >&2\n"
                 "printf 'fake hifiasm stdout\\n'\n",
                 encoding="utf-8",
             )
@@ -1678,6 +1683,16 @@ class AssemblyStageTests(unittest.TestCase):
                 result,
                 candidate,
                 "hifiasm_ont.primary_graph_bp",
+            )
+            index = read_artifact_index_view(result["data_dir"], result["session_id"])
+            audit = index.record_for_ref(candidate["primary_output"])["provenance"][
+                "parameter_audit"
+            ]
+            self.assertEqual(audit["version"], "0.25.0-r726")
+            self.assertIn("model_response_ref", audit["evidence_refs"])
+            self.assertEqual(
+                audit["evidence_refs"]["command_ref"],
+                assembly["parameter_attempts"][0]["command_ref"]["path_ref"],
             )
             self.assertTrue(primary_graph.is_file())
             self.assertNotIn("logs", candidate)

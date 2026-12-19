@@ -43,6 +43,7 @@ from app.stages.assembly.method_application.support import (
     load_assembly_execution_contract,
     load_current_approved_recommendation,
 )
+from app.stages.assembly.parameters.audit import freeze_audit_basis
 from app.stages.assembly.state import (
     assembly_stage_output,
     update_assembly_stage_output,
@@ -221,6 +222,9 @@ def freeze_hifiasm_ont_attempt(state: TopLevelState) -> StateUpdate:
             "parameter_sources": parameter_sources,
         },
         frozen_attempt_metadata={
+            "audit_basis": freeze_audit_basis(
+                state, approved_bundle, [str(path) for path in read_paths]
+            ),
             "input_ref": output.get("input_ref"),
             "input_type": output.get("input_type"),
             "read_paths": [str(path) for path in read_paths],

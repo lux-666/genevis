@@ -210,6 +210,21 @@ Assembly 输入存在性信号来自资产注册表，快照进类型化 `Assemb
 - 每次重试提示词包含全部早先尝试的有序证据。
 - 冻结证据中已提供事实、执行器/工具默认值与 LLM 推荐可区分。
 
+## Hifiasm ONT 参数行为审计
+
+成功执行的主组装在产物索引的 `provenance.parameter_audit` 中记录稀疏 L2 的逐项审计。Review 和会话摘要通过 `assembly_attribution.branches[].parameter_audit` 展示结果。`evidence_refs` 串联模型请求与原始响应、解析、目录与事实快照、推荐、审批、冻结参数、命令和执行记录。基线的空 L2 映射保留空列表。`recommendation` 记录策略、是否跳过模型及请求里实际提供的外部案例数。案例出现在请求中不能证明模型采纳了它。
+
+行为依据随参数目录冻结。仅在执行日志尾部提供唯一、精确匹配的 Hifiasm 版本，且批准值与冻结值、命令实参一致时分类。首批规则依据 ONT Benchmark 反馈中对 `0.25.0-r726` 的核查，限该版本。规则只解释已经执行的命令，不注入默认值或改写审批。
+
+| 状态 | 含义 |
+| --- | --- |
+| `explicit_default` | 显式给出该版本的默认值，如 `--sc-cut 10`。 |
+| `effective_change` | 确认配置不同于默认值，如 `-l 1` 相对默认值 3。不能据此推断质量改善。 |
+| `data_noop` | 输入证据排除了该项的过滤效果。`--rl-cut` 仅在当前读段路径集合与 QC 统计完全匹配，且阈值不高于最短读长时标记。 |
+| `implementation_uncertain` | 工具接受参数，但实现效果待核，如 `--low-het`。 |
+| `unsupported` | 该版本的目录有明确的不支持证据。 |
+| `unknown` | 版本、命令、输入统计或目录证据不足。 |
+
 <a id="assembly-case-evidence"></a>
 
 ## Assembly 案例证据
