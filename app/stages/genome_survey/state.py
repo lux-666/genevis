@@ -11,6 +11,7 @@ from typing_extensions import TypeAliasType, TypedDict
 from app.schemas.artifacts import ArtifactRefJson
 from app.schemas.manifest import Compression
 from app.schemas.state import StateUpdate, TopLevelState
+from app.schemas.survey import SurveyAssessment
 from app.stages.base import (
     update_validated_stage_output,
     validated_stage_output,
@@ -99,6 +100,12 @@ class GenomeSurveyCursor(TypedDict, total=False):
     selected_mode: Literal["full", "skipped_no_usable_reads"]
     survey_input_family: SurveyInputFamily
     survey_input_refs: list[str]
+    input_members: list[dict[str, str | int | None]]
+    input_warnings: list[str]
+    survey_assessment: SurveyAssessment
+    expert_review: bool
+    size_evidence: list[dict[str, str | int]]
+    expert_review_ref: ArtifactRefJson
 
     mode: Literal["full", "skipped"]
     confidence: Literal["high", "low", "none"]
@@ -114,6 +121,7 @@ class GenomeSurveyCursor(TypedDict, total=False):
     kmer_hist_artifact_ref: ArtifactRefJson
     genomescope2_summary_path: str
     genomescope2_summary_ref: str
+    genomescope2_model_ref: ArtifactRefJson
     genomescope2_output_dir: str
 
     estimates: dict[str, EstimateValue]

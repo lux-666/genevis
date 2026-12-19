@@ -251,6 +251,9 @@ def test_input_type_survives_method_choice_countdown_and_parameter_context(
         model.assert_called_once()
     else:
         model.assert_not_called()
+    assert state["stage_outputs"]["assembly"]["input_profile"]["profile_source"] == (
+        "llm_inferred" if policy == "advisor" else "deterministic_baseline"
+    )
     assert (
         state["stage_outputs"]["assembly"]["recommended_assembly_selection"][
             "read_type"

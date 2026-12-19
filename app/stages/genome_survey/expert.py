@@ -1,0 +1,196 @@
+"""Persist and replay an advisory interpretation of local Survey evidence."""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+from app.llm.json_response import (
+    model_response_record,
+    parse_json_object,
+    validate_model_response_record,
+)
+from app.llm.survey import SurveyExpert, SurveyOpinion
+from app.schemas.artifacts import (
+    GENOME_SURVEY_EXPERT_REVIEW,
+    ArtifactMeta,
+    ArtifactRef,
+)
+from app.schemas.state import TopLevelState
+from app.schemas.survey import SurveyAssessment, SurveySizeEvidence
+from app.stages.base import absolute_data_dir, stage_artifacts_dir, stage_work_dir
+from app.stages.genome_survey.diagnostics import histogram_peaks, model_parameters
+from app.stages.genome_survey.state import GenomeSurveyCursor
+from app.stages.genome_survey.summary import GenomeScopeSummary
+from app.storage.artifacts import (
+    publish_artifact_record,
+    record_registered_artifacts,
+    recover_published_artifact,
+    resolve_artifact_ref,
+)
+
+_STAGE = "genome_survey"
+_METHOD = "genome_survey.expert_review"
+_FILE = "survey_expert_review.json"
+
+
+def _review_once(
+    state: TopLevelState, expert: SurveyExpert
+) -> tuple[ArtifactRef, SurveyOpinion | None]:
+    """Reuse a committed exchange after a stale checkpoint, including failures."""
+    data_dir, session = absolute_data_dir(state), state["session_id"]
+    destination = stage_artifacts_dir(state, _STAGE, _FILE)
+    messages = expert.messages()
+    previous = recover_published_artifact(
+        data_dir,
+        session,
+        destination,
+        stage=_STAGE,
+        method_name=_METHOD,
+        artifact_type=GENOME_SURVEY_EXPERT_REVIEW,
+    )
+    if previous is not None:
+        saved = json.loads(previous.path.read_text(encoding="utf-8"))
+        if saved["messages"] != messages:
+            raise ValueError("survey expert review evidence or prompt changed")
+        response = validate_model_response_record(
+            saved["response"], expected_schema_version=1, label="survey expert review"
+        )
+        opinion = None
+        if response["validity"] == "parsed":
+            opinion = expert.parse_opinion(parse_json_object(response["raw_response"]))
+        return previous.ref, opinion
+
+    result = expert.invoke(messages)
+    record = model_response_record(
+        schema_version=1,
+        raw_response=result.raw_response,
+        valid=result.valid,
+        error=result.error,
+        model_id=result.model_id,
+        model_call=result.model_call.model_dump(mode="json"),
+    )
+    source = stage_work_dir(state, _STAGE, _FILE)
+    source.parent.mkdir(parents=True, exist_ok=True)
+    source.write_text(
+        json.dumps(
+            {"messages": messages, "response": record},
+            sort_keys=True,
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    artifact = ArtifactMeta.from_file(
+        source,
+        stage=_STAGE,
+        method_name=_METHOD,
+        artifact_type=GENOME_SURVEY_EXPERT_REVIEW,
+    )
+    published = publish_artifact_record(
+        data_dir, session, artifact, destination=destination
+    )
+    return published.ref, result.parsed
+
+
+def read_model_parameters(
+    state: TopLevelState, survey: GenomeSurveyCursor, summary: GenomeScopeSummary
+) -> dict[str, dict[str, float]]:
+    ref = survey.get("genomescope2_model_ref")
+    if not ref:
+        return {}
+    path = resolve_artifact_ref(
+        absolute_data_dir(state), state["session_id"], dict(ref)
+    )
+    values, warnings = model_parameters(path)
+    summary.notes.extend(warnings)
+    return values
+
+
+def review_survey(
+    state: TopLevelState,
+    survey: GenomeSurveyCursor,
+    summary: GenomeScopeSummary,
+    assessment: SurveyAssessment,
+    parameters: dict[str, dict[str, float]],
+) -> dict[str, Any]:
+    """A review can withhold a measurement but cannot promote a candidate."""
+    assembly = (state.get("stage_seeds") or {}).get("assembly", {})
+    if assembly.get("parameter_advisor") == "deterministic_baseline":
+        return {"status": "deterministic_baseline"}
+    if not survey.get("expert_review"):
+        return {"status": "disabled"}
+    shared = state.get("shared_parameters") or {}
+    if not isinstance(shared, dict):
+        shared = shared.model_dump(mode="json")
+    species = shared.get("species_facts") or {}
+    name = str(species.get("scientific_name") or "").strip()
+    peaks = []
+    hist = survey.get("kmer_hist_artifact_ref")
+    if hist:
+        path = resolve_artifact_ref(
+            absolute_data_dir(state), state["session_id"], dict(hist)
+        )
+        peaks = histogram_peaks(path)
+    candidates: dict[str, Any] = {}
+    for raw in survey.get("size_evidence", []):
+        item = SurveySizeEvidence.model_validate(raw)
+        if name and name.casefold() == item.scientific_name.casefold():
+            candidates[f"measurement_{len(candidates) + 1}"] = {
+                "basis": "local_haploid_measurement",
+                **item.model_dump(mode="json"),
+            }
+    for peak in peaks:
+        candidates[f"peak_{peak['multiplicity']}"] = {
+            "basis": "unverified_peak_hypothesis",
+            **peak,
+        }
+    evidence = {
+        "species": {
+            k: species[k]
+            for k in ("scientific_name", "taxon_id", "ploidy")
+            if species.get(k) is not None
+        },
+        "measured": summary.estimates,
+        # Keep adoption decisions and rule-generated verdicts out of the
+        # independent review. Only transmit observations and sample issues.
+        "survey": {
+            k: v
+            for k, v in assessment.items()
+            if k
+            in {
+                "producer",
+                "input_family",
+                "sample_roles",
+                "kmer_size",
+                "model_ploidy",
+                "intervals",
+                "model_fit",
+            }
+        },
+        "input_warnings": survey.get("input_warnings", []),
+        "model_parameters": parameters,
+        "candidates": candidates,
+    }
+    ref, opinion = _review_once(state, SurveyExpert(evidence))
+    record_registered_artifacts(absolute_data_dir(state), state["session_id"], [ref])
+    review: dict[str, Any] = {"ref": ref.model_dump(mode="json")}
+    if opinion is None:
+        assessment["warnings"].append("expert_review_unavailable")
+        return {**review, "status": "unavailable"}
+    assessment["expert_verdict"] = opinion.verdict
+    if opinion.verdict != "supported":
+        assessment["warnings"].append(
+            "expert_disputes_survey"
+            if opinion.verdict == "questionable"
+            else "expert_evidence_insufficient"
+        )
+        if assessment["validation"] == "usable":
+            assessment["validation"] = "review_required"
+            if assessment["decision_reason"] != "provided_prior":
+                assessment["decision_reason"] = "withheld"
+    return {
+        **review,
+        "status": "reviewed",
+        **opinion.model_dump(mode="json"),
+        "advisory_candidate": candidates.get(opinion.candidate_id or ""),
+    }

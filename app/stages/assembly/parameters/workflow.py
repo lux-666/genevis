@@ -27,6 +27,7 @@ from app.execution.parameter_attempts import (
     ParameterAttemptStateError,
     current_parameter_attempt,
 )
+from app.knowledge.assembly_cases import AssemblyKnowledge
 from app.knowledge.assembly_runtime import initial_material_query
 from app.llm.json_response import model_response_record
 from app.llm.parameters.assembly.prompt import (
@@ -490,7 +491,14 @@ def recommend_assembly_parameters(state: TopLevelState) -> StateUpdate:
                 recommendation_ref=recommendation_ref,
                 response_parse_ref=response_parse_ref,
             ),
-            summary={"response_parsed": bool(decision.valid)},
+            summary={
+                "response_parsed": bool(decision.valid),
+                "policy": "advisor",
+                "policy_skipped_model": False,
+                "external_cases_in_request": len(
+                    request_dto["knowledge_evidence"]["cases"]
+                ),
+            },
         )
         manifest_ref = write_artifact(
             state,
@@ -639,6 +647,9 @@ def _baseline_assembly_parameters(
         )
         basis_snapshot = build_parameter_basis_snapshot(
             state=state,
+            knowledge=AssemblyKnowledge(
+                software={catalog.method_id: {"tool": catalog.tool}}
+            ),
             method_id=catalog.method_id,
             catalog=catalog,
             facts=facts,
@@ -757,6 +768,7 @@ def _baseline_assembly_parameters(
                 "policy": "deterministic_baseline",
                 "policy_skipped_model": True,
                 "policy_decision_source": "deterministic_baseline",
+                "external_cases_in_request": 0,
             },
         )
         manifest_ref = write_artifact(

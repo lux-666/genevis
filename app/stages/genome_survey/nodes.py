@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import re
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Literal, cast
@@ -26,9 +25,12 @@ from app.schemas.manifest import Compression
 from app.schemas.state import StateUpdate, TopLevelState, validate_stage_outputs
 from app.stages.base import (
     append_route_trace,
+    resolve_run_ref,
     stage_artifacts_dir,
     stage_work_dir,
 )
+from app.stages.genome_survey.expert import read_model_parameters, review_survey
+from app.stages.genome_survey.inputs import survey_members, survey_role
 from app.stages.genome_survey.state import (
     EstimateSource,
     EstimateValue,
@@ -40,6 +42,7 @@ from app.stages.genome_survey.state import (
     genome_survey_output,
     update_genome_survey_output,
 )
+from app.stages.genome_survey.summary import assess_summary, parse_genomescope_summary
 from app.stages.read_resolution import (
     RuntimeReadMember,
     resolve_long_read_members,
@@ -70,6 +73,9 @@ COMMITTED_CURSOR_KEYS = frozenset(
         "estimate_source_paths",
         "estimate_sources",
         "estimates",
+        "survey_assessment",
+        "expert_review_ref",
+        "genomescope2_model_ref",
         "executed_methods",
         "genomescope2_summary_ref",
         "genome_size_prior",
@@ -275,13 +281,20 @@ def select_survey_mode(state: TopLevelState) -> StateUpdate:
     assets = survey_out.get("resolved_assets") or {}
     input_family = _survey_input_family(assets)
     if input_family:
+        input_ids = _asset_ids(_survey_input_assets(assets))
+        try:
+            members, warnings = survey_members(state, input_ids)
+        except (OSError, ValueError) as exc:
+            return _fail_update(state, f"genome survey input identity error: {exc}")
         return _update_genome_survey_output(
             state,
             {
                 "status": "selected",
                 "selected_mode": "full",
                 "survey_input_family": input_family,
-                "survey_input_refs": _asset_ids(_survey_input_assets(assets)),
+                "survey_input_refs": input_ids,
+                "input_members": members,
+                "input_warnings": warnings,
             },
         )
 
@@ -347,7 +360,7 @@ def plan_full_kmer_survey(state: TopLevelState) -> StateUpdate:
             {
                 "status": "local_execution_planned",
                 "mode": "full",
-                "confidence": "high",
+                "confidence": "none",
                 "candidate_methods": FULL_SURVEY_METHODS,
                 "executed_methods": EXECUTED_FULL_SURVEY_METHODS,
                 "survey_parameters": params,
@@ -446,29 +459,57 @@ def write_full_survey_result(state: TopLevelState) -> StateUpdate:
     if survey_out.get("status") != "genomescope2_collected":
         return {}
 
-    measured_estimates, parse_notes = _parse_genomescope_summary(
-        Path(survey_out["genomescope2_summary_ref"])
-    )
-    estimates, provided_overrides, estimate_sources, estimate_source_paths = (
-        _merge_provided_overrides(
-            state,
-            measured_estimates,
-        )
-    )
-    prior_update = _genome_size_prior_update(
-        estimates,
-        "genomescope2_genome_size_unavailable",
-        estimate_sources=estimate_sources,
-        estimate_source_paths=estimate_source_paths,
+    parsed = parse_genomescope_summary(Path(survey_out["genomescope2_summary_ref"]))
+    fit_parameters = read_model_parameters(state, survey_out, parsed)
+    explicit = resolve_explicit_genome_size(state)
+    assessment, selected = assess_summary(
+        parsed,
+        survey_out.get("input_warnings", []),
+        provided=explicit["value_bp"] if explicit else None,
     )
     input_family = survey_out.get("survey_input_family")
-    confidence: Literal["high", "low"] = (
-        "high" if input_family == "short_reads" else "low"
+    if input_family:
+        assessment["input_family"] = input_family
+    assessment["sample_roles"] = sorted(
+        {survey_role(m.get("sample_role")) for m in survey_out.get("input_members", [])}
+    )
+    parameters = survey_out.get("survey_parameters", {})
+    if "kmer_size" in parameters:
+        assessment["kmer_size"] = parameters["kmer_size"]
+    if "ploidy" in parameters:
+        assessment["model_ploidy"] = parameters["ploidy"]
+    review = review_survey(state, survey_out, parsed, assessment, fit_parameters)
+    review_refs = {"expert_review_ref": review["ref"]} if "ref" in review else {}
+    candidate = dict(parsed.estimates)
+    candidate["genome_size"] = (
+        selected if assessment["validation"] == "usable" else None
+    )
+    if assessment["validation"] == "review_required":
+        candidate["heterozygosity"] = None
+        candidate["repeat_fraction"] = None
+    estimates, provided_overrides, estimate_sources, estimate_source_paths = (
+        _merge_provided_overrides(state, candidate)
+    )
+    if assessment["decision_reason"] == "withheld":
+        prior_update: GenomeSizePriorUpdate = {
+            "genome_size_prior": None,
+            "genome_size_source": None,
+            "reason": "survey_genome_size_requires_review",
+        }
+    else:
+        prior_update = _genome_size_prior_update(
+            estimates,
+            "genomescope2_genome_size_unavailable",
+            estimate_sources=estimate_sources,
+            estimate_source_paths=estimate_source_paths,
+        )
+    confidence: Literal["low", "none"] = (
+        "none" if assessment["validation"] == "unavailable" else "low"
     )
     notes = [
         "full_mode_uses_available_short_or_long_genomic_reads",
         "executed_jellyfish_and_genomescope2",
-        *parse_notes,
+        *assessment["warnings"],
     ]
     if input_family == "long_reads":
         notes.append("long_read_kmer_survey_low_confidence")
@@ -483,7 +524,8 @@ def write_full_survey_result(state: TopLevelState) -> StateUpdate:
         input_asset_refs=survey_out.get("survey_input_refs", []),
         candidate_methods=FULL_SURVEY_METHODS,
         estimates=estimates,
-        measured_estimates=measured_estimates,
+        measured_estimates=parsed.estimates,
+        survey_assessment=assessment,
         provided_overrides=provided_overrides,
         estimate_sources=estimate_sources,
         estimate_source_paths=estimate_source_paths,
@@ -493,6 +535,11 @@ def write_full_survey_result(state: TopLevelState) -> StateUpdate:
         notes=notes,
         metadata={
             "input_family": input_family,
+            "input_members": survey_out.get("input_members", []),
+            "expert_review": review,
+            "model_parameters": fit_parameters,
+            "genomescope2_model_ref": survey_out.get("genomescope2_model_ref"),
+            "survey_parameters": survey_out.get("survey_parameters", {}),
             "executed_methods": EXECUTED_FULL_SURVEY_METHODS,
             "kmer_hist_ref": survey_out.get("kmer_hist_artifact_ref"),
             "genomescope2_summary_ref": survey_out.get("genomescope2_summary_ref"),
@@ -503,6 +550,8 @@ def write_full_survey_result(state: TopLevelState) -> StateUpdate:
             state,
             {
                 **prior_update,
+                **review_refs,
+                "survey_assessment": assessment,
                 "estimates": result.estimates,
                 "measured_estimates": result.measured_estimates,
                 "provided_overrides": result.provided_overrides,
@@ -519,9 +568,11 @@ def write_full_survey_result(state: TopLevelState) -> StateUpdate:
             "mode": result.mode,
             "confidence": result.confidence,
             **prior_update,
+            **review_refs,
             "skip_reason": None,
             "candidate_methods": result.candidate_methods,
             "executed_methods": EXECUTED_FULL_SURVEY_METHODS,
+            "survey_assessment": assessment,
             "estimates": result.estimates,
             "measured_estimates": result.measured_estimates,
             "provided_overrides": result.provided_overrides,
@@ -671,6 +722,9 @@ def _record_result(
     ).path
     record_registered_artifacts(data_dir, state["session_id"], [artifact])
     artifact_refs = [str(artifact.file_path)]
+    review_ref = stage_payload.get("expert_review_ref")
+    if isinstance(review_ref, dict):
+        artifact_refs.insert(0, str(resolve_run_ref(state, review_ref["path_ref"])))
     if preserve_artifact_refs:
         artifact_refs = [
             *list(_genome_survey_output(state).get("artifact_refs") or []),
@@ -738,106 +792,6 @@ def _survey_parameters(
         "hash_size": hash_size,
         "ploidy": ploidy,
     }, None
-
-
-def _parse_genomescope_summary(path: Path) -> tuple[EstimateMap, list[str]]:
-    estimates: EstimateMap = {
-        "genome_size": None,
-        "heterozygosity": None,
-        "repeat_fraction": None,
-    }
-    notes: list[str] = []
-    parsed = False
-    repeat_length: float | None = None
-    for line in path.read_text(encoding="utf-8").splitlines():
-        line_text = line.strip()
-        parts = [part for part in re.split(r"\t+| {2,}|=", line_text) if part]
-        if len(parts) >= 2:
-            key = parts[0].strip().lower()
-            raw_value = parts[1].strip()
-            # GenomeScope 2 writes values such as ``108,518 bp`` in its
-            # space-aligned summary table for length fields.  Preserve the
-            # first numeric value (the table's point estimate/minimum) and
-            # discard its unit, without accepting malformed percentage
-            # fields such as ``0.001-0.002``.
-            if key in {
-                "genome_size",
-                "genome size",
-                "haploid_length",
-                "genome haploid length",
-                "genome repeat length",
-            }:
-                numeric_value = re.search(
-                    r"[-+]?\d[\d,]*(?:\.\d+)?(?:[eE][-+]?\d+)?", raw_value
-                )
-                value = (
-                    numeric_value.group(0).replace(",", "")
-                    if numeric_value
-                    else raw_value.replace(",", "")
-                )
-            else:
-                value = raw_value.replace(",", "")
-        else:
-            lower_line = line_text.lower()
-            values = re.findall(r"[-+]?\d[\d,]*(?:\.\d+)?(?:[eE][-+]?\d+)?", line_text)
-            if not values:
-                continue
-            value = values[0].replace(",", "")
-            raw_value = value + ("%" if "%" in line_text else "")
-            if "genome haploid length" in lower_line:
-                key = "genome haploid length"
-            elif "genome repeat length" in lower_line:
-                key = "genome repeat length"
-            elif "heterozygosity" in lower_line or "heterozygous (" in lower_line:
-                key = "heterozygosity"
-            else:
-                continue
-        if key == "property":
-            continue
-        try:
-            if key in {
-                "genome_size",
-                "genome size",
-                "haploid_length",
-                "genome haploid length",
-            }:
-                estimates["genome_size"] = int(float(value))
-                parsed = True
-            elif key in {"heterozygosity", "het"} or key.startswith("heterozygous ("):
-                estimates["heterozygosity"] = _parse_genomescope_fraction(raw_value)
-                parsed = True
-            elif key in {"repeat_fraction", "repeat", "repetitiveness"}:
-                estimates["repeat_fraction"] = _parse_genomescope_fraction(raw_value)
-                parsed = True
-            elif key == "genome repeat length":
-                repeat_length = float(value)
-                parsed = True
-        except ValueError:
-            normalized = key.replace(" ", "_")
-            notes.append(f"genomescope2_{normalized}_unparsed")
-    genome_size = estimates.get("genome_size")
-    if (
-        estimates["repeat_fraction"] is None
-        and repeat_length is not None
-        and genome_size
-    ):
-        estimates["repeat_fraction"] = repeat_length / float(genome_size)
-    if not parsed:
-        notes.append("genomescope2_estimates_unparsed")
-    return estimates, notes
-
-
-def _parse_genomescope_fraction(raw_value: str) -> float:
-    """Parse one GenomeScope ratio, normalizing percent-valued summaries."""
-
-    match = re.fullmatch(
-        r"\s*([-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)\s*(%)?\s*",
-        raw_value.replace(",", ""),
-    )
-    if match is None:
-        raise ValueError("invalid GenomeScope fraction")
-    value = float(match.group(1))
-    return value / 100.0 if match.group(2) else value
 
 
 def _asset_ids(assets: list[SurveyAssetCursor]) -> list[str]:

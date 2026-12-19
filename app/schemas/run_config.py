@@ -37,6 +37,7 @@ from app.review.gates import registered_review_stages
 from app.schemas.manifest import Platform
 from app.schemas.shared_parameters import SpeciesFacts
 from app.schemas.state import MAX_WORKFLOW_STEPS, DomainStage
+from app.schemas.survey import SurveySizeEvidence
 from app.workflow import MANUAL_ONLY_STAGES
 
 RequestableStage = Literal[
@@ -374,6 +375,8 @@ class GenomeSurveyRunConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     survey_parameters: GenomeSurveyRunParameters | None = None
+    expert_review: StrictBool = False
+    size_evidence: list[SurveySizeEvidence] = Field(default_factory=list, max_length=32)
 
 
 class AssemblyDedupRunConfig(BaseModel):
@@ -622,6 +625,20 @@ class RunConfig(BaseModel):
         """Return the exact frozen occurrence sequence, including repeats."""
 
         return [request.stage for request in self.requested_stages]
+
+    def survey_expert_enabled(self) -> bool:
+        """Bind the one optional Survey call to the same policy as readiness."""
+        return bool(
+            self.genome_survey
+            and self.genome_survey.expert_review
+            and self.genome_survey.survey_parameters
+            and self.any_occurrence_allows_local_execution("genome_survey")
+            and not (
+                "assembly" in self.requested_stage_names()
+                and self.assembly
+                and self.assembly.parameter_advisor == "deterministic_baseline"
+            )
+        )
 
     def review_waits(self) -> dict[DomainStage, int]:
         """Include the implicit first step in both launch checks and frozen seeds."""

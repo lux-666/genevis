@@ -22,6 +22,8 @@
 
 本页 schema-3 事务适用于 Assembly、Hi-C 与 T2T deterministic_baseline；T2T baseline 只使用策略请求与批准记录，不建立交互式 `parameter_approval` 门。没有通用生物学 DTO。T2T advisor 与 GapCloser/Base Polish 使用独立的 finishing 共同任务契约，见[运行数据](data-contract.md#finishing-task-evidence)。本页的稀疏映射、parameter_approval 和 ParameterAttempt 规则不适用于 finishing 提案。
 
+Assembly 的 `facts.reads.shortest_read` 来自当前 QC 汇总的 `min_len`，单位 bp，缺失时保持未知。对基因组大小仅使用有效值生成 L1 和覆盖度，复核中的测量不得进入检索观测。画像的确定性路线来源标为 `deterministic_baseline`，与参数推荐策略分别记录。基线保存模拟请求供审计，不读取外置参数案例，不调用参数模型。
+
 <a id="reusable-model-boundary"></a>
 
 ### 可复用模型边界

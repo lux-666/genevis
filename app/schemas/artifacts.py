@@ -20,6 +20,7 @@ from app.domains.assembly.selection import (
     SelectedAssemblyRoute,
 )
 from app.integrity import SHA256_PATTERN, sha256_file
+from app.schemas.survey import SurveyAssessment
 
 READ_QC_LONG_READ_STATS = "read_qc.long_read_stats"
 READ_QC_LONG_READ_AGGREGATE_STATS = "read_qc.long_read_aggregate_stats"
@@ -37,6 +38,8 @@ READ_QC_FASTP_HTML = "read_qc.fastp.html"
 GENOME_SURVEY_KMER_DB = "genome_survey.kmer_db"
 GENOME_SURVEY_KMER_HIST = "genome_survey.kmer_hist"
 GENOME_SURVEY_MODEL_SUMMARY = "genome_survey.model_summary"
+GENOME_SURVEY_MODEL_PARAMETERS = "genome_survey.model_parameters"
+GENOME_SURVEY_EXPERT_REVIEW = "genome_survey.expert_review"
 ASSEMBLY_DRAFT_ASSEMBLY = "assembly.draft_assembly"
 GAPCLOSER_ASSEMBLY = "gapcloser.assembly"
 BASE_POLISH_ASSEMBLY = "base_polish.assembly"
@@ -363,6 +366,7 @@ class GenomeSurveyResult(BaseModel):
     candidate_methods: list[str] = Field(default_factory=list)
     estimates: dict[str, Any] = Field(default_factory=dict)
     measured_estimates: dict[str, Any] = Field(default_factory=dict)
+    survey_assessment: SurveyAssessment | None = None
     provided_overrides: dict[str, Any] = Field(default_factory=dict)
     estimate_sources: dict[str, Literal["provided", "survey"]] = Field(
         default_factory=dict
@@ -629,6 +633,18 @@ ASSEMBLY_METHOD_MODEL_RESPONSE = "assembly.method.model_response"
 ASSEMBLY_METHOD_RECOMMENDATION = "assembly.method.recommendation"
 
 
+InputProfileSource = Literal[
+    "manifest",
+    "run_config",
+    "run_config_explicit",
+    "llm_inferred",
+    "deterministic_baseline",
+    "unavailable",
+    "human_confirmed",
+    "policy_timeout",
+]
+
+
 class AssemblyInputProfile(BaseModel):
     """InputProfiler output: data profile plus route recommendation."""
 
@@ -647,14 +663,7 @@ class AssemblyInputProfile(BaseModel):
     recommended_route: RecommendedAssemblyRoute
     recommendation_reasoning: str
     uncertainty_notes: list[str] = Field(default_factory=list)
-    profile_source: Literal[
-        "manifest",
-        "run_config",
-        "run_config_explicit",
-        "llm_inferred",
-        "human_confirmed",
-        "policy_timeout",
-    ]
+    profile_source: InputProfileSource
     notes: list[str] = Field(default_factory=list)
     metadata: dict[str, Any] = Field(default_factory=dict)
 

@@ -13,6 +13,8 @@ import math
 from collections.abc import Mapping
 from typing import Any, Literal
 
+from pydantic import TypeAdapter
+
 from app.schemas.parameter_recommendation import (
     CanonicalAssetPresence,
     CanonicalGenomeFacts,
@@ -23,10 +25,14 @@ from app.schemas.parameter_recommendation import (
     QuantityFact,
     QuantityOrigin,
 )
+from app.schemas.survey import SurveyAssessment
 
 # ---------------------------------------------------------------------------
 # Private adapter-local source models (never exposed downstream)
 # ---------------------------------------------------------------------------
+
+
+_SURVEY_ASSESSMENT = TypeAdapter(SurveyAssessment)
 
 
 class _ReadQCRecommendationSource:
@@ -37,6 +43,7 @@ class _ReadQCRecommendationSource:
         "total_bases_bp",
         "read_n50_bp",
         "mean_read_length_bp",
+        "shortest_read_bp",
         "longest_read_bp",
         "q20_fraction",
         "mean_quality",
@@ -58,6 +65,10 @@ class _ReadQCRecommendationSource:
         self.mean_read_length_bp: float | None = _pos_float_or_none(
             summary.get("avg_len"),
             "read_qc.summary.avg_len",
+        )
+        self.shortest_read_bp = _pos_int_or_none(
+            summary.get("min_len"),
+            "read_qc.summary.min_len",
         )
         self.longest_read_bp: int | None = _pos_int_or_none(
             summary.get("max_len"),
@@ -83,7 +94,7 @@ class _GenomeSurveyRecommendationSource:
     heterozygosity: float | None
     repeat_fraction: float | None
     estimate_confidence: Literal["high", "low", "none"] | None
-    genome_size_origin: Literal["measured", "provided", "resolved"]
+    genome_size_origin: Literal["measured", "provided", "resolved", "derived"]
     effective_genome_size_producer: Literal["run_config", "genome_survey"]
     provided_genome_size_producer: Literal["run_config", "genome_survey"]
 
@@ -94,6 +105,7 @@ class _GenomeSurveyRecommendationSource:
         "heterozygosity",
         "repeat_fraction",
         "estimate_confidence",
+        "assessment",
         "genome_size_origin",
         "effective_genome_size_producer",
         "provided_genome_size_producer",
@@ -106,8 +118,10 @@ class _GenomeSurveyRecommendationSource:
         provided: dict[str, Any],
         sources: dict[str, Any],
         confidence: str | None,
+        assessment: SurveyAssessment | None,
         shared_parameters: dict[str, Any],
     ) -> None:
+        self.assessment = assessment
         survey_effective = _pos_int_or_none(
             estimates.get("genome_size"),
             "genome_survey.estimates.genome_size",
@@ -151,6 +165,10 @@ class _GenomeSurveyRecommendationSource:
                 "genome_survey.estimate_sources.genome_size must be "
                 "'survey' or 'provided'"
             )
+        if assessment and assessment["validation"] != "usable":
+            survey_effective = survey_provided
+            self.heterozygosity = None
+            self.repeat_fraction = None
         if shared_provided is not None:
             self.effective_genome_size_bp = shared_provided
             self.provided_genome_size_bp = shared_provided
@@ -164,7 +182,11 @@ class _GenomeSurveyRecommendationSource:
         self.effective_genome_size_producer = "genome_survey"
         self.provided_genome_size_producer = "genome_survey"
         if raw_source == "survey":
-            self.genome_size_origin = "measured"
+            self.genome_size_origin = (
+                "derived"
+                if assessment and assessment["decision_reason"] == "interval_midpoint"
+                else "measured"
+            )
         elif raw_source == "provided":
             self.genome_size_origin = "provided"
         else:
@@ -250,6 +272,9 @@ def build_canonical_facts(
                 "genome_survey.estimate_sources",
             ),
             confidence=survey.get("confidence"),
+            assessment=_SURVEY_ASSESSMENT.validate_python(survey["survey_assessment"])
+            if survey.get("survey_assessment") is not None
+            else None,
             shared_parameters=shared,
         )
     genome = _build_genome_facts(gs_source)
@@ -380,6 +405,7 @@ def _build_read_facts(
         total_bases=_bp_fact(src.total_bases_bp),
         read_n50=_bp_fact(src.read_n50_bp),
         mean_read_length=_bp_fact(src.mean_read_length_bp),
+        shortest_read=_bp_fact(src.shortest_read_bp),
         longest_read=_bp_fact(src.longest_read_bp),
         q20_fraction=q20_fact,
         mean_quality=quality_fact,
@@ -406,7 +432,7 @@ def _build_genome_facts(
         )
 
     # Determine effective genome size origin
-    eff_origin = src.genome_size_origin  # "measured", "provided", or "resolved"
+    eff_origin = src.genome_size_origin
 
     # Delta ratio (provided - measured) / measured
     delta_fact: QuantityFact | None = None
@@ -463,6 +489,7 @@ def _build_genome_facts(
         heterozygosity=het_fact,
         repeat_fraction=repeat_fact,
         estimate_confidence=src.estimate_confidence,
+        survey_assessment=src.assessment,
     )
 
 

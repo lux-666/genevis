@@ -56,9 +56,15 @@ Assembly 选择域中的规范读段类型，约束兼容方法，是延迟路�
 
 1. 运行时协调投影出的 `shared_parameters.estimated_genome_size`。
 2. manifest 投影出的 `inventory.genome_size_estimate`。
-3. `genome_size_source == "survey"` 时的 `genome_survey.genome_size_prior`。
+3. `genome_size_source == "survey"` 且未被校验拦截时的 `genome_survey.genome_size_prior`。
 
-当前 `RunConfigSharedParameters` 有意不含此字段。来源 1 是运行时投影，不是冻结文件输入。较早来源优先，较晚来源不得覆盖。Genome Survey 需要大小时，若既无明确值也无有效 Survey 估计，以 `GENOME_SIZE_UNAVAILABLE` 失败。Assembly 候选规划时，若方法需要大小而尚未解析出先验，则以 `genome_size_required` 拒绝该候选。
+两种推荐策略使用同一个有效值和倍性输入。已知的独立先验显式写入 manifest，优先于测量并保留差异。
+
+`survey_assessment` 记录原始范围、拟合分数、测量校验及采用理由。可用的长度区间取四舍五入到 bp 的中点作为派生执行值，不能冒充工具点估计。来源冲突、无信息量杂合度、无有效拟合证据的长度区间、拟合分数低于一半或长度上下界相差至少一倍时标记 `review_required`。数值门槛是保守复核规则，不能证明测量准确。通过检查的单次拟合仍只给低置信。未采信且无显式先验时保留测量证据，清空有效大小及派生覆盖度，Hifiasm 两种路线省略 `--hg-size`，需要大小的候选仍受约束。
+
+如果 GenomeScope2 输出 `model.txt`，还会保留参数估计和标准误。长度或 k-mer 覆盖参数非正、标准误超过其估计，或 r1 标准误达到整个比例尺度时，触发复核。这些都是工程筛查条件，不能单独诊断拟合失败的原因。可选的 [Survey Expert Review](stage-contracts.md#survey-expert-review) 能提出异议和候选解释。
+
+当前 `RunConfigSharedParameters` 有意不含此字段。来源 1 是运行时投影。较早来源优先，较晚来源不得覆盖。没有可解析的测量也没有明确值时，Genome Survey 以 `GENOME_SIZE_UNAVAILABLE` 失败。Assembly 候选规划时，若方法需要大小而尚未解析出先验，则以 `genome_size_required` 拒绝该候选。
 
 ### `species_facts`
 

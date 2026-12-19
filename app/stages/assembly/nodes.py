@@ -87,6 +87,7 @@ from app.schemas.artifacts import (
     AssemblyCandidateBundle,
     AssemblyInputProfile,
     AssemblyRouteDecision,
+    InputProfileSource,
 )
 from app.schemas.plan import AssemblyCandidatePlan
 from app.schemas.run_config import RecommendationMode
@@ -145,14 +146,6 @@ ROUTE_DECISION_MAP: dict[str, SelectedAssemblyRoute] = {
     f"select_{route}": route for route in ROUTE_TO_READ_TYPE
 }
 ROUTE_VALUES: frozenset[str] = frozenset(ROUTE_TO_READ_TYPE)
-InputProfileSource = Literal[
-    "manifest",
-    "run_config",
-    "run_config_explicit",
-    "llm_inferred",
-    "human_confirmed",
-    "policy_timeout",
-]
 
 
 class AssemblyRouteTimeoutAuditV1(BaseModel):
@@ -773,7 +766,13 @@ def infer_input_profile(state: TopLevelState) -> StateUpdate:
             recommendation.get("reasoning") or "route selector recommendation"
         ),
         uncertainty_notes=list(recommendation.get("uncertainty_notes") or []),
-        profile_source="llm_inferred",
+        profile_source=(
+            "deterministic_baseline"
+            if policy == "deterministic_baseline"
+            else "unavailable"
+            if recommendation.get("source") == "llm_unavailable"
+            else "llm_inferred"
+        ),
     )
     profile_ref = _write_assembly_json_artifact(
         state,

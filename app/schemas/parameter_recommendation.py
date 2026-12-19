@@ -19,6 +19,7 @@ from app.schemas.artifacts import (
     ParameterAttemptTask,
 )
 from app.schemas.shared_parameters import DnaMotif
+from app.schemas.survey import SurveyAssessment
 
 # ---------------------------------------------------------------------------
 # Quantity facts
@@ -116,6 +117,7 @@ class CanonicalReadFacts(BaseModel):
     total_bases: QuantityFact | None = None
     read_n50: QuantityFact | None = None
     mean_read_length: QuantityFact | None = None
+    shortest_read: QuantityFact | None = None
     longest_read: QuantityFact | None = None
     q20_fraction: QuantityFact | None = None
     mean_quality: QuantityFact | None = None
@@ -135,6 +137,7 @@ class CanonicalGenomeFacts(BaseModel):
     provided_vs_measured_relative_change: QuantityFact | None = None
     heterozygosity: QuantityFact | None = None
     repeat_fraction: QuantityFact | None = None
+    survey_assessment: SurveyAssessment | None = None
     estimate_confidence: Literal["high", "low", "none"] | None = None
 
 
@@ -526,9 +529,8 @@ class RecommendationInputSnapshotV3(BaseModel):
         facts_payload = self.facts.model_dump(mode="json", exclude_none=True)
         required_fact_refs = {
             "read_qc_summary": _contains_quantity_producer(facts_payload, "read_qc"),
-            "genome_survey_result": _contains_quantity_producer(
-                facts_payload, "genome_survey"
-            ),
+            "genome_survey_result": self.facts.genome.survey_assessment is not None
+            or _contains_quantity_producer(facts_payload, "genome_survey"),
         }
         for role, required in required_fact_refs.items():
             if required and role not in refs.fact_source_refs:

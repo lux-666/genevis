@@ -771,9 +771,15 @@ def test_deterministic_baseline_persists_policy_decision_without_model_call(
     assembly["parameter_recommendation_mode"] = "deterministic_baseline"
     state["stage_seeds"] = {"assembly": {"parameter_advisor": "deterministic_baseline"}}
 
-    with patch(
-        "app.llm.parameters.assembly.recommender.build_chat_model",
-        side_effect=AssertionError("baseline must not call the model"),
+    with (
+        patch(
+            "app.llm.parameters.assembly.recommender.build_chat_model",
+            side_effect=AssertionError("baseline must not call the model"),
+        ),
+        patch(
+            "app.knowledge.assembly_runtime.load_case_papers",
+            side_effect=AssertionError("baseline must not load external cases"),
+        ),
     ):
         update = recommend_assembly_parameters(state)
 

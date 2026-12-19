@@ -7,7 +7,7 @@ from pathlib import Path
 from app.stages.genome_survey.method_application.jellyfish import (
     freeze_jellyfish_attempt,
 )
-from app.stages.genome_survey.nodes import resolve_survey_inputs
+from app.stages.genome_survey.nodes import resolve_survey_inputs, select_survey_mode
 from app.stages.read_qc.builder import build_stage
 from tests import test_read_qc as fixture
 
@@ -51,6 +51,11 @@ def test_fastp_to_survey_preserves_current_paths_compression_and_dependencies(tm
     members = output["resolved_assets"]["short_reads"]
     assert [m["path"] for m in members] == clean_paths
     assert all(m["compression"] == "gzip" and m["read_artifact_ref"] for m in members)
+    selected = select_survey_mode({**cleaned, **resolved})["stage_outputs"][
+        "genome_survey"
+    ]
+    assert [m["pair_index"] for m in selected["input_members"]] == [0, 0, 1, 1]
+    assert "unverified_sample_merge" in selected["input_warnings"]
     bin_dir = tmp_path / "survey-bin"
     bin_dir.mkdir()
     for name in ("jellyfish",):

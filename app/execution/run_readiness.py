@@ -80,7 +80,9 @@ def required_llm_output_methods(run_config: RunConfig) -> tuple[OutputMethod, ..
     methods: list[OutputMethod] = []
     for stage in run_config.requested_stage_names():
         config = getattr(run_config, stage, None)
-        if stage in {"assembly", "hic_scaffolding"}:
+        if stage == "genome_survey" and run_config.survey_expert_enabled():
+            methods.append("prompt_json")
+        elif stage in {"assembly", "hic_scaffolding"}:
             if stage == "assembly":
                 enabled = config is None or (
                     config.method_route_advisor == "advisor"

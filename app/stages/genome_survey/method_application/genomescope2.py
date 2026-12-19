@@ -25,7 +25,9 @@ from app.execution.method_runner import build_frozen_attempt
 from app.schemas.artifacts import (
     GENOME_SURVEY_KMER_DB,
     GENOME_SURVEY_KMER_HIST,
+    GENOME_SURVEY_MODEL_PARAMETERS,
     GENOME_SURVEY_MODEL_SUMMARY,
+    ArtifactMeta,
     ArtifactRefJson,
 )
 from app.schemas.execution import ArtifactInputDependency
@@ -37,6 +39,7 @@ from app.stages.genome_survey.method_application.support import (
     survey_output,
     update_survey_output,
 )
+from app.storage.artifacts import publish_or_recover_work_artifact
 from app.workflow import is_terminal_failure
 
 METHOD_NAME = "genome_survey.model.genomescope2"
@@ -205,6 +208,33 @@ def collect_genomescope2_artifacts(state: TopLevelState) -> StateUpdate:
         attempt,
         {str(Path(output["genomescope2_summary_path"])): GENOME_SURVEY_MODEL_SUMMARY},
     )
+    # Some installations only emit summary.txt. Preserve the NLS parameter table
+    # when present without requiring a second fit or changing the tool command.
+    extra: dict[str, object] = {}
+    metadata = {"attempt_id": attempt.attempt_id}
+    try:
+        model = publish_or_recover_work_artifact(
+            absolute_data_dir(state),
+            attempt.session_id,
+            Path(attempt.expected_outputs[0]).with_name("model.txt"),
+            stage="genome_survey",
+            method_name=METHOD_NAME,
+            artifact_type=GENOME_SURVEY_MODEL_PARAMETERS,
+            metadata=metadata,
+        )
+    except FileNotFoundError:
+        pass
+    else:
+        extra["genomescope2_model_ref"] = model.ref.model_dump(mode="json")
+        artifacts.append(
+            ArtifactMeta.from_file(
+                model.path,
+                stage="genome_survey",
+                method_name=METHOD_NAME,
+                artifact_type=GENOME_SURVEY_MODEL_PARAMETERS,
+                metadata=metadata,
+            )
+        )
     record_attempt_success(state, attempt, artifacts)
     summary_ref = str(artifacts[0].file_path)
 
@@ -221,6 +251,7 @@ def collect_genomescope2_artifacts(state: TopLevelState) -> StateUpdate:
         state,
         {
             "status": COLLECTED_STATUS,
+            **extra,
             "genomescope2_summary_path": summary_ref,
             "genomescope2_summary_ref": summary_ref,
             "artifact_refs": [

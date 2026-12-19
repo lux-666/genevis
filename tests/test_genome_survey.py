@@ -36,8 +36,8 @@ from app.stages.genome_survey.method_application.genomescope2 import (
     freeze_genomescope2_attempt,
 )
 from app.stages.genome_survey.method_application.jellyfish import build_jellyfish_graph
-from app.stages.genome_survey.nodes import _parse_genomescope_summary
 from app.stages.genome_survey.routing import route_after_jellyfish
+from app.stages.genome_survey.summary import parse_genomescope_summary
 from app.storage.artifacts import (
     artifact_ref_for_path,
     publish_artifact_record,
@@ -597,12 +597,14 @@ class GenomeSurveyStageTests(unittest.TestCase):
                         "asset_type": "clean_short_dna_reads",
                         "path": str(short_r1),
                         "platform": "illumina",
+                        "metadata": {"individual_id": "same", "sample_role": "target"},
                     },
                     {
                         "asset_id": "s1:clean_short_dna_reads:short_R2.fq",
                         "asset_type": "clean_short_dna_reads",
                         "path": str(short_r2),
                         "platform": "illumina",
+                        "metadata": {"individual_id": "same", "sample_role": "target"},
                     },
                 ],
             )
@@ -865,7 +867,8 @@ class GenomeSurveyStageTests(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            estimates, notes = _parse_genomescope_summary(summary)
+            parsed = parse_genomescope_summary(summary)
+            estimates, notes = parsed.estimates, parsed.notes
 
             self.assertEqual(estimates["genome_size"], 12345)
             self.assertEqual(estimates["heterozygosity"], 0.001)
@@ -882,10 +885,16 @@ class GenomeSurveyStageTests(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            estimates, notes = _parse_genomescope_summary(summary)
+            parsed = parse_genomescope_summary(summary)
+            estimates, notes = parsed.estimates, parsed.notes
 
-            self.assertEqual(estimates["genome_size"], 108518)
-            self.assertEqual(estimates["repeat_fraction"], 88419 / 108518)
+            self.assertIsNone(estimates["genome_size"])
+            self.assertEqual(
+                parsed.intervals["genome_size"],
+                {"lower": 108518, "upper": 113750, "unit": "bp"},
+            )
+            self.assertIsNone(estimates["repeat_fraction"])
+            self.assertEqual(parsed.intervals["repeat_length"]["upper"], 92682)
             self.assertEqual(notes, [])
 
     def test_parse_real_genomescope2_percent_summary(self):
@@ -899,11 +908,20 @@ class GenomeSurveyStageTests(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            estimates, notes = _parse_genomescope_summary(summary)
+            parsed = parse_genomescope_summary(summary)
+            estimates, notes = parsed.estimates, parsed.notes
 
-            self.assertEqual(estimates["genome_size"], 108518)
-            self.assertAlmostEqual(estimates["heterozygosity"], 0.00471783)
-            self.assertEqual(estimates["repeat_fraction"], 88419 / 108518)
+            self.assertIsNone(estimates["genome_size"])
+            self.assertEqual(
+                parsed.intervals["genome_size"],
+                {"lower": 108518, "upper": 113750, "unit": "bp"},
+            )
+            self.assertIsNone(estimates["heterozygosity"])
+            self.assertAlmostEqual(
+                parsed.intervals["heterozygosity"]["lower"], 0.00471783
+            )
+            self.assertIsNone(estimates["repeat_fraction"])
+            self.assertEqual(parsed.intervals["repeat_length"]["upper"], 92682)
             self.assertEqual(notes, [])
 
     def test_parse_current_genomescope2_heterozygous_label(self):
@@ -915,7 +933,8 @@ class GenomeSurveyStageTests(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            estimates, notes = _parse_genomescope_summary(summary)
+            parsed = parse_genomescope_summary(summary)
+            estimates, notes = parsed.estimates, parsed.notes
 
             self.assertEqual(estimates["heterozygosity"], 0.0009)
             self.assertEqual(notes, [])

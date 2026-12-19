@@ -15,7 +15,7 @@ from app.domains.assembly.selection import (
     RecommendedAssemblyRoute,
     SelectedAssemblyRoute,
 )
-from app.schemas.artifacts import ArtifactRefJson
+from app.schemas.artifacts import ArtifactRefJson, InputProfileSource
 from app.schemas.state import StateUpdate, TopLevelState
 from app.stages.base import (
     update_validated_stage_output,
@@ -68,14 +68,7 @@ class AssemblyInputProfileCursor(TypedDict, total=False):
     read_type: str
     recommendation_reasoning: str
     uncertainty_notes: list[str]
-    profile_source: Literal[
-        "manifest",
-        "run_config",
-        "run_config_explicit",
-        "llm_inferred",
-        "human_confirmed",
-        "policy_timeout",
-    ]
+    profile_source: InputProfileSource
     notes: list[str]
     metadata: JsonObject
 

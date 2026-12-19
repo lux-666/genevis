@@ -33,6 +33,7 @@
   },
 
   "genome_survey": {
+    "expert_review": false,
     "survey_parameters": {
       "kmer_size": 21,
       "hash_size": "1G",

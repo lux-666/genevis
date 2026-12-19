@@ -43,6 +43,11 @@ def resolve_genome_size(state: Mapping[str, Any]) -> ResolvedGenomeSize | None:
         return explicit
 
     survey = _mapping((state.get("stage_outputs") or {}).get("genome_survey"))
+    if (
+        _mapping(survey.get("survey_assessment")).get("validation", "usable")
+        != "usable"
+    ):
+        return None
     if survey.get("genome_size_source") == "survey":
         return _resolved(
             survey.get("genome_size_prior"), "survey", "genome_survey.genome_size_prior"

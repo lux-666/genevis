@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from app.control.workflow_plan import current_workflow_step_id
+from app.domains.read_inputs import depth_mapping_preset
 from app.execution.env_dispatch import resolve_method_env
 from app.execution.evidence import load_execution_evidence
 from app.execution.input_integrity import (
@@ -33,7 +34,6 @@ from app.schemas.state import ActiveInterrupt, StateUpdate, TopLevelState
 from app.stages.assembly_dedup.nodes import (
     ASSEMBLY_DEDUP_METHOD,
     _dedup_source_candidate,
-    _minimap2_preset,
     read_depth_members,
 )
 from app.stages.assembly_dedup.state import assembly_dedup_output as output
@@ -324,7 +324,7 @@ def execution_capabilities(state: TopLevelState) -> dict[str, Any]:
     presets = []
     try:
         members = read_depth_members(state, output(state))
-        presets = [_minimap2_preset(member.platform) for member in members]
+        presets = [depth_mapping_preset(member.platform) for member in members]
     except (OSError, TypeError, ValueError) as exc:
         reason = str(exc)
     return {

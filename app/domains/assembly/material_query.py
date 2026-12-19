@@ -81,6 +81,7 @@ def build_material_query(
                     unit=q.unit,
                     object_id="sample",
                     basis=q.origin.kind,
+                    origin="derived" if q.origin.kind == "derived" else "reported",
                 )
             )
     platforms: set[str] = set()

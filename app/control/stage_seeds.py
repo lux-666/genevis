@@ -68,6 +68,12 @@ def stage_seeds_from_run_config(
             else 2
         )
         seeds["genome_survey"] = {"survey_parameters": survey_parameters}
+        if run_config.survey_expert_enabled():
+            seeds["genome_survey"]["expert_review"] = True
+            seeds["genome_survey"]["size_evidence"] = [
+                item.model_dump(mode="json")
+                for item in run_config.genome_survey.size_evidence
+            ]
 
     if "assembly" in requested and run_config.assembly:
         assembly_seed: dict[str, Any] = {}
