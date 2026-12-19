@@ -21,6 +21,7 @@ from unittest.mock import patch
 
 from app.execution.evidence import load_frozen_attempt
 from app.integrity import sha256_file
+from app.reports.trace_writer import build_session_trace, render_trace_markdown
 from app.review.persistence import load_review_request
 from app.schemas.artifacts import (
     ASSEMBLY_CANDIDATE_BUNDLE,
@@ -1042,6 +1043,7 @@ class AssemblyReviewStageTests(unittest.TestCase):
                 "printf 'C:95.0%%[S:93.0%%,D:2.0%%],"
                 "F:3.0%%,M:2.0%%,n:100\n"
                 "95\tComplete BUSCOs (C)\n"
+                "# WARNING 16 of 95 Complete BUSCOs contain internal stop codons\n"
                 "93\tComplete and single-copy BUSCOs (S)\n"
                 "2\tComplete and duplicated BUSCOs (D)\n"
                 "3\tFragmented BUSCOs (F)\n"
@@ -1545,6 +1547,11 @@ class AssemblyReviewStageTests(unittest.TestCase):
             )
             self.assertIn("95.0", report_text)
             self.assertNotIn("fake busco stdout", report_text)
+            self.assertIn("16/95", report_text)
+            [quality] = report_data["quality_observations"]
+            self.assertEqual(quality["quality_status"], "warning")
+            self.assertEqual(quality["execution_status"], "success")
+            self.assertEqual(quality["warnings"][0]["numerator"], 16)
 
             summary_ref = busco_signal["metadata"].get("busco_summary_ref")
             self.assertTrue(summary_ref)
@@ -1553,6 +1560,14 @@ class AssemblyReviewStageTests(unittest.TestCase):
                 summary_payload["lineage"]["lineage_source"], "operator_offline_cache"
             )
             self.assertIn(str(summary_ref), busco_signal["metric_refs"])
+            self.assertEqual(summary_payload["quality"], quality)
+            trace = build_session_trace(result["data_dir"], result["session_id"])
+            self.assertEqual(trace["quality_observations"], [quality])
+            self.assertIn("16/95", render_trace_markdown(trace))
+            [branch] = trace["assembly_attribution"]["branches"]
+            [review] = branch["reviews"]
+            self.assertIn("busco", review["signals"]["available"])
+            self.assertIsNone(branch["is_final_delivery"])
 
             artifact_events = [
                 json.loads(line)

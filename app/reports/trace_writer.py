@@ -8,9 +8,12 @@ from typing import Any
 
 from app.control.inspection import inspect_session
 from app.control.workflow_plan import workflow_steps_from_run_config
+from app.domains.assembly.attribution import attribution_markdown, branch_evidence
+from app.domains.assembly.quality import quality_markdown
 from app.reports._projection import atomic_write_text, source_watermark
 from app.reports.review_report import _pending_review_requests
 from app.review.records import counts_by_origin
+from app.schemas.artifacts import ASSEMBLY_REVIEW_PACKET
 from app.storage.artifacts import read_artifact_records
 from app.storage.frozen_inputs import validate_frozen_inputs
 from app.storage.ledger import (
@@ -146,6 +149,19 @@ def build_session_trace(data_dir: str | Path, session_id: str) -> dict[str, Any]
         "route": route,
         "stage_path_observed": observed_path,
         "stages": stages,
+        "assembly_attribution": branch_evidence(
+            artifacts,
+            [
+                {**item, "review_step_id": artifact.get("workflow_step_id")}
+                for artifact in artifacts
+                if artifact["artifact_type"] == ASSEMBLY_REVIEW_PACKET
+                for item in artifact.get("provenance", {}).get("review_coverage", [])
+            ],
+            delivery=summary.get("final_assembly"),
+        ),
+        "quality_observations": [
+            item for stage in stages for item in stage.get("quality_observations", [])
+        ],
         "decisions": [_decision_record(decision) for decision in decisions],
         "decisions_by_origin": counts_by_origin(decisions),
         "pending_review_requests": _pending_review_requests(review_occurrences),
@@ -362,6 +378,13 @@ def _build_stage_records(
     blocked_step_id = _blocked_workflow_step_id(summary, events)
     failed_step_id = _failed_workflow_step_id(events, summary)
 
+    quality_by_step: dict[str, list[dict[str, Any]]] = {}
+    for artifact in artifacts:
+        quality = artifact.get("provenance", {}).get("quality")
+        if isinstance(quality, dict) and quality.get("stage") == artifact["stage"]:
+            quality_by_step.setdefault(artifact.get("workflow_step_id", ""), []).append(
+                quality
+            )
     records: list[dict[str, Any]] = []
     for step in steps:
         step_id = step["step_id"]
@@ -389,6 +412,8 @@ def _build_stage_records(
             "artifact_refs": _stage_artifacts_for_trace(stage_artifacts),
             "timing": _stage_timing(methods, reviews, lifecycle),
         }
+        if step_id in quality_by_step:
+            record["quality_observations"] = quality_by_step[step_id]
         if candidate_methods:
             record["candidate_methods"] = candidate_methods
         if reviews:
@@ -1175,6 +1200,8 @@ def render_trace_markdown(trace: dict[str, Any]) -> str:
     )
     lines.append("")
 
+    lines.extend(quality_markdown(trace.get("quality_observations", [])))
+    lines.extend(attribution_markdown(trace.get("assembly_attribution", {})))
     stage_terminal_integrity = trace.get("stage_terminal_integrity") or []
     if stage_terminal_integrity:
         lines.append("## Stage Terminal Integrity Warning")

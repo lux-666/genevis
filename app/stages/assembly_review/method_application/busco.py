@@ -11,6 +11,7 @@ from typing import Any
 from langgraph.graph.state import CompiledStateGraph
 
 from app.control.workflow_plan import current_workflow_step_id
+from app.domains.assembly.quality import tool_quality
 from app.execution.attempt_owners import DIRECT_ATTEMPTS_KEY
 from app.execution.database_resolution import (
     DatabaseResolutionError,
@@ -18,6 +19,7 @@ from app.execution.database_resolution import (
 )
 from app.execution.dependency_snapshot import load_frozen_dependency_resolver
 from app.execution.env_dispatch import resolve_method_env
+from app.execution.evidence import execution_log_paths
 from app.execution.input_integrity import (
     artifact_input_dependency,
     directory_input_dependency,
@@ -301,7 +303,7 @@ def collect_busco_artifacts(state: TopLevelState) -> StateUpdate:
                 "attempt_id": attempt.attempt_id,
                 "candidate_id": candidate_id,
             }
-            short_summary = publish_or_recover_work_artifact(
+            published_summary = publish_or_recover_work_artifact(
                 data_dir,
                 session_id,
                 Path(attempt.metadata["short_summary_ref"]),
@@ -309,7 +311,8 @@ def collect_busco_artifacts(state: TopLevelState) -> StateUpdate:
                 method_name=BUSCO_METHOD,
                 artifact_type=ASSEMBLY_REVIEW_BUSCO_SHORT_SUMMARY,
                 metadata=artifact_metadata,
-            ).path
+            )
+            short_summary = published_summary.path
             artifacts.append(
                 ArtifactMeta.from_file(
                     short_summary,
@@ -321,6 +324,20 @@ def collect_busco_artifacts(state: TopLevelState) -> StateUpdate:
             )
             metric_refs.append(str(short_summary))
             metrics = parse_busco_short_summary(short_summary)
+            stdout, stderr = execution_log_paths(state, result)
+            quality = tool_quality(
+                "busco",
+                {
+                    published_summary.ref.path_ref: short_summary,
+                    result.stdout_ref.path_ref: stdout,
+                    result.stderr_ref.path_ref: stderr,
+                },
+                candidate_id=candidate_id,
+                attempt_id=attempt.attempt_id,
+                complete_buscos=metrics["complete_buscos"],
+            )
+            metadata["quality"] = quality
+            summary_metadata = {**artifact_metadata, "provenance": {"quality": quality}}
             summary_source = Path(attempt.working_dir) / "busco_summary.json"
             summary_source.write_text(
                 json.dumps(
@@ -335,6 +352,7 @@ def collect_busco_artifacts(state: TopLevelState) -> StateUpdate:
                         "short_summary_ref": str(short_summary),
                         "lineage": busco_provenance(attempt),
                         "metrics": metrics,
+                        "quality": quality,
                         "notes": ["quality_metrics_are_advisory"],
                     },
                     ensure_ascii=False,
@@ -349,7 +367,7 @@ def collect_busco_artifacts(state: TopLevelState) -> StateUpdate:
                 stage="assembly_review",
                 method_name=BUSCO_METHOD,
                 artifact_type=ASSEMBLY_REVIEW_BUSCO_SUMMARY,
-                metadata=artifact_metadata,
+                metadata=summary_metadata,
             ).path
             artifacts.append(
                 ArtifactMeta.from_file(
@@ -357,7 +375,7 @@ def collect_busco_artifacts(state: TopLevelState) -> StateUpdate:
                     stage="assembly_review",
                     method_name=BUSCO_METHOD,
                     artifact_type=ASSEMBLY_REVIEW_BUSCO_SUMMARY,
-                    metadata=artifact_metadata,
+                    metadata=summary_metadata,
                 )
             )
             metric_refs.append(str(summary_path))
@@ -387,7 +405,22 @@ def collect_busco_artifacts(state: TopLevelState) -> StateUpdate:
                 metadata=metadata,
             )
         else:
-            metadata.update({"return_code": result.return_code, "error": result.error})
+            metadata.update(
+                {
+                    "return_code": result.return_code,
+                    "error": result.error,
+                    "quality": {
+                        "stage": "assembly_review",
+                        "candidate_id": candidate_id,
+                        "attempt_id": attempt.attempt_id,
+                        "tool": "busco",
+                        "execution_status": "failed",
+                        "quality_status": "unknown",
+                        "warnings": [],
+                        "inspected_refs": [],
+                    },
+                }
+            )
             signals = update_signal(
                 signals,
                 signal_name="busco",

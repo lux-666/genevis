@@ -17,8 +17,10 @@ from app.control.workflow_plan import (
     current_workflow_step_id,
     fail_workflow_step,
 )
+from app.domains.assembly.quality import tool_quality
 from app.domains.read_inputs import depth_mapping_preset as _minimap2_preset
 from app.execution.env_dispatch import resolve_method_env
+from app.execution.evidence import execution_log_paths
 from app.execution.input_integrity import (
     artifact_input_dependency,
     asset_input_dependencies,
@@ -54,7 +56,7 @@ from app.stages.base import (
 from app.stages.read_resolution import RuntimeReadMember, resolve_long_read_members
 from app.stages.resource_resolution import resolve_stage_resource, update_resource_ref
 from app.stages.resource_specs import ASSEMBLY_CANDIDATES_SPEC
-from app.stages.sequences import validate_assembly_fasta
+from app.stages.sequence_changes import sequence_changes, sequence_inventory
 from app.storage.artifacts import (
     publish_artifact_record,
     record_registered_artifacts,
@@ -725,10 +727,32 @@ def _collect_purge_dups_result(
     if not output_assembly_ref.is_file() or output_assembly_ref.stat().st_size <= 0:
         raise DataLayoutError("purge_dups primary assembly output is missing or empty")
     try:
-        validate_assembly_fasta(output_assembly_ref)
+        after = sequence_inventory(output_assembly_ref)
     except ValueError as exc:
         raise DataLayoutError(f"invalid purge_dups FASTA: {exc}") from exc
 
+    candidate_id = f"{source_candidate.bundle.candidate_id}:{ASSEMBLY_DEDUP_METHOD}"
+    attempt_index = dedup_out.get("current_attempt", 0)
+    if dedup_out.get("recommendation_mode") == "advisor":
+        candidate_id += f":{attempt_index}"
+    provenance: dict[str, Any] = {}
+    try:
+        before = sequence_inventory(source_candidate.primary_output_path)
+        provenance["sequence_changes"] = sequence_changes(before, after)
+    except (OSError, ValueError):
+        provenance["sequence_changes"] = {"status": "unavailable"}
+    if dedup_out.get("cutoffs_strategy") == "calcuts_auto":
+        evidence = execution.evidence
+        stdout, stderr = execution_log_paths(state, evidence)
+        provenance["quality"] = tool_quality(
+            "calcuts",
+            {
+                evidence.stderr_ref.path_ref: stderr,
+                evidence.stdout_ref.path_ref: stdout,
+            },
+            candidate_id=candidate_id,
+            attempt_id=attempt.attempt_id,
+        )
     artifacts: list[ArtifactMeta] = []
     artifacts.append(
         ArtifactMeta.from_file(
@@ -737,7 +761,9 @@ def _collect_purge_dups_result(
             method_name=ASSEMBLY_DEDUP_METHOD,
             artifact_type=ASSEMBLY_DRAFT_ASSEMBLY,
             metadata={
-                "candidate_id": dedup_out.get("candidate_id"),
+                "candidate_id": candidate_id,
+                "attempt_id": attempt.attempt_id,
+                "provenance": provenance,
                 "dependency_refs": [
                     source_candidate.primary_output_ref.model_dump(mode="json")
                 ],
@@ -785,10 +811,6 @@ def _collect_purge_dups_result(
         for artifact, ref in zip(artifacts, output_artifact_refs, strict=True)
     }
     primary_output = artifact_ref_by_path[output_assembly_ref.resolve(strict=False)]
-    candidate_id = f"{source_candidate.bundle.candidate_id}:{ASSEMBLY_DEDUP_METHOD}"
-    attempt_index = dedup_out.get("current_attempt", 0)
-    if dedup_out.get("recommendation_mode") == "advisor":
-        candidate_id += f":{attempt_index}"
     planned_candidate = AssemblyCandidateBundle(
         session_id=session_id,
         candidate_id=candidate_id,

@@ -20,6 +20,7 @@ from app.control.workflow_plan import current_workflow_step
 from app.execution.method_outcomes import MethodOutcome
 from app.schemas.artifacts import (
     ASSEMBLY_REVIEW_EVAL_BUNDLE,
+    ASSEMBLY_REVIEW_PACKET,
     ArtifactMeta,
     ArtifactRef,
     AssemblyEvalBundle,
@@ -380,6 +381,9 @@ def write_json_artifact(
         stage="assembly_review",
         method_name=ASSEMBLY_REVIEW_CONTRACT_METHOD,
         artifact_type=artifact_type,
+        metadata={"provenance": {"review_coverage": payload["review_coverage"]}}
+        if artifact_type == ASSEMBLY_REVIEW_PACKET and "review_coverage" in payload
+        else {},
     )
     try:
         published = publish_artifact_record(

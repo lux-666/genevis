@@ -286,6 +286,22 @@ BUSCO 重复、大小膨胀、异常深度、证据缺失/不一致等信号保�
 
 Review 的 Assembly 参数质量诊断要求冻结评审目标由 Assembly 直接交付，且具备该次运行的参数尝试及可用评估指标。Dedup、Hi-C 和其他阶段产物仍走正常评审。诊断按字段名确定 BUSCO 单位：`busco_complete_percent`、`busco_duplicate_percent` 为百分数，`busco_complete_ratio`、`busco_duplicate_ratio` 为比例。原生 `complete_percent`、`duplicated_percent` 投影到显式百分数字段。较早的无后缀 `busco_complete`、`busco_duplicate` 也按原生百分数解释，不按数值大小猜单位；同时存在时依次采用显式百分数、显式比例、无后缀字段。诊断仅写当前 Review，不改写原始指标、Assembly 尝试或候选序列。
 
+### 质量警告与交付归因
+
+`quality_observations` 单独记录工具状态与质量观察。`calcuts` 的阈值复查提示、BUSCO 内部终止密码子警告可以同时具有 `execution_status = success` 和 `quality_status = warning`。保留候选、尝试、原文及运行内来源路径。BUSCO 显式计数优先，已知分子且原文省略分母时使用完整标记数。无法提取的计数留空。`no_known_warning` 只表示在已检查的文本中未匹配已知提示，`unknown` 表示证据不足。两类观察都不更改现有审批、失败和重试规则。
+
+Review 评审包与 `reports/assembly_review.md` 展示当次评审的候选。`reports/session_summary.json` 与同名 Markdown 从已登记证据重建各步骤的质量观察与分支信息。`assembly_attribution` 按主输出产物身份关联评审，区分未关联评审、缺测、失败与可用信号。仅在会话完成且交付经校验后标记最终产物。多次尝试可能产生未被采纳的候选。
+
+去重阶段按 FASTA 完整序列的大写内容和拷贝数比较前后记录，保留增删总数、碱基数及每侧最长的十组示例。重命名和换行不算变化。内容修改、拆分和反向互补可能显示为一删一增。同内容的多个拷贝只能定位至来源 ID 集合。缺少证据时不推断某个参数的因果作用。
+
+已有两个完整的本地运行目录时，可离线读取索引、Ledger 和已交付 FASTA，比较主组装与后处理，不重跑工具或调用模型。
+
+```bash
+python -m app.reports.assembly_comparison data/runs/baseline data/runs/advisor > comparison.json
+```
+
+`primary` 与 `final` 记录右组减左组的差异。`left.postprocessing` 和 `right.postprocessing` 分别列出交付链上的逐步增删。`postprocessing_delta_bp` 是最终长度差减去主组装长度差。`different_retention` 列出两份主组装中拷贝数相同、最终保留数不同且没有新增拷贝的相同序列。无法唯一追溯主组装时，相关比较为 `null`。交付未经校验时拒绝比较。旧运行没有记录的参数审计、质量观察和评审覆盖不会自动补写，空记录不代表没有警告。该比较不计算综合排名，也不假定两组输入、模型和外部案例相同。
+
 ## 7. Hi-C Scaffolding
 
 目的：生成并评审染色体级 AutoHiC 组装。

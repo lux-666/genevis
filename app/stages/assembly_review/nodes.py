@@ -30,6 +30,7 @@ from app.control.workflow_plan import (
     fail_workflow_step,
     workflow_step_by_id,
 )
+from app.domains.assembly.attribution import branch_evidence
 from app.integrity import SHA256_PATTERN
 from app.review.application import (
     ForegroundReviewMetadataV1,
@@ -115,6 +116,7 @@ from app.storage.artifacts import (
     PublishedArtifact,
     artifact_ref_for_path,
     publish_artifact_record,
+    read_artifact_index_view,
     recover_published_artifact,
     resolve_artifact_ref,
 )
@@ -1602,6 +1604,7 @@ def generate_candidate_comparison(state: TopLevelState) -> StateUpdate:
         comparison_candidates.append(entry)
 
     comparison_payload = {
+        **_review_observations(state, candidates, signals),
         "session_id": state["session_id"],
         "candidates": comparison_candidates,
         "polishing_comparison": _polish_review_evidence(state, candidates),
@@ -1689,6 +1692,48 @@ def _ensure_assembly_review_reports(
     return updated, report_refs, comparison_context
 
 
+def _review_observations(
+    state: TopLevelState,
+    candidates: list[AssemblyCandidateCursor],
+    signals: list[AssemblyEvalSignalCursor],
+) -> dict[str, Any]:
+    index = read_artifact_index_view(absolute_data_dir(state), state["session_id"])
+    # Joining optional producer metadata is separate from the candidate validation
+    # in _candidate_report_row. Never infer a branch from a display path or name.
+    records = [
+        index.record_for_ref(c["primary_output_ref"])
+        for c in candidates
+        if c["primary_output_ref"]["artifact_id"] in index.by_id
+    ]
+    observations = [
+        quality
+        for record in records
+        if (quality := record.get("provenance", {}).get("quality"))
+    ]
+    coverage = [
+        {
+            "candidate_id": c["candidate_id"],
+            "artifact_id": c["primary_output_ref"]["artifact_id"],
+            "signals": _signal_status_buckets(
+                [
+                    signal
+                    for signal in signals
+                    if signal.get("candidate_id") == c["candidate_id"]
+                ]
+            ),
+        }
+        for c in candidates
+    ]
+    for signal in signals:
+        if isinstance(quality := signal.get("metadata", {}).get("quality"), dict):
+            observations.append(quality)
+    return {
+        "quality_observations": observations,
+        "review_coverage": coverage,
+        "assembly_attribution": branch_evidence(records, coverage),
+    }
+
+
 def _assembly_review_report_payload(
     state: TopLevelState,
     ar_out: AssemblyReviewCursor,
@@ -1702,6 +1747,7 @@ def _assembly_review_report_payload(
     review_plan = ar_out.get("review_plan") or {}
     return {
         "artifact_type": ASSEMBLY_REVIEW_PACKET,
+        **_review_observations(state, candidates, signals),
         "session_id": state["session_id"],
         "stage": "assembly_review",
         "report_kind": report_kind,
