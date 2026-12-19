@@ -57,7 +57,7 @@ flowchart LR
 | 问题 | 入口 | 按需继续 |
 |---|---|---|
 | 整个系统是什么？ | [`topics/system-map.md`](topics/system-map.md) | 该页链接的运行时、数据与阶段契约 |
-| 从目录和目标到执行，哪些决定需要用户确认？ | [同机 Coding Agent 与 Skill](topics/system-map.md#local-cli-agents) | [只读规划与授权（规划中）](topics/tui-and-planning.md#readonly-plan)、[机器响应契约](reference/data-contract.md#cli-plan-response)、[独立黑盒验收](reference/conformance.md#agent-black-box) |
+| 从目录和目标到执行，哪些决定需要用户确认？ | [同机 Coding Agent 与 Skill](topics/system-map.md#local-cli-agents) | [只读规划与授权](topics/tui-and-planning.md#readonly-plan)、[机器响应契约](reference/data-contract.md#cli-plan-response)、[独立黑盒验收](reference/conformance.md#agent-black-box) |
 | 结构化文件或 TUI 请求如何成为一次运行？ | [`topics/tui-and-planning.md`](topics/tui-and-planning.md) | [`topics/runtime-orchestration.md`](topics/runtime-orchestration.md)、冻结数据契约 |
 | 父图如何路由？ | [`topics/runtime-orchestration.md`](topics/runtime-orchestration.md) | 阶段契约与评审/恢复 |
 | 命令如何冻结、执行和收集？ | [`topics/execution.md`](topics/execution.md) | 执行生命周期与执行证据 |

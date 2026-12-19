@@ -2,7 +2,7 @@
 
 # TUI 与规划
 
-> **状态：** TUI 采集与共享启动已实现。面向同机 Coding Agent 的只读规划接口尚在规划中。
+> **状态：** TUI 采集与共享启动已实现。同机 Coding Agent 可通过公开 CLI 只读规划，独立模型验收仍待完成。
 >
 > **阅读场景：** 修改对话输入采集、计划草稿、整次运行冻结或草稿恢复。
 >
@@ -46,15 +46,15 @@ intake -> planning -> ready_to_confirm -> frozen
 
 <a id="readonly-plan"></a>
 
-### 同机 Coding Agent 的只读规划（规划中）
+### 同机 Coding Agent 的只读规划
 
-拟定调用为 `gene-agent plan --manifest PATH --through assembly_dedup --json`。`--through` 使用注册的阶段名。manifest 沿用现有格式和相对路径规则，提供文件、材料角色、已确认的平台及样本事实。此时用户尚在决定阶段，无需先编写 RunConfig。初次规划材料同时支持两种起点时，返回需要澄清的选择；拟用可选的 `--start-from reads|assembly` 传回用户决定。该选择只指定本次规划的起点，保留其他材料作下游证据，例如已有 FASTA 去冗余时使用的长读段。Coding Agent 不单凭扩展名认定平台或组装来源。
+调用方式为 `gene-agent plan --manifest PATH --through assembly_dedup --json`。长读段起点的 `--through` 支持 `read_qc`、`genome_survey`、`assembly` 和 `assembly_dedup`，已有组装起点支持 `assembly_dedup`。manifest 沿用现有格式和相对路径规则，提供文件、材料角色、已确认的平台及样本事实。此时用户尚在决定阶段，无需先编写 RunConfig。初次规划材料同时支持两种起点时，返回需要澄清的选择；用可选的 `--start-from reads|assembly` 传回用户决定。该选择只指定本次规划的起点，保留其他材料作下游证据，例如已有 FASTA 去冗余时使用的长读段。Coding Agent 不单凭扩展名认定平台或组装来源。
 
 规划器复用阶段推荐、描述符与输入兼容规则，输出有序的生物学阶段及条件。Inventory 仍由正式运行隐式加入。对当前目标涉及的候选逐项给出注册、输入兼容、运行环境、选择状态。方法探测沿用 `app/execution/method_preflight.py` 和环境解析层的能力，按本次候选限定范围，在配置的 Conda 环境中用只读探针验证工具可调用及所需包可用。当前 bootstrap 的入口会遍历配置目录，不能直接拿全机结果充当单个候选的结论。未探测的环境明确标为未知，探针不处理样本。候选缺工具时仍展示其余兼容候选；必要阶段的所有可行候选都已证实不可用时返回阻塞及原因。
 
 #### 从计划到启动授权
 
-首次规划不要求 RunConfig。已有草稿时，拟允许 `plan` 同时接收 `--run-config PATH`，只读核对草稿与目标、主机配置是否相符。草稿超出指定终点或与已确认起点冲突时，列出差异供用户决定，不改写文件或重排阶段。[配置与执行核对](runtime-orchestration.md#public-entry-boundary)
+首次规划不要求 RunConfig。已有草稿时，`plan` 同时接收 `--run-config PATH`，只读核对草稿与目标、主机配置是否相符。草稿超出指定终点或与已确认起点冲突时，列出差异供用户决定，不改写文件或重排阶段。[配置与执行核对](runtime-orchestration.md#public-entry-boundary)
 
 Coding Agent 依据公开 CLI 和 Skill 随附的字段说明整理草稿。每个受支持的起点和终点都应列明必填事实、条件必填项、可省略值及其实际默认行为。为每一项影响实验设计的选择区分用户指示、已确认的材料事实、主机配置和待确认的建议。模板中的示例值只说明写法。
 

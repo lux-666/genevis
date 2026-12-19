@@ -43,9 +43,9 @@ Assembly Review 是可选且可重复的评估阶段，与阶段内的评审门�
 
 未指定终点时，`recommended_workflow_for_manifest` 按材料推荐默认主线：原始长读段使用 QC、Survey、Assembly、Dedup 和 Review；clean 长读段从 Assembly 开始并接 Dedup、Review；只有已有组装（可另带读段）时推荐 Review。原始长读段优先于已有组装，已有组装优先于 clean 长读段。仅有 Hi-C 或其他材料不自动推荐组装消费链；缺少组装不能由 Hi-C reads 补足。附带 Hi-C 或 HiFi 不会自动追加挂载或精修。
 
-以上优先级只用于默认推荐。规划中的[只读 CLI](../topics/tui-and-planning.md#readonly-plan)遇到多个可行起点时要求澄清。指定终点后不能追加默认后续阶段。TUI 的明确入口模式只影响[材料采集](../topics/tui-midstage-entry.md#accepted-entry-modes)。
+以上优先级只用于默认推荐。[只读 CLI](../topics/tui-and-planning.md#readonly-plan)遇到多个可行起点时要求澄清。指定终点后不能追加默认后续阶段。TUI 的明确入口模式只影响[材料采集](../topics/tui-midstage-entry.md#accepted-entry-modes)。
 
-完整基因组目标使用 `recommended_workflow_template("t2t")`，包含端粒处理后的校正和评估。规划中的 `plan --through t2t` 则在端粒处理阶段结束。完整模板如下。
+完整基因组目标使用 `recommended_workflow_template("t2t")`，包含端粒处理后的校正和评估。内部 `stages_through("t2t")` 在端粒处理阶段结束。公开 `plan --through t2t` 超出当前[支持范围](../topics/tui-and-planning.md#readonly-plan)，返回 `blocked` 和 `unsupported_route`。完整模板如下。
 
 ```text
 read_qc -> genome_survey -> assembly -> assembly_dedup -> assembly_review
@@ -158,7 +158,7 @@ gzip 输入的冻结脚本调用两个命令，因此所选机器方法映射必
 
 直方图只提取内部局部极大值，最多六个，避开两端和邻近重复峰。把分箱的 k-mer 总出现次数除以峰深，得到该峰代表单拷贝全深度时的粗略尺度。错误、截尾、混样、峰归属都会影响这个比值。它只用于提出假设。模型只能选择现有候选 ID 或弃权，不能直接提交大小。未解析拟合图，不能据此断定某个峰被归入错误。
 
-`survey_expert_review.json` 保存请求、模型调用信息及原始响应，恢复时校验并复用。查看 `genome_survey_result.json` 的 `metadata.expert_review` 获取判定、依据、证据缺口和候选。`questionable` 或 `insufficient` 将自动采信的测量转为需复核，`supported` 不能解除规则拦截。调用失败或响应无效时记录告警并沿用确定性检查。候选、解释文本均不进入执行参数。显式先验仍优先。
+Survey 结果发布前可能发生中断。仅凭最终结果无法判断模型是否已经返回，因此按步骤单独保存 `survey_expert_review.json`，记录请求、模型调用信息及原始响应。恢复沿用[公共响应回放](recommendation-policy.md#persisted-advisor-response-envelope)，校验通过后直接复用。查看 `genome_survey_result.json` 的 `metadata.expert_review` 获取判定、依据、证据缺口和候选。`questionable` 或 `insufficient` 将自动采信的测量转为需复核，`supported` 不能解除规则拦截。调用失败或响应无效时记录告警并沿用确定性检查。候选、解释文本均不进入执行参数。显式先验仍优先。
 
 ## 4. Assembly
 
@@ -288,9 +288,9 @@ Review 的 Assembly 参数质量诊断要求冻结评审目标由 Assembly 直�
 
 ### 质量警告与交付归因
 
-`quality_observations` 单独记录工具状态与质量观察。`calcuts` 的阈值复查提示、BUSCO 内部终止密码子警告可以同时具有 `execution_status = success` 和 `quality_status = warning`。保留候选、尝试、原文及运行内来源路径。BUSCO 显式计数优先，已知分子且原文省略分母时使用完整标记数。无法提取的计数留空。`no_known_warning` 只表示在已检查的文本中未匹配已知提示，`unknown` 表示证据不足。两类观察都不更改现有审批、失败和重试规则。
+`quality_observations` 只记录成功执行后的质量观察。执行失败沿用原有 `signals.failed` 和执行证据，不生成空的质量记录。`calcuts` 的阈值复查提示、BUSCO 内部终止密码子警告可以同时具有 `execution_status = success` 和 `quality_status = warning`。保留候选、尝试、原文及运行内来源路径。BUSCO 显式计数优先，已知分子且原文省略分母时使用完整标记数。无法提取的计数留空。`no_known_warning` 只表示在已检查的文本中未匹配已知提示，`unknown` 表示证据不足。两类观察都不更改现有审批、失败和重试规则。
 
-评审包使用已有的 `candidates[]`，每行的 `primary_output_ref` 与该候选的指标、信号状态和来源一起保存。按 `artifact_id` 关联产物索引，候选名称可能跨步骤重复。工具警告保留在生产阶段的产物来源中，`inspect --trace` 将其汇入 `reports/session_summary.json` 和 Markdown。评审包展示本次评估的信号告警。旧会话缺失证据时标为未知。
+评审包使用已有的 `candidates[]`，每行的 `primary_output_ref` 与该候选的指标、信号状态和来源一起保存。按 `artifact_id` 关联产物索引，候选名称可能跨步骤重复。工具警告保留在生产阶段的产物来源中，`inspect --trace` 按 `workflow_step_id` 将其投影到 `reports/session_summary.json` 的 `stages[].quality_observations` 和 Markdown 对应步骤。重复阶段的观察各自归属，顶层不重复存储。评审包展示本次评估的信号告警。旧会话缺失证据时标为未知。
 
 最终交付取自 `inspect --json` 的 `final_assembly`。按 `primary_output_ref` 和索引里的 `dependency_refs` 回查来源，缺少唯一来源时停止推断。阶段是否完成、候选是否被评审、结果是否采纳分别依据执行记录、评审包和交付记录。常规去重沿用原有 FASTA 校验。跨运行分析遵循[同机 Coding Agent 分工](../topics/system-map.md#local-cli-agents)。
 

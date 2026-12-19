@@ -88,6 +88,10 @@ T2T 的 deterministic_baseline 使用单轮 schema-3 策略请求与批准记录
         "plan_id": {"type": "string", "minLength": 1},
         "target_stage": {"type": "string", "minLength": 1},
         "error": false,
+        "draft": {
+          "type": ["object", "null"],
+          "properties": {"survey_expert_enabled": {"type": "boolean"}}
+        },
         "configuration": {
           "type": "object",
           "required": ["scope", "model", "model_source", "case_directory", "case_source"],

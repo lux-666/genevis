@@ -2,7 +2,7 @@
 
 # 系统全景
 
-> **状态：** 已实现同机 CLI、TUI 和 Skill。只读规划与扩展的配置核对能力规划中。
+> **状态：** 已实现同机 CLI、TUI 和 Skill。只读规划与配置核对可用，独立模型验收仍待完成。
 >
 > **阅读场景：** 初次了解架构，或判断一项改动应由哪个子系统负责。
 >
@@ -91,9 +91,13 @@ checkpoint 是恢复游标，不是工作流数据库。当前逻辑文件通过
 
 本轮只支持同机调用。生产方法以本地子进程执行，不引入远程控制或 MCP 服务。wheel 提供阶段、方法、校验和执行能力。主机提供工具、数据库和可选的外置案例库。Skill 只说明操作顺序、必填信息和决策边界。
 
-0.1.0a6 已支持从模板准备文件、校验、启动和查询。规划中的[只读规划与授权](tui-and-planning.md#readonly-plan)和[公开机器接口](runtime-orchestration.md#public-entry-boundary)按[独立黑盒验收](../reference/conformance.md#agent-black-box)验证。
+同机客户端通过匹配版本的 Skill 使用[只读规划与授权](tui-and-planning.md#readonly-plan)和[公开机器接口](runtime-orchestration.md#public-entry-boundary)，按[独立黑盒验收](../reference/conformance.md#agent-black-box)验证。
 
 项目负责生物学计算、可复用的结构化结果和供人快速查看的基础图。以 Assembly Review 为例，项目确定近缘比较对象、计算组装指标，并将比较数据和来源写入 `related_species_statistics_pack.json`。用户可以查看 N50 分布、BUSCO 比较等基础图，也可以直接取用统计结果，自行或交给 Coding Agent 重绘、做跨运行比较或进一步分析。[Assembly Review 交付契约](../reference/stage-contracts.md#6-assembly-review)
+
+**跨运行分析的边界**
+
+`inspect --json` 提供单次会话的状态、证据引用和已核验交付。需要报告时再用 `inspect --trace`。指标口径、两次运行的可比性及差异解释由用户或同机 Coding Agent 决定。这样日常执行无需为潜在对照重复扫描序列，评审与交付也只维护一套产物身份。[证据与限制](../reference/stage-contracts.md#质量警告与交付归因)
 
 <a id="navigate-by-edge"></a>
 

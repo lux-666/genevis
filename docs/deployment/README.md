@@ -11,7 +11,7 @@
 | 内容 | 分发位置 |
 |---|---|
 | 运行知识 | wheel 内的描述符、方法目录、Assembly 路线和方法指导 |
-| 操作知识 | 同版本 Skill ZIP，含精简速查和从 `docs/examples/` 打入的官方模板 |
+| 操作知识 | 同版本 Skill ZIP，含 `skills/gene-agent/` 的速查与草稿模板、`docs/examples/` 的环境配置示例 |
 | 论文案例 | 主机外置目录，通过 `assembly.case_source` 按运行选用 |
 | NCBI 快照、BUSCO lineage 和参考 FASTA | 主机或输入数据，按工作流安装和声明 |
 

@@ -2,7 +2,7 @@
 
 # 运行时编排
 
-> **状态：** 已实现共享启动、执行和恢复。只读规划及扩展的机器响应规划中。
+> **状态：** 已实现共享启动、执行和恢复。只读规划和配置核对由公开 CLI 提供。
 >
 > **阅读场景：** 追踪 CLI 分发、冻结会话启动、父图路由、阶段选择或终态行为。
 >
@@ -30,13 +30,13 @@
 | 启动或继续分析 | `run` 启动前调用内部 `preflight_run_readiness`，通过后冻结并执行。`tui` 提供可选的交互采集和确认。`rerun-assembly` 可用已完成的 Read QC 结果启动新运行。`review` 和 `resume` 按已有门禁处理决策。 |
 | 查询状态、证据和产物 | `inspect --json` 是已有的机器读取入口。日志使用执行证据中的引用，存储核验使用 `storage-audit`。[执行证据](../reference/execution-evidence.md) |
 
-### 公开机器接口（规划中）
+### 公开机器接口
 
 | 用户要核对的事实 | 公开接口的责任 |
 |---|---|
 | 目录中的材料能否达到目标 | Coding Agent 根据已确认的材料整理 manifest。[只读 `plan`](tui-and-planning.md#readonly-plan) 返回有序阶段、候选方法、待决事项与阻塞原因。 |
 | 配置将如何生效 | `validate` 摘要显示草稿中的输入、阶段、策略、执行与审批设置，标明显式值与省略项。`plan` 接收草稿时复用启动解析逻辑，说明模型与[案例来源](../reference/casepack.md#case-source-precedence)。 |
-| 运行中实际发生了什么 | `inspect --json` 从持久记录汇总实际策略、模型调用、进入请求的案例数、审批、采纳产物及来源，返回证据引用。旧记录缺少证据时标为未知。 |
+| 运行中实际发生了什么 | `inspect --json` 从持久记录汇总冻结策略、Assembly 顾问请求、进入请求的案例数、审批和采纳产物。Survey 复核结论从返回的[结果引用](../reference/data-contract.md#cli-plan-response)读取。旧记录缺少证据时标为未知。 |
 
 CLI 帮助应说明必需输入、返回内容、退出码、交互条件、副作用和示例。机器响应沿用[公共接口契约](../reference/data-contract.md#cli-plan-response)。Skill 只调用公开接口，不依赖内部模块。规划与校验均不创建会话，不代替[启动预检](../reference/execution-lifecycle.md#whole-run-readiness-boundary)。本轮不另设 `preflight` 命令，也不在 `validate` 中增加主机探测模式。
 

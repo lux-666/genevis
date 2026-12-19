@@ -142,7 +142,9 @@ def test_plan_exact_scope_and_questions(cli):
     assert len(p["inputs"]) == 2 and [s["stage"] for s in p["stages"]] == [
         "assembly_dedup"
     ]
-    assert cli(through="t2t")["status"] == "blocked"
+    unsupported = cli(through="t2t")
+    assert unsupported["status"] == "blocked" and not unsupported["stages"]
+    assert unsupported["blockers"][0]["code"] == "unsupported_route"
     assert cli("--manifest", "missing")["error"]["code"] == "invalid_manifest"
     assert cli("--start-from", "other")["error"]["code"] == "invalid_arguments"
 
