@@ -51,7 +51,6 @@ def branch_evidence(
                 ],
                 "reviews": [item for item in reviews if item["artifact_id"] == key],
                 "is_final_delivery": key == final["artifact_id"] if final else None,
-                "sequence_changes": provenance.get("sequence_changes"),
                 "parameter_audit": provenance.get("parameter_audit"),
             }
         )
@@ -87,27 +86,6 @@ def attribution_markdown(attribution: dict[str, Any]) -> list[str]:
             ]
             detail = ", ".join(statuses) or "no metrics recorded"
             lines.append(f"  - {review['candidate_id']} — {detail}")
-        if changes := branch.get("sequence_changes"):
-            if "delta_bp" not in changes:
-                lines.append("  - Sequence comparison unavailable.")
-            else:
-                lines.append(
-                    f"  - {changes['before_bp']:,} → {changes['after_bp']:,} bp "
-                    f"({changes['delta_bp']:+,} bp). Exact content and copy counts."
-                )
-                for action in ("removed", "added"):
-                    group = changes[action]
-                    lines.append(
-                        f"  - {action} — {group['count']:,} records / "
-                        f"{group['bases_bp']:,} bp"
-                    )
-                    for item in group["sequences"]:
-                        lines.append(
-                            f"    - {', '.join(item['source_ids'])} — "
-                            f"{item['length_bp']:,} bp × {item['copies']}"
-                        )
-                    if group["truncated"]:
-                        lines.append("    - Only the largest examples are shown.")
         if audit := branch.get("parameter_audit"):
             policy = audit["recommendation"].get("policy", "unknown")
             lines.append(

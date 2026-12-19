@@ -161,17 +161,16 @@ def test_warning_absence_missing_and_explicit_zero(tmp_path):
     assert check()["warnings"][0]["numerator"] is None
 
 
-def test_copy_aware_changes_handle_renames_edits_and_truncation(tmp_path):
+def test_offline_changes_include_all_renames_edits_and_copies(tmp_path):
     before, after = tmp_path / "raw.fa", tmp_path / "purged.fa"
     before.write_text(">a\nAAAA\n>b\nAAAA\n>c\nCCC\n>d\nT\n")
     after.write_text(">c\nGGG\n>new_name\naa\naa\n")
-    delta = sequence_changes(
-        sequence_inventory(before), sequence_inventory(after), limit=1
-    )
+    delta = sequence_changes(sequence_inventory(before), sequence_inventory(after))
     assert (delta["before_bp"], delta["after_bp"], delta["delta_bp"]) == (12, 7, -5)
     assert delta["removed"]["count"] == 3
     assert delta["removed"]["bases_bp"] == 8
-    assert delta["removed"]["truncated"]
+    assert len(delta["removed"]["sequences"]) == 3
+    assert not delta["removed"]["truncated"]
     assert delta["removed"]["sequences"][0]["copies"] == 1
     assert delta["added"]["bases_bp"] == 3
     assert delta["added"]["sequences"][0]["source_ids"] == ["c"]
@@ -224,7 +223,11 @@ def test_coverage_binds_output_identity_even_for_repeated_candidate_names():
     assert not second["reviews"] and second["is_final_delivery"]
 
 
-def test_comparison_requires_verified_terminal_delivery(tmp_path):
+def test_comparison_requires_verified_terminal_delivery(tmp_path, capsys):
+    import json
+
+    from app.entrypoints.run import main
+
     fixture = fixtures.AssemblyDedupStageTests()
     state = fixture._state(str(tmp_path))
     draft = tmp_path / "draft.fa"
@@ -257,6 +260,13 @@ def test_comparison_requires_verified_terminal_delivery(tmp_path):
     completed = _read_run(run)
     assert completed.primary == completed.final
     assert completed.summary["primary_ref"] == primary["path_ref"]
+    command = ["compare-assemblies", str(run), str(run)]
+    capsys.readouterr()
+    assert main(command) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["final"]["delta_bp"] == report["primary"]["delta_bp"] == 0
     (run / primary["path_ref"]).write_text(">changed\nAGCT\n")
+    assert main(command) == 1
+    assert json.loads(capsys.readouterr().out)["error"] == "invalid_evidence"
     with pytest.raises(ValueError, match="no verified"):
         _read_run(run)

@@ -25,10 +25,8 @@ def sequence_inventory(path: Path) -> SequenceInventory:
     return dict(records)
 
 
-def _difference(
-    first: SequenceInventory, second: SequenceInventory, limit: int | None
-) -> dict[str, Any]:
-    examples: list[dict[str, Any]] = []
+def _difference(first: SequenceInventory, second: SequenceInventory) -> dict[str, Any]:
+    sequences: list[dict[str, Any]] = []
     count = bases = 0
     for key in sorted(first, reverse=True):
         length, digest = key
@@ -37,21 +35,19 @@ def _difference(
             continue
         count += copies
         bases += length * copies
-        if limit is None or len(examples) < limit:
-            examples.append(
-                {
-                    "sha256": digest,
-                    "length_bp": length,
-                    "copies": copies,
-                    "source_ids": first[key][:limit],
-                }
-            )
+        sequences.append(
+            {
+                "sha256": digest,
+                "length_bp": length,
+                "copies": copies,
+                "source_ids": first[key],
+            }
+        )
     return {
         "count": count,
         "bases_bp": bases,
-        "sequences": examples,
-        "truncated": sum(item["copies"] for item in examples) < count
-        or any(len(item["source_ids"]) < item["copies"] for item in examples),
+        "sequences": sequences,
+        "truncated": False,
     }
 
 
@@ -60,7 +56,7 @@ def total_bp(records: SequenceInventory) -> int:
 
 
 def sequence_changes(
-    before: SequenceInventory, after: SequenceInventory, *, limit: int | None = 10
+    before: SequenceInventory, after: SequenceInventory
 ) -> dict[str, Any]:
     source, result = total_bp(before), total_bp(after)
     return {
@@ -68,6 +64,6 @@ def sequence_changes(
         "before_bp": source,
         "after_bp": result,
         "delta_bp": result - source,
-        "removed": _difference(before, after, limit),
-        "added": _difference(after, before, limit),
+        "removed": _difference(before, after),
+        "added": _difference(after, before),
     }

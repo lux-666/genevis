@@ -508,7 +508,7 @@ trace 是报告生成，不是轮询协议。公共输出为 `reports/session_su
 先查看各自会话摘要中的 `quality_observations` 和 `assembly_attribution`，核对工具警告、参数的实际作用、各分支评审覆盖和最终交付。在安装 Gene Agent 的 Python 环境中，传入两个已完成的运行目录即可离线对比，无需重跑组装。
 
 ```bash
-python -m app.reports.assembly_comparison \
+gene-agent compare-assemblies \
   /server/path/data/runs/baseline \
   /server/path/data/runs/advisor > comparison.json
 ```

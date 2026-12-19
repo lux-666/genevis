@@ -60,7 +60,7 @@ def _read_run(run_dir: Path) -> RunEvidence:
                 "workflow_step_id": current["workflow_step_id"],
                 "input_ref": parent["path_ref"],
                 "output_ref": current["path_ref"],
-                "changes": sequence_changes(before, previous, limit=None),
+                "changes": sequence_changes(before, previous),
             }
         )
         current, previous = parent, before
@@ -79,7 +79,7 @@ def _read_run(run_dir: Path) -> RunEvidence:
 
 def compare_evidence(left: RunEvidence, right: RunEvidence) -> dict[str, Any]:
     """Report right minus left, including losses of identical primary records."""
-    final = sequence_changes(left.final, right.final, limit=None)
+    final = sequence_changes(left.final, right.final)
     report: dict[str, Any] = {
         "left": left.summary,
         "right": right.summary,
@@ -92,7 +92,7 @@ def compare_evidence(left: RunEvidence, right: RunEvidence) -> dict[str, Any]:
     }
     if left.primary is None or right.primary is None:
         return report
-    primary = sequence_changes(left.primary, right.primary, limit=None)
+    primary = sequence_changes(left.primary, right.primary)
     report["primary"] = primary
     report["postprocessing_delta_bp"] = final["delta_bp"] - primary["delta_bp"]
     differences = []
@@ -120,17 +120,19 @@ def compare_evidence(left: RunEvidence, right: RunEvidence) -> dict[str, Any]:
     return report
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("left", type=Path, help="Baseline run directory")
-    parser.add_argument("right", type=Path, help="Comparison run directory")
-    args = parser.parse_args()
+def run_comparison(left: Path, right: Path) -> int:
     try:
-        result = compare_evidence(_read_run(args.left), _read_run(args.right))
+        result = compare_evidence(_read_run(left), _read_run(right))
     except (OSError, ValueError) as exc:
-        parser.error(str(exc))
-    print(json.dumps(result, indent=2, ensure_ascii=False))
+        print(json.dumps({"error": "invalid_evidence", "message": str(exc)}))
+        return 1
+    print(json.dumps(result, ensure_ascii=False))
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("left", type=Path)
+    parser.add_argument("right", type=Path)
+    args = parser.parse_args()
+    raise SystemExit(run_comparison(args.left, args.right))
