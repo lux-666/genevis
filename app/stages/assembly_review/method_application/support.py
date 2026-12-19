@@ -10,17 +10,14 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Iterable, Mapping
-from hashlib import sha256
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
 
 from app.configuration import load_descriptor_registry
 from app.control.workflow_plan import current_workflow_step
 from app.execution.method_outcomes import MethodOutcome
 from app.schemas.artifacts import (
     ASSEMBLY_REVIEW_EVAL_BUNDLE,
-    ArtifactMeta,
     ArtifactRef,
     AssemblyEvalBundle,
     AssemblyEvalSignal,
@@ -37,8 +34,8 @@ from app.stages.assembly_review.state import (
     assembly_review_output,
     update_assembly_review_output,
 )
-from app.stages.base import absolute_data_dir, stage_artifacts_dir, stage_work_dir
-from app.storage.artifacts import publish_artifact_record, record_registered_artifacts
+from app.stages.base import absolute_data_dir, publish_stage_json, stage_artifacts_dir
+from app.storage.artifacts import record_registered_artifacts
 from app.storage.assembly_candidates import (
     VerifiedExecutedCandidate,
     load_executed_candidate_bundle,
@@ -352,49 +349,18 @@ def mark_missing_signals(
 def write_json_artifact(
     state: TopLevelState, filename: str, payload: dict[str, Any], *, artifact_type: str
 ) -> str:
-    data_dir = Path(state.get("data_dir", "data"))
-    out_dir = stage_artifacts_dir(state, "assembly_review")
-    out_dir.mkdir(parents=True, exist_ok=True)
-    canonical = json.dumps(
-        payload,
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode("utf-8")
-    content_hash = sha256(canonical).hexdigest()[:16]
-    logical = Path(filename)
-    suffix = logical.suffix or ".json"
-    path = out_dir / f"{logical.stem}.{content_hash}{suffix}"
-    temporary = stage_work_dir(
+    published = publish_stage_json(
         state,
         "assembly_review",
-        "persistence",
-        f".{filename}.{uuid4().hex}.tmp",
-    )
-    temporary.parent.mkdir(parents=True, exist_ok=True)
-    temporary.write_text(
-        json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
-    artifact = ArtifactMeta.from_file(
-        temporary,
-        stage="assembly_review",
+        stage_artifacts_dir(state, "assembly_review", filename),
+        payload,
         method_name=ASSEMBLY_REVIEW_CONTRACT_METHOD,
         artifact_type=artifact_type,
+        content_addressed=True,
     )
-    try:
-        published = publish_artifact_record(
-            data_dir,
-            state["session_id"],
-            artifact,
-            destination=path,
-        )
-        record_registered_artifacts(
-            data_dir,
-            state["session_id"],
-            [published.ref],
-        )
-    finally:
-        temporary.unlink(missing_ok=True)
+    record_registered_artifacts(
+        absolute_data_dir(state), state["session_id"], [published.ref]
+    )
     return str(published.path)
 
 

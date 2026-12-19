@@ -35,6 +35,8 @@ Assembly `RecommendationPolicy` 拥有两个独立且冻结的顾问模式：
 
 ## 持久化顾问响应封装
 
+[Survey 专家复核](stage-contracts.md#survey-expert-review)复用 `StructuredRecommender`、`app/llm/json_response.py` 和 `app/llm/transaction.py` 的 `recover_or_invoke_response`。复核请求和响应保存在同一份不可变证据里。Survey 自行核对请求和候选身份，已收到的有效及无效响应都可以恢复。配置、运行预检和冻结阶段使用 `RunConfig.survey_expert_enabled()` 判断复核是否生效。参数基线跳过复核，选路策略仍独立生效。
+
 Assembly 路线和参数顾问写入共用 `schema_version`、`raw_response`、`validity`、`error`、`model_id` 与 `model_call`。`app/llm/json_response.py` 拥有公共传输结构的构造与严格校验，包括 `validity` 的 `parsed` 和 `invalid` 值。`model_id` 只接受字符串或 `null`，不把客户端类名当作模型身份；`model_call` 分别记录配置模型、服务返回模型和调用标识。恢复器校验所属契约的版本，恢复已保存的调用身份，不重新调用模型或改写来源。
 
 <a id="draft-and-freeze-boundary"></a>

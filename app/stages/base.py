@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
+from hashlib import sha256
 from pathlib import Path
 from typing import Any, TypeVar, cast
+from uuid import uuid4
 
 from pydantic import TypeAdapter
 
 from app.control.workflow_plan import current_workflow_step_id
+from app.schemas.artifacts import ArtifactMeta
 from app.schemas.limits import ROUTE_TRACE_LIMIT
 from app.schemas.state import (
     JsonValue,
@@ -17,6 +21,7 @@ from app.schemas.state import (
     stage_output,
     update_stage_output,
 )
+from app.storage.artifacts import PublishedArtifact, publish_artifact_record
 from app.storage.asset_registry import load_asset_records
 from app.storage.paths import SessionPaths
 
@@ -64,6 +69,51 @@ def stage_work_dir(state: TopLevelState, stage: str, *parts: str) -> Path:
 
     step_id = current_workflow_step_id(state, expected_stage=stage)
     return session_paths(state).workflow_step_work_path(step_id, stage, *parts)
+
+
+def publish_stage_json(
+    state: TopLevelState,
+    stage: str,
+    destination: Path,
+    payload: Mapping[str, Any],
+    *,
+    method_name: str,
+    artifact_type: str,
+    content_addressed: bool = False,
+    metadata: dict[str, Any] | None = None,
+) -> PublishedArtifact:
+    """Publish one JSON artifact. Producers own recovery and Ledger registration."""
+    if content_addressed:
+        canonical = json.dumps(
+            payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        ).encode("utf-8")
+        digest = sha256(canonical).hexdigest()[:16]
+        destination = destination.with_name(
+            f"{destination.stem}.{digest}{destination.suffix or '.json'}"
+        )
+    temporary = stage_work_dir(
+        state, stage, "persistence", f".{destination.name}.{uuid4().hex}.tmp"
+    )
+    temporary.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        temporary.write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        artifact = ArtifactMeta.from_file(
+            temporary,
+            stage=stage,
+            method_name=method_name,
+            artifact_type=artifact_type,
+            metadata=metadata or {},
+        )
+        return publish_artifact_record(
+            absolute_data_dir(state),
+            state["session_id"],
+            artifact,
+            destination=destination,
+        )
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def resolve_run_ref(state: TopLevelState, path_ref: str | Path) -> Path:

@@ -232,6 +232,8 @@ Ledger 公开读取在文件共享锁内完成解码与校验，等待持有独�
 
 证据发布后不可变。向既有路径发布不同字节是错误；逻辑文档改变时使用新 ID 和路径。
 
+Survey、Assembly 和 Assembly Review 的 JSON 证据通过 `app/stages/base.py` 的 `publish_stage_json` 复用 `publish_artifact_record`。普通候选与评审包按规范 JSON 的内容摘要命名，模型交换和 Survey 结果沿用各自固定路径。文件校验仍以实际字节为准。调用方负责恢复时校验输入绑定，并在各自成功边界登记 Ledger。这些职责由阶段决定，共享写入函数不代替阶段作决定。
+
 <a id="43-storage-owned-references"></a>
 
 ### 4.3 存储拥有的引用

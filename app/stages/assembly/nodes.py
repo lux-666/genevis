@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
-from hashlib import sha256
 from pathlib import Path
 from typing import Any, Literal, TypedDict, cast
 from uuid import uuid4
@@ -124,6 +123,7 @@ from app.stages.base import (
     absolute_data_dir,
     append_route_trace,
     load_assets_from_registry,
+    publish_stage_json,
     stage_artifacts_dir,
     stage_work_dir,
 )
@@ -2008,50 +2008,20 @@ def _write_assembly_json_artifact(
     artifact_type: str,
     method_name: str,
 ) -> dict[str, Any]:
-    data_dir = absolute_data_dir(state)
-    session_id = state["session_id"]
-    artifact_dir = stage_artifacts_dir(state, "assembly", "control")
-    artifact_dir.mkdir(parents=True, exist_ok=True)
-    canonical = json.dumps(
-        payload,
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode("utf-8")
-    content_hash = sha256(canonical).hexdigest()[:16]
-    logical = Path(filename)
-    suffix = logical.suffix or ".json"
-    path = artifact_dir / f"{logical.stem}.{content_hash}{suffix}"
-    if (
-        method_name == "assembly.method_recommender"
-        and artifact_type in _METHOD_RECORD_FILENAMES
-    ):
-        path = artifact_dir / _METHOD_RECORD_FILENAMES[artifact_type]
-    temporary = stage_work_dir(
+    fixed_name = (
+        _METHOD_RECORD_FILENAMES.get(artifact_type)
+        if method_name == "assembly.method_recommender"
+        else None
+    )
+    published = publish_stage_json(
         state,
         "assembly",
-        "persistence",
-        f".{path.name}.{uuid4().hex}.tmp",
-    )
-    temporary.parent.mkdir(parents=True, exist_ok=True)
-    temporary.write_text(
-        json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
-    artifact = ArtifactMeta.from_file(
-        temporary,
-        stage="assembly",
+        stage_artifacts_dir(state, "assembly", "control", fixed_name or filename),
+        payload,
         method_name=method_name,
         artifact_type=artifact_type,
+        content_addressed=fixed_name is None,
     )
-    try:
-        published = publish_artifact_record(
-            data_dir,
-            session_id,
-            artifact,
-            destination=path,
-        )
-    finally:
-        temporary.unlink(missing_ok=True)
     return published.ref.model_dump(mode="json")
 
 

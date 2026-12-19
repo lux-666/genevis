@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Literal, cast
@@ -17,7 +16,6 @@ from app.control.workflow_plan import (
 )
 from app.domains.genome_size import resolve_explicit_genome_size
 from app.schemas.artifacts import (
-    ArtifactMeta,
     ArtifactRefJson,
     GenomeSurveyResult,
 )
@@ -25,9 +23,9 @@ from app.schemas.manifest import Compression
 from app.schemas.state import StateUpdate, TopLevelState, validate_stage_outputs
 from app.stages.base import (
     append_route_trace,
+    publish_stage_json,
     resolve_run_ref,
     stage_artifacts_dir,
-    stage_work_dir,
 )
 from app.stages.genome_survey.expert import read_model_parameters, review_survey
 from app.stages.genome_survey.inputs import survey_members, survey_role
@@ -50,7 +48,7 @@ from app.stages.read_resolution import (
 )
 from app.stages.resource_resolution import ResourceResolution, resolve_stage_resource
 from app.stages.resource_specs import LONG_READS_SPEC, SHORT_READS_SPEC
-from app.storage.artifacts import publish_artifact_record, record_registered_artifacts
+from app.storage.artifacts import record_registered_artifacts
 
 FULL_SURVEY_METHODS = [
     "genome_survey.kmer_count.jellyfish",
@@ -694,16 +692,11 @@ def _record_result(
     preserve_artifact_refs: bool = False,
 ) -> StateUpdate:
     data_dir = Path(state.get("data_dir", "data"))
-    result_source = stage_work_dir(state, "genome_survey", "genome_survey_result.json")
-    result_source.parent.mkdir(parents=True, exist_ok=True)
-    result_source.write_text(
-        json.dumps(result.model_dump(mode="json"), ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
-
-    artifact = ArtifactMeta.from_file(
-        result_source,
-        stage="genome_survey",
+    published = publish_stage_json(
+        state,
+        "genome_survey",
+        stage_artifacts_dir(state, "genome_survey", "genome_survey_result.json"),
+        result.model_dump(mode="json"),
         method_name=GENOME_SURVEY_METHOD,
         artifact_type="genome_survey_result",
         metadata={
@@ -712,16 +705,8 @@ def _record_result(
             "skip_reason": result.skip_reason,
         },
     )
-    result_path = publish_artifact_record(
-        data_dir,
-        state["session_id"],
-        artifact,
-        destination=stage_artifacts_dir(
-            state, "genome_survey", "genome_survey_result.json"
-        ),
-    ).path
-    record_registered_artifacts(data_dir, state["session_id"], [artifact])
-    artifact_refs = [str(artifact.file_path)]
+    record_registered_artifacts(data_dir, state["session_id"], [published.ref])
+    artifact_refs = [str(published.path)]
     review_ref = stage_payload.get("expert_review_ref")
     if isinstance(review_ref, dict):
         artifact_refs.insert(0, str(resolve_run_ref(state, review_ref["path_ref"])))
@@ -735,7 +720,7 @@ def _record_result(
         state,
         {
             **stage_payload,
-            "result_artifact_ref": str(result_path),
+            "result_artifact_ref": str(published.path),
             "artifact_refs": artifact_refs,
         },
     )

@@ -55,6 +55,14 @@ def _markdown_anchors(text: str) -> set[str]:
 
 
 class DocumentationContractTests(unittest.TestCase):
+    def test_shared_publication_and_replay_contracts(self) -> None:
+        reference = PROJECT_ROOT / "docs/architecture/reference"
+        for page, owner in (
+            ("data-contract.md", "publish_stage_json"),
+            ("recommendation-policy.md", "recover_or_invoke_response"),
+        ):
+            self.assertIn(f"`{owner}`", (reference / page).read_text())
+
     def test_review_matrix_matches_registered_gates(self) -> None:
         from app.review.gates import planned_review_gates, registered_review_stages
 

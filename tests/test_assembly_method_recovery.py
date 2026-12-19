@@ -99,6 +99,16 @@ def test_publication_rejects_replacement_and_recovery_rejects_corruption(
         _recover_assembly_method_artifact(state, artifact_type, request_ref=request)
 
 
+def test_content_addressed_json_preserves_fixed_exchange_names(tmp_path):
+    state = fixtures.InputProfilerTests()._state(str(tmp_path))
+    payload = {"first": 1, "other": "复核"}
+    request = publish(state, ASSEMBLY_METHOD_MODEL_REQUEST, payload)
+    assert request.path_ref.endswith("/control/method_model_request.json")
+    other = publish(state, ASSEMBLY_METHOD_MODEL_REQUEST, payload, "another.advisor")
+    assert other.path_ref.endswith("/control/record.b8cbe68044e34574.json")
+    assert other.sha256 == request.sha256
+
+
 def test_response_recovery_binds_request_hash(tmp_path):
     state = fixtures.InputProfilerTests()._state(str(tmp_path))
     request = publish(state, ASSEMBLY_METHOD_MODEL_REQUEST, {"request": True})

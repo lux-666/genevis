@@ -6,24 +6,24 @@ import json
 from typing import Any
 
 from app.llm.json_response import (
+    ModelResponseRecord,
     model_response_record,
     parse_json_object,
     validate_model_response_record,
 )
 from app.llm.survey import SurveyExpert, SurveyOpinion
+from app.llm.transaction import recover_or_invoke_response
 from app.schemas.artifacts import (
     GENOME_SURVEY_EXPERT_REVIEW,
-    ArtifactMeta,
     ArtifactRef,
 )
 from app.schemas.state import TopLevelState
 from app.schemas.survey import SurveyAssessment, SurveySizeEvidence
-from app.stages.base import absolute_data_dir, stage_artifacts_dir, stage_work_dir
+from app.stages.base import absolute_data_dir, publish_stage_json, stage_artifacts_dir
 from app.stages.genome_survey.diagnostics import histogram_peaks, model_parameters
 from app.stages.genome_survey.state import GenomeSurveyCursor
 from app.stages.genome_survey.summary import GenomeScopeSummary
 from app.storage.artifacts import (
-    publish_artifact_record,
     record_registered_artifacts,
     recover_published_artifact,
     resolve_artifact_ref,
@@ -41,55 +41,54 @@ def _review_once(
     data_dir, session = absolute_data_dir(state), state["session_id"]
     destination = stage_artifacts_dir(state, _STAGE, _FILE)
     messages = expert.messages()
-    previous = recover_published_artifact(
-        data_dir,
-        session,
-        destination,
-        stage=_STAGE,
-        method_name=_METHOD,
-        artifact_type=GENOME_SURVEY_EXPERT_REVIEW,
-    )
-    if previous is not None:
+
+    def recover() -> tuple[ArtifactRef, dict[str, Any]] | None:
+        previous = recover_published_artifact(
+            data_dir,
+            session,
+            destination,
+            stage=_STAGE,
+            method_name=_METHOD,
+            artifact_type=GENOME_SURVEY_EXPERT_REVIEW,
+        )
+        if previous is None:
+            return None
         saved = json.loads(previous.path.read_text(encoding="utf-8"))
         if saved["messages"] != messages:
             raise ValueError("survey expert review evidence or prompt changed")
-        response = validate_model_response_record(
-            saved["response"], expected_schema_version=1, label="survey expert review"
-        )
-        opinion = None
-        if response["validity"] == "parsed":
-            opinion = expert.parse_opinion(parse_json_object(response["raw_response"]))
-        return previous.ref, opinion
+        return previous.ref, saved["response"]
 
-    result = expert.invoke(messages)
-    record = model_response_record(
-        schema_version=1,
-        raw_response=result.raw_response,
-        valid=result.valid,
-        error=result.error,
-        model_id=result.model_id,
-        model_call=result.model_call.model_dump(mode="json"),
-    )
-    source = stage_work_dir(state, _STAGE, _FILE)
-    source.parent.mkdir(parents=True, exist_ok=True)
-    source.write_text(
-        json.dumps(
-            {"messages": messages, "response": record},
-            sort_keys=True,
-            ensure_ascii=False,
+    def invoke() -> ModelResponseRecord:
+        result = expert.invoke(messages)
+        return model_response_record(
+            schema_version=1,
+            raw_response=result.raw_response,
+            valid=result.valid,
+            error=result.error,
+            model_id=result.model_id,
+            model_call=result.model_call.model_dump(mode="json"),
+        )
+
+    ref, response = recover_or_invoke_response(
+        recover=recover,
+        invoke=invoke,
+        restore=lambda saved: validate_model_response_record(
+            saved, expected_schema_version=1, label="survey expert review"
         ),
-        encoding="utf-8",
+        publish=lambda record: (
+            publish_stage_json(
+                state,
+                _STAGE,
+                destination,
+                {"messages": messages, "response": record},
+                method_name=_METHOD,
+                artifact_type=GENOME_SURVEY_EXPERT_REVIEW,
+            ).ref
+        ),
     )
-    artifact = ArtifactMeta.from_file(
-        source,
-        stage=_STAGE,
-        method_name=_METHOD,
-        artifact_type=GENOME_SURVEY_EXPERT_REVIEW,
-    )
-    published = publish_artifact_record(
-        data_dir, session, artifact, destination=destination
-    )
-    return published.ref, result.parsed
+    if response["validity"] != "parsed":
+        return ref, None
+    return ref, expert.parse_opinion(parse_json_object(response["raw_response"]))
 
 
 def read_model_parameters(
