@@ -2,7 +2,7 @@
 
 # 系统全景
 
-> **状态：** 已实现；规划和欠账节点均有明确链接。
+> **状态：** 已实现同机 CLI、TUI 和 Skill。只读规划与扩展的配置核对能力规划中。
 >
 > **阅读场景：** 初次了解架构，或判断一项改动应由哪个子系统负责。
 >
@@ -18,20 +18,20 @@
 
 ## 系统定位
 
-Gene Agent 是可持久恢复的基因组工作流协调器。两个公共启动入口汇入同一套嵌套生命周期：
+Gene Agent 在本机协调可恢复的基因组分析。所有新运行先准备同一套输入，再进入共享启动流程。
 
 ```text
-结构化 manifest + run config --\
-                              -> 整次运行输入冻结
-可选的可变 TUI 草稿 -----------/
-  -> 父图路由到一个编译后的阶段子图
-  -> 阶段选择并准备方法
-  -> 冻结、执行并收集一次方法尝试
-  -> 发布证据
-  -> 阶段返回明确的 occurrence 结果及交付声明（如有）
-  -> 共享结算边界持久化交付与终态事实
-  -> Review 决定前进、重试、阻塞或终止
+run（文件） / tui（交互草稿） / rerun-assembly（复用已有结果）
+  -> manifest + RunConfig（文件或内存数据）
+  -> 统一校验和规范化，满足终端条件
+  -> 启动预检，冻结本次运行
+  -> 父图按冻结顺序进入阶段实例
+  -> 阶段按需选择方法、审批参数、执行尝试、收集证据和评审结果
+  -> 阶段返回明确结果与交付声明，父图调用共享结算
+  -> 进入下一实例或收尾
 ```
+
+门禁等待决定时，当前阶段实例保持活动，恢复后继续处理。只有阶段返回明确结果后才结算。[评审与恢复](review-and-resume.md)
 
 父 LangGraph 保持精简，但仍有副作用：控制器按紧凑状态路由，记录 `stage_entered`，并调用终态恢复也使用的 occurrence 结算边界。执行器拥有的权威终结器记录运行级 `session_terminal` 并投影终态报告。生物学方法选择和输出解释留在阶段子图内；进程调用留在共享执行内核内。
 
@@ -77,23 +77,23 @@ checkpoint 是恢复游标，不是工作流数据库。当前逻辑文件通过
 
 ## 当前产品边界
 
-阶段注册表包括 Inventory、Read QC、Genome Survey、Assembly、Assembly Dedup、Assembly Review、Hi-C Scaffolding、GapCloser、T2T Finishing 和 Base Polish。操作者计划编译为不可变 occurrence；注册表顺序只指导注册和展示，不决定运行时后继。GapCloser 按 `gapcloser.route` 在 HiFi 无纠错和 ONT+Racon 之间选择；Base Polish 按 `base_polish.read_platform` 选择 HiFi 或 ONT 的 minimap2/Racon 预设。字段省略时两者保持旧的完整纯 HiFi 约束，并产出成对证据。两者的采用/沿用动作共用持久门禁，遵循[等待模式矩阵](review-and-resume.md#foreground-review-policy)。精确的 occurrence、Review 绑定及输入支持规则见[运行时编排](runtime-orchestration.md)和[阶段契约](../reference/stage-contracts.md)。
-
-真实运行通过 `gene-agent run --manifest PATH --run-config PATH --data-dir PATH` 启动；`gene-agent tui` 是可选对话入口，两者使用同一冻结会话执行器。文件所有权、TTY、RunConfig 和冻结语义由运行数据与运行时文档定义。其他公共命令用于检查、审计、评审、恢复或 bootstrap。生产方法以 CLI 所在主机的本地子进程执行；服务器运行意味着在服务器本机调用已安装的 CLI，不存在代理内 SSH 或调度器 Runner。
+[阶段能力总表](../langgraph-implementation-map.md#stage-capabilities)列出已注册阶段、支持范围和验证缺口。注册顺序用于展示，运行顺序只取自[冻结步骤](../reference/data-contract.md#2-product-decisions)。各阶段支持的输入、可选评估和交付关系由[阶段契约](../reference/stage-contracts.md)定义。
 
 <a id="local-cli-agents"></a>
 
 ### 操作入口与分析交付
 
-熟练用户和批量任务直接提交 manifest 与 RunConfig。没有 Codex 等外部 agent 的服务器可以使用项目自带的 TUI 采集和确认配置。TUI 首次生成阶段计划需要配置的 LLM。已有配置文件可以直接走 CLI，分析阶段所需的模型由本次运行的推荐策略决定。[TUI 与规划](tui-and-planning.md)
+| 使用场景 | 操作方式 |
+|---|---|
+| 熟练用户和批量任务 | 直接用 `gene-agent run` 提交 manifest 与 RunConfig，无需额外确认。 |
+| 需要交互填写配置 | `gene-agent tui` 负责采集和确认，首次生成阶段草稿需要 LLM。 |
+| 使用同机 Coding Agent | 用户说明目录和目标，Coding Agent 依据匹配版本的 [Skill](../../../skills/gene-agent/SKILL.md) 调用公开 CLI。在授权范围内自主执行，涉及实验设计的变更交给用户决定。 |
 
-本 alpha 采用本机 CLI + Skill。agent 与 `gene-agent` 在同一台工作站或服务器上运行，agent 通过本机 shell 调用公共命令，并以当前用户的文件权限读取输入和产物。跨主机操控和 MCP 服务均在本 alpha 范围之外。
+本轮只支持同机调用。生产方法以本地子进程执行，不引入远程控制或 MCP 服务。wheel 提供阶段、方法、校验和执行能力。主机提供工具、数据库和可选的外置案例库。Skill 只说明操作顺序、必填信息和决策边界。
 
-wheel 拥有阶段状态机、注册方法、输入兼容规则和本机探测逻辑。工具、数据库与外置案例由运行主机提供。agent 先从同版本 Skill 的名称和描述发现能力，再读 `SKILL.md` 掌握操作顺序，填写草稿或定位结果时才打开相应速查和模板。主机可用性从 CLI 的当次探测取得，会话状态和产物从 `inspect --json` 与持久记录取得。[操作 Skill](../../../skills/gene-agent/SKILL.md)
+0.1.0a6 已支持从模板准备文件、校验、启动和查询。规划中的[只读规划与授权](tui-and-planning.md#readonly-plan)和[公开机器接口](runtime-orchestration.md#public-entry-boundary)按[独立黑盒验收](../reference/conformance.md#agent-black-box)验证。
 
-a6 的操作流程从模板准备 manifest 和 RunConfig，再校验、启动和查询。下一版规划在填写 RunConfig 前提供只读的 `plan`。Skill 查看用户指定的本机目录，用文件格式、元数据及用户提供的样本事实整理候选输入。平台、配对或起点存在会改变路线的歧义时，只追问影响本次计划的事实。用户决定目标、执行授权及评审策略，CLI 返回阶段草稿和当前候选依据，Assembly 阶段在上游证据具备后确认方法。已有完整配置的用户继续直接走 CLI。[只读规划](tui-and-planning.md#readonly-plan) · [公共入口](runtime-orchestration.md#public-entry-boundary)
-
-项目负责生物学计算、可复用的结构化结果和供人快速查看的基础图。以 Assembly Review 为例，项目确定近缘比较对象、计算组装指标，并将比较数据和来源写入 `related_species_statistics_pack.json`。用户可以查看 N50 分布、BUSCO 比较等基础图，也可以直接取用统计结果，自行或交给 agent 重绘、做跨运行比较或进一步分析。[Assembly Review 交付契约](../reference/stage-contracts.md#6-assembly-review)
+项目负责生物学计算、可复用的结构化结果和供人快速查看的基础图。以 Assembly Review 为例，项目确定近缘比较对象、计算组装指标，并将比较数据和来源写入 `related_species_statistics_pack.json`。用户可以查看 N50 分布、BUSCO 比较等基础图，也可以直接取用统计结果，自行或交给 Coding Agent 重绘、做跨运行比较或进一步分析。[Assembly Review 交付契约](../reference/stage-contracts.md#6-assembly-review)
 
 <a id="navigate-by-edge"></a>
 

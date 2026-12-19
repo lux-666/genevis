@@ -2,7 +2,7 @@
 
 # 阶段契约参考
 
-> **状态：** 当前阶段已接受并实现；精修路线限定于下方明确支持的输入。
+> **状态：** 已实现的阶段限于下文声明的输入和路线。Assembly 内部质量迭代暂缓。
 >
 > **阅读场景：** 精确生物学阶段输入、输出、方法或评审触发。
 >
@@ -39,11 +39,13 @@ enter -> validate_inputs -> plan_methods -> method_subgraph
 
 冻结序列决定到达哪些阶段，不证明生物学输入存在；每个到达阶段在规划或执行前自行解析和验证逻辑资源。
 
-Review 是可选可复用 occurrence。组装生产/精修阶段不建立强制 Review 边界。显式 `assembly_review` 带精确 `review_target`：`resource_type: "assembly"` 及最近前置交接生产者 `producer_step_id`；冻结不补入缺失 Review。因此 `assembly -> hic_scaffolding -> assembly_review` 评审 Hi-C 交付；`t2t` 可以直接结束或进入 Base Polish，无需 Review。
+Assembly Review 是可选且可重复的评估阶段，与阶段内的评审门禁相互独立。组装生产/精修阶段不建立强制 Review 边界。显式 `assembly_review` 带精确 `review_target`：`resource_type: "assembly"` 及最近前置交接生产者 `producer_step_id`；冻结不补入缺失 Review。因此 `assembly -> hic_scaffolding -> assembly_review` 评审 Hi-C 交付；`t2t` 可以直接结束或进入 Base Polish，无需 Review。
 
-未明确请求完整基因组目标时，manifest 默认推荐按材料选取最小主线：原始长读段使用 QC、Survey、Assembly、Dedup 和 Review；clean 长读段从 Assembly 开始并接 Dedup、Review；只有已有组装（可另带读段）时推荐 Review。原始长读段优先于已有组装，已有组装优先于 clean 长读段。仅有 Hi-C 或其他材料不自动推荐组装消费链；缺少组装不能由 Hi-C reads 补足。附带 Hi-C 或 HiFi 不会自动追加挂载或精修。
+未指定终点时，`recommended_workflow_for_manifest` 按材料推荐默认主线：原始长读段使用 QC、Survey、Assembly、Dedup 和 Review；clean 长读段从 Assembly 开始并接 Dedup、Review；只有已有组装（可另带读段）时推荐 Review。原始长读段优先于已有组装，已有组装优先于 clean 长读段。仅有 Hi-C 或其他材料不自动推荐组装消费链；缺少组装不能由 Hi-C reads 补足。附带 Hi-C 或 HiFi 不会自动追加挂载或精修。
 
-明确请求完整基因组/T2T 目标时的规范模板如下：
+以上优先级只用于默认推荐。规划中的[只读 CLI](../topics/tui-and-planning.md#readonly-plan)遇到多个可行起点时要求澄清。指定终点后不能追加默认后续阶段。TUI 的明确入口模式只影响[材料采集](../topics/tui-midstage-entry.md#accepted-entry-modes)。
+
+完整基因组目标使用 `recommended_workflow_template("t2t")`，包含端粒处理后的校正和评估。规划中的 `plan --through t2t` 则在端粒处理阶段结束。完整模板如下。
 
 ```text
 read_qc -> genome_survey -> assembly -> assembly_dedup -> assembly_review
@@ -162,7 +164,7 @@ gzip 输入的冻结脚本调用两个命令，因此所选机器方法映射必
 - `assembly.candidate.hifiasm_ont`。
 - `assembly.candidate.nextdenovo`。
 
-兼容性按所选读段类型和上游证据验证。推荐载荷显式标记上游证据状态；生产者未完成的字段为 null，不得当观测。路线/方法决策属于阶段，遵循冻结[推荐策略](recommendation-policy.md)。顾问模式从输入兼容的冻结候选中推荐，分别持久化请求、响应、解析推荐，并经路线门禁确认绑定 `assembly_selection`，人工或自动遵循[等待模式矩阵](../topics/review-and-resume.md#foreground-review-policy)。确定性基线跳过模型；路线/平台证据不足以确定兼容默认方法时拒绝。响应发布后崩溃按请求哈希回放，不再调用模型。
+兼容性按所选读段类型和上游证据验证。推荐载荷显式标记上游证据状态；生产者未完成的字段为 null，不得当观测。路线/方法决策属于阶段，遵循冻结[推荐策略](recommendation-policy.md)。顾问模式从输入兼容的冻结候选中推荐，分别持久化请求、响应、解析推荐，并经路线门禁确认绑定 `assembly_selection`，人工或自动遵循[等待模式矩阵](data-contract.md#review-wait-policy)。确定性基线跳过模型；路线/平台证据不足以确定兼容默认方法时拒绝。响应发布后崩溃按请求哈希回放，不再调用模型。
 
 每个 Assembly occurrence 只执行一个确认方法。`assembly.hifiasm_inputs` 显式绑定联合材料：HiFi 为主体，`ultralong_ont_reads_ref` 经 `--ul` 加入超长 ONT；普通 ONT 不自动视为超长，ONT-only 使用独立 `hifiasm_ont` 方法的 `--ont`。`assembly.hifiasm_inputs.hic_reads_ref` 绑定完整 Hi-C 读对进入 `--h1/--h2`；Trio 的两个父母角色先分别流式归一化全部文件，再经 `yak count` 生成 `-1/-2` 的 k-mer 数据库。Trio 不要求父母文件数相同，父母资产与子代资源隔离。联合角色约束方法候选为 Hifiasm，不能选其他方法后静默忽略支持材料。
 
@@ -176,7 +178,7 @@ NextDenovo 的 NextGraph `-a` 是输出格式，L0 固定为 `1`（FASTA），�
 
 <a id="assembly-attempt-budget"></a>
 
-### Assembly 内部迭代与预算（规划中）
+### Assembly 内部质量迭代与预算（暂缓）
 
 两个拟议字段由每个 Assembly 步骤独立冻结。当前公开 RunConfig 尚未接受这两个字段。参数顾问的[确定性基线](recommendation-policy.md#parameter-advisor)仍限初始单轮。以下迭代规则适用于参数顾问模式。
 
@@ -188,7 +190,7 @@ NextDenovo 的 NextGraph `-a` 是输出格式，L0 固定为 `1`（FASTA），�
 每次新的质量尝试最多启动一次组装，失败后再启动须消耗失败重试额度。组装器启动总数最多为两项之和。例如上限分别为 3 和 1 时，首轮失败、重试成功后还有两个候选名额，失败重试额度已用完。仅预检、模型调用、审批、QUAST 和已完成执行的回放均不占组装额度。复用 `ParameterAttempt`、冻结执行记录和 Ledger 核算。现有 `attempt_started` 写在 Runner 调用前，单凭该事件无法证明进程已经启动。启动状态不明时先核实执行证据，避免恢复后重复运行。
 
 - **单轮。** 首个有效候选直接交付。保持现有失败恢复，不增加内部 QUAST 依赖、质量模型调用或采纳门。
-- **多轮。** 仅在候选上限大于 1 时启用。沿用确认的组装器、输入和资源，在本机或当前计算节点顺序执行。只调整该方法的参数，允许提前结束。更换组装器由操作者或外部 agent 在新会话中选择，可[复用已完成的 QC](../../user_guide/run-and-recovery.md#从已完成的-qc-开新组装会话)。
+- **多轮。** 仅在候选上限大于 1 时启用。沿用确认的组装器、输入和资源，在本机或当前计算节点顺序执行。只调整该方法的参数，允许提前结束。更换组装器须由用户决定，Coding Agent 取得授权后才能另开会话，可[复用已完成的 QC](../../user_guide/run-and-recovery.md#从已完成的-qc-开新组装会话)。
 - **评估。** 启动前检查 QUAST，执行前复检。每个成功候选评估一次主 FASTA，支持无参考模式，可结合已有 QC、Survey 和物种先验。内部循环无需 BUSCO、NCBI 快照或独立 Review。QUAST 升级本身不阻止继续，记录可获得的版本信息并校验报告。外部 Review 的评估对象、参考、参数、工具版本与报告要求均匹配且证据可验证时，可复用结果。条件不满足时按该阶段正常评估。
 - **交付。** 各次组装和评估隔离目录与输出前缀。保留历史有效候选、评估报告及失败日志。下游只消费最终采纳的候选，失败与缺测分别记录。[模型分工、审批与恢复](../topics/review-and-resume.md#assembly-quality-retry)
 
@@ -236,7 +238,7 @@ Dedup 顾问请求包含执行器解析的长读段可用性、成员平台和�
 
 ## 6. Assembly Review
 
-面向用户的稳定分析交付包括结构化统计结果，以及根据可用指标生成的基础静态图。结果保留目标组装指标、比较对象和数据来源，便于用户或外部 agent 独立重绘和分析。当前实现同时生成 `assembly_review_report.ipynb`，已有 notebook 回归测试继续适用。notebook 格式的长期维护范围待定。
+面向用户的稳定分析交付包括结构化统计结果，以及根据可用指标生成的基础静态图。结果保留目标组装指标、比较对象和数据来源，便于用户或 Coding Agent 独立重绘和分析。当前实现同时生成 `assembly_review_report.ipynb`，已有 notebook 回归测试继续适用。notebook 格式的长期维护范围待定。
 
 目的：评估组装候选并采纳下游使用的组装。
 
@@ -266,7 +268,7 @@ NCBI 比较证据和统计验证解析精确相同的快照字节。依赖冻结
 
 目标物种由 manifest 拥有。Inventory 将冻结拉丁学名投影为 Assembly 方法/参数共享事实，拒绝冲突 RunConfig 副本。缺失、格式错误、无法解析、BUSCO 映射歧义或主机缺 lineage，均在执行前阻止 Review；系统不编造目标、不用 LLM 解析俗名、不回退无关全局 lineage。
 
-BUSCO 重复、大小膨胀、异常深度、证据缺失/不一致等信号保留在评估报告中。非零等待仍按既有 LLM resolver 资格决定是否自动建议；零等待按[等待模式矩阵](../topics/review-and-resume.md#foreground-review-policy)采用当前有效交付，不以这些质量信号终止流程。工具执行失败或报告格式损坏仍报错。
+BUSCO 重复、大小膨胀、异常深度、证据缺失/不一致等信号保留在评估报告中。非零等待仍按既有 LLM resolver 资格决定是否自动建议；零等待按[等待模式矩阵](data-contract.md#review-wait-policy)采用当前有效交付，不以这些质量信号终止流程。工具执行失败或报告格式损坏仍报错。
 
 Review 的 Assembly 参数质量诊断要求冻结评审目标由 Assembly 直接交付，且具备该次运行的参数尝试及可用评估指标。Dedup、Hi-C 和其他阶段产物仍走正常评审。诊断按字段名确定 BUSCO 单位：`busco_complete_percent`、`busco_duplicate_percent` 为百分数，`busco_complete_ratio`、`busco_duplicate_ratio` 为比例。原生 `complete_percent`、`duplicated_percent` 投影到显式百分数字段。较早的无后缀 `busco_complete`、`busco_duplicate` 也按原生百分数解释，不按数值大小猜单位；同时存在时依次采用显式百分数、显式比例、无后缀字段。诊断仅写当前 Review，不改写原始指标、Assembly 尝试或候选序列。
 
@@ -295,7 +297,7 @@ Review 的 Assembly 参数质量诊断要求冻结评审目标由 Assembly 直�
 
 ## Finishing 顾问共同契约
 
-GapCloser、T2T、Base Polish 的新 RunConfig 默认 `recommendation_mode: advisor`，初始预检冻结对应 `<stage>.eval.quast` 与生物方法；无本地执行授权仍不得运行。每阶段对源及全部已完成候选做同设置 QUAST，将原生校验/端部支持/前后比对报告纳入结构化请求。run/accept/keep_source/human_review 均经 `finishing_recommendation` 持久门禁，人工或自动遵循[等待模式矩阵](../topics/review-and-resume.md#foreground-review-policy)；已完成候选按 attempt_N 精确选择，非法响应、跨阶段参数、重复配置、越预算与不可用候选禁止执行。解析和阶段语义错误写入不可变请求的 `recommendation_error`；零等待遇错退出，不将未执行阶段伪装成保留源成功。预算已耗尽时零等待直接生成明确保留/采用的策略记录，不请求新参数。max_attempts（默认 3）存入不可变设置引用，checkpoint 中的副本不能扩预算。
+GapCloser、T2T、Base Polish 的新 RunConfig 默认 `recommendation_mode: advisor`，初始预检冻结对应 `<stage>.eval.quast` 与生物方法；无本地执行授权仍不得运行。每阶段对源及全部已完成候选做同设置 QUAST，将原生校验/端部支持/前后比对报告纳入结构化请求。run/accept/keep_source/human_review 均经 `finishing_recommendation` 持久门禁，人工或自动遵循[等待模式矩阵](data-contract.md#review-wait-policy)；已完成候选按 attempt_N 精确选择，非法响应、跨阶段参数、重复配置、越预算与不可用候选禁止执行。解析和阶段语义错误写入不可变请求的 `recommendation_error`；零等待遇错退出，不将未执行阶段伪装成保留源成功。预算已耗尽时零等待直接生成明确保留/采用的策略记录，不请求新参数。max_attempts（默认 3）存入不可变设置引用，checkpoint 中的副本不能扩预算。
 
 每次尝试从同一已验证源组装开始；attempts/NNN 隔离工作及产物，设置/请求/响应/assessment 都落盘。批准决定、源、推荐、历史与工作流 occurrence 在生成脚本前复核，执行依赖包含批准/推荐引用。恢复复用已发布响应和共享 Runner 证据。结算只在整个循环终止时聚合一次方法处置，防止多轮 disposition 冲突。采纳早先候选时交付其主输出与比较证据。
 

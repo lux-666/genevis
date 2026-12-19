@@ -42,11 +42,9 @@
 
 ## 规划与冻结
 
-模式和确认资产持久化到可变草稿，通过 manifest 模型物化。clean 读段默认推荐 Assembly → Dedup → Assembly Review，已有组装默认推荐 Assembly Review；推荐不是入口限制。操作者可编辑有序 occurrence 计划，全局注册表顺序不得擅自补回、拒绝或删除阶段。执行到各阶段时，仍由阶段自己的契约验证逻辑资源。
+入口模式与已确认的资产保存在可变草稿中，确认后生成标准 manifest。表中的推荐起点只用于采集和规划。[默认推荐与指定终点](../reference/stage-contracts.md#shared-stage-shape)不改变用户确认的阶段顺序。
 
-文件编写的公共 `gene-agent run` 入口按原样冻结 occurrence 列表，不施加已有组装专属顺序。冻结从注册表默认值导出固定阶段方法名单，并写入规范冻结工作流步骤。Assembly occurrence 可省略方法名单，让阶段依据上游证据推荐并确认 `assembly_selection`；省略表示延迟绑定，不是空方法列表。Inventory 注册传入的组装资源；列表中未出现的阶段没有 occurrence；到达的阶段自行验证输入或报告输入失败。
-
-最终确认沿用所有 TUI 运行的整次运行冻结。此功能不得引入其他执行器、未经校验的路径覆盖、第二套 manifest 格式，或绕过 Inventory 及产物/资源模型。
+中途入口同样通过[共享启动](runtime-orchestration.md#unified-interactive-execution)冻结。Inventory 注册已有组装或 clean 读段，随后各阶段按[资源交接契约](../reference/resource-handoff.md)解析输入。文件启动无需先构造 TUI 入口模式。
 
 <a id="completion-boundary"></a>
 

@@ -2,7 +2,7 @@
 
 # TUI 与规划
 
-> **状态：** 已实现原始 HiFi/ONT、子代 Illumina 短读段 paired reads、Trio 母本/父本读段、配对 Hi-C、clean 长读段及已有组装入口。
+> **状态：** TUI 采集与共享启动已实现。面向同机 Coding Agent 的只读规划接口尚在规划中。
 >
 > **阅读场景：** 修改对话输入采集、计划草稿、整次运行冻结或草稿恢复。
 >
@@ -30,7 +30,7 @@ intake -> planning -> ready_to_confirm -> frozen
 
 草稿不是图 checkpoint，也不是可执行契约。未冻结时可以修改或恢复。正常对话中唯一的顶层 TUI 命令是 `/resume`，通过对应恢复路径选择已有草稿或阻塞会话。
 
-已有准备好的文件时，真实运行使用确定性入口 `gene-agent run --manifest PATH --run-config PATH --data-dir PATH`。它将文件视为已定稿草稿，汇入同一整次运行冻结边界和执行器。公共 RunConfig、occurrence、授权和评审策略字段见[运行数据契约](../reference/data-contract.md)。未完成的计划草稿在阶段选择前仍可使用 `None`，这表示草稿未完成，不构成第二种可执行运行时含义。
+已有 manifest 和 RunConfig 的用户可直接[结构化启动](runtime-orchestration.md#public-entry-boundary)。
 
 当前输入模型直接支持 PacBio HiFi、ONT、子代 Illumina 短读段 paired reads、Trio 母本/父本读段、明确配对的 Hi-C lane、明确无 Hi-C 的事实、物种事实及提供时的端粒基序。短读段必须由操作者分别显式声明 R1 与 R2；TUI 不根据文件名或目录顺序推断配对。短读段事实物化为 `raw_short_dna_reads` 的 `layout: paired` 输入，并可驱动独立 `read_qc`（fastp）及可选 `genome_survey`，但不会单独虚造 Assembly 路线。Trio 父母读段虽使用短 DNA 输入类型承载，仍以独立的母本/父本角色绑定，不作为子代短读段 QC 输入。HiFi 与子代短读段可以在同一 Assembly 采集流程中同时确认；Hi-C 清洗则依据当前意图和已确认的配对 Hi-C 输入绑定。显式中途入口采集带平台的 clean 长读段或一个已有组装 FASTA；见[中途阶段入口](tui-midstage-entry.md)。CLR 和 CycloneSEQ 仍通过文件 manifest 声明。
 
@@ -42,21 +42,35 @@ intake -> planning -> ready_to_confirm -> frozen
 
 输入解析可识别组装工具名，但仅作为临时资产角色提示，用于判断需要收集 HiFi、ONT 还是两者。它不是持久化 `WorkflowIntent` 字段，不得创建第二执行路径、预选 `assembly_selection` 或向计划草稿模型传递方法名。包含方法字段的持久化输入文档必须在 schema 校验时失败。
 
-未指定终点时，`app.workflow.recommended_workflow_for_manifest` 按材料推荐默认主线。完整基因组意图可使用 `recommended_workflow_template`，包括重复的 Review。显式指定终点时，以用户指定的阶段结束。默认模板中跟随 Assembly 的 Dedup 和 Review，不能延长“只跑到 Assembly”的请求。[阶段契约](../reference/stage-contracts.md#shared-stage-shape)
+默认推荐、完整基因组模板和指定终点的区别见[阶段契约](../reference/stage-contracts.md#shared-stage-shape)。例如“只跑到 Assembly”不能自动追加 Dedup 或 Assembly Review。
 
 <a id="readonly-plan"></a>
 
-### 从已确认材料规划到指定阶段（规划中）
+### 同机 Coding Agent 的只读规划（规划中）
 
-拟定调用为 `gene-agent plan --manifest PATH --through assembly_dedup --json`。`--through` 使用注册的阶段名。manifest 沿用现有格式和相对路径规则，提供文件、材料角色、已确认的平台及样本事实。此时用户尚在决定阶段，无需先编写 RunConfig。初次规划材料同时支持两种起点时，返回需要澄清的选择；拟用可选的 `--start-from reads|assembly` 传回用户决定。该选择只指定本次规划的起点，保留其他材料作下游证据，例如已有 FASTA 去冗余时使用的长读段。Skill 不单凭扩展名认定平台或组装来源。
+拟定调用为 `gene-agent plan --manifest PATH --through assembly_dedup --json`。`--through` 使用注册的阶段名。manifest 沿用现有格式和相对路径规则，提供文件、材料角色、已确认的平台及样本事实。此时用户尚在决定阶段，无需先编写 RunConfig。初次规划材料同时支持两种起点时，返回需要澄清的选择；拟用可选的 `--start-from reads|assembly` 传回用户决定。该选择只指定本次规划的起点，保留其他材料作下游证据，例如已有 FASTA 去冗余时使用的长读段。Coding Agent 不单凭扩展名认定平台或组装来源。
 
 规划器复用阶段推荐、描述符与输入兼容规则，输出有序的生物学阶段及条件。Inventory 仍由正式运行隐式加入。对当前目标涉及的候选逐项给出注册、输入兼容、运行环境、选择状态。方法探测沿用 `app/execution/method_preflight.py` 和环境解析层的能力，按本次候选限定范围，在配置的 Conda 环境中用只读探针验证工具可调用及所需包可用。当前 bootstrap 的入口会遍历配置目录，不能直接拿全机结果充当单个候选的结论。未探测的环境明确标为未知，探针不处理样本。候选缺工具时仍展示其余兼容候选；必要阶段的所有可行候选都已证实不可用时返回阻塞及原因。
 
-规划阶段只返回草稿。Skill 将阶段、阻塞和需要用户决定的事项讲清楚，再据用户选择生成常规 RunConfig。用户授权后走现有 `validate`、`run`。候选可用性本身不绑定 Assembly 方法，也不授予本地执行或自动 purge 的权限。规划时的观察不替代执行时的预检。[机器响应契约](../reference/data-contract.md#cli-plan-response) · [整次运行就绪边界](../reference/execution-lifecycle.md#whole-run-readiness-boundary)
+#### 从计划到启动授权
 
-最终 Review 是同一可复用阶段的第二次 occurrence。冻结将它绑定到最近的组装交接生产者 Base Polish；执行过 Base Polish 后，即使保留源组装，也评估源组装和所选抛光候选这对输入；若顾问在执行前保留源，则只评估源，验收报告标记 `not_executed_source_retained`，不计为 Racon 执行覆盖。操作者可在 occurrence 列表中删除、移动或重复 Review 及其他阶段。含 T2T 且之后没有 Review 的意图或已确认 RunConfig 仍合法；推荐不能变为校验策略。
+首次规划不要求 RunConfig。已有草稿时，拟允许 `plan` 同时接收 `--run-config PATH`，只读核对草稿与目标、主机配置是否相符。草稿超出指定终点或与已确认起点冲突时，列出差异供用户决定，不改写文件或重排阶段。[配置与执行核对](runtime-orchestration.md#public-entry-boundary)
 
-`selected_stage_occurrences` 是唯一可编辑草稿序列。重复阶段仍是独立选择，各自具有本地进程授权。方法身份和参数不是用户编写或交互采集的草稿字段。TUI 仅编辑 occurrence 顺序、本地执行授权和确认。确认通过结构化运行共用的规范 occurrence/冻结契约编译草稿；缺失必需事实时在边界拒绝，不转为参数询问。需要上游证据的运行时推荐继续延迟。规划模型失败或返回非法草稿时停止本次规划，持久草稿仍可恢复；TUI 不自行编造确定性备用阶段计划。
+Coding Agent 依据公开 CLI 和 Skill 随附的字段说明整理草稿。每个受支持的起点和终点都应列明必填事实、条件必填项、可省略值及其实际默认行为。为每一项影响实验设计的选择区分用户指示、已确认的材料事实、主机配置和待确认的建议。模板中的示例值只说明写法。
+
+| 边界 | Coding Agent 可自行完成 | 需要用户决定或已有明确授权 |
+|---|---|---|
+| 输入与范围 | 整理文件、核实格式、规范化路径、按目标生成计划 | 样本归属、含糊的配对或平台、起点、倍性等先验、终点及超出目标的附加阶段 |
+| 方法与资源 | 探测可用环境、提示不兼容项、在明确预算内安排执行 | 选择实验对照、调整 advisor 或知识来源、切换模型、变更方法约束或预算 |
+| 执行与恢复 | 写入草稿、校验、在授权范围内启动和查询、定位已交付产物 | 授予本地执行、批准过滤或 purge、改变等待策略、替用户采纳候选或重跑改变实验条件的任务 |
+
+先按已有事实和明确指示整理草稿，将缺项和冲突集中询问。仅请求规划时停在草稿。启动前用 `validate` 校验最终文件，用 `plan --run-config` 核对依赖主机设置的生效值，向用户汇总起点、终点、输入、有序阶段、关键假设、方法策略、模型与案例来源、执行授权、审批和等待方式。已有明确授权且摘要与之相符时直接执行，无需重复确认。由 `run` 重新预检和冻结。若受主机能力限制，报告阻塞与替代方案，变更设计须重新取得同意。已有自动审批策略由运行时按原契约执行。审阅配置的操作只针对新请求，不给脚本化 `run` 增加交互步骤。
+
+### TUI 的阶段序列与恢复
+
+操作者可在草稿中删除、移动或重复阶段。完整模板复用 [Assembly Review](../reference/stage-contracts.md#6-assembly-review) 评估 [Base Polish 交付的候选](../reference/stage-contracts.md#10-base-polish)。
+
+`selected_stage_occurrences` 是唯一可编辑草稿序列。重复阶段仍是独立选择，各自具有本地进程授权。方法身份和参数不是用户编写或交互采集的草稿字段。TUI 可调整阶段顺序、本地执行授权及[推荐策略](../reference/recommendation-policy.md)，再确认草稿。确认通过结构化运行共用的规范 occurrence/冻结契约编译草稿；缺失必需事实时在边界拒绝，不转为参数询问。需要上游证据的运行时推荐继续延迟。规划模型失败或返回非法草稿时停止本次规划，持久草稿仍可恢复；TUI 不自行编造确定性备用阶段计划。
 
 草稿区分三种选择状态：
 
@@ -72,19 +86,11 @@ None  -> 尚未回答阶段序列；询问阶段选择
 
 ## 整次运行冻结
 
-最终确认调用公共结构化 `run` 命令使用的同一事务式发布边界：
-
-```text
-已确认草稿 -> 已验证冻结事务 -> execute_frozen_session
-```
-
-精确冻结文件、发布顺序、哈希、幂等性和崩溃行为见[运行数据契约](../reference/data-contract.md)。部分完成或无效的冻结必须拒绝，不能静默重建输入。
-
-最终确认并通过 TTY 检查后，TUI 将校验后的配置交给 CLI 使用的同一个启动函数。预检失败时保留可编辑草稿，冻结输入尚未发布。成功后冻结依赖快照，供执行器解析依赖。[整次运行就绪边界](../reference/execution-lifecycle.md#whole-run-readiness-boundary) · [统一交互执行](runtime-orchestration.md#unified-interactive-execution)
+TUI 将已确认的 manifest 和 RunConfig 交给[共享启动函数](runtime-orchestration.md#unified-interactive-execution)。终端条件或[启动预检](../reference/execution-lifecycle.md#whole-run-readiness-boundary)未通过时保留可编辑草稿。冻结事务发布后，依赖按快照解析。部分发布或无效的冻结按[运行数据契约](../reference/data-contract.md)拒绝，不能静默重建。
 
 整次运行冻结不生成所有未来方法命令。规划期共享事实采集由声明的延迟 Assembly 范围推导：本地 Assembly 在可获得时需要规范化 `read_type`，并且必须有 manifest 基因组大小先验或位于其前方的本地 Genome Survey；否则规划和冻结校验拒绝。各阶段之后再创建[方法执行](execution.md)所述更窄的方法尝试冻结。
 
-可变草稿也携带[推荐策略契约](../reference/recommendation-policy.md)定义的两个独立推荐模式。它们是规划选择，不是方法选择；在同一整次运行冻结边界变为不可变。
+两项 Assembly 推荐策略在整次运行冻结时固定。它们决定如何推荐，不预选方法。
 
 <a id="post-freeze-convergence"></a>
 
@@ -92,4 +98,4 @@ None  -> 尚未回答阶段序列；询问阶段选择
 
 可变 TUI 生命周期止于整次运行冻结。操作者确认计划草稿后，TUI 不得保留专属执行器、评审循环、倒计时策略或进度模型，而是调用结构化运行共用的 `execute_frozen_session`。冻结前一刻 stdin 和 stdout 必须仍是真实 TTY，否则草稿保持可编辑，不发布冻结契约。
 
-结构化 `gene-agent run` 不把完整 manifest 和 RunConfig 重建成 `TuiSessionDraft`。文件本身就是已定稿草稿：校验失败在冻结前停止；成功则冻结规范语义并立即进入共享交互执行器。这保留对话采集模型尚未表达的字段，并将计划草稿编辑限定在 TUI 创建路径。
+结构化 `run` 直接使用文件，不创建 `TuiSessionDraft`。因此完整 RunConfig 能保留 TUI 尚不能采集的字段。

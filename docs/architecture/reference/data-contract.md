@@ -2,7 +2,7 @@
 
 # 运行数据契约
 
-> **状态：** 已接受；当前生命周期/证据缺口见[架构一致性](conformance.md)。
+> **状态：** 已实现的运行契约与[规划中的 CLI 响应](#cli-plan-response)分别说明。实现缺口见[架构一致性](conformance.md)。
 >
 > **阅读场景：** 精确事实所有权、运行路径、checkpoint 预算、崩溃行为、回放或保留规则。
 >
@@ -46,7 +46,9 @@ T2T 的 deterministic_baseline 使用单轮 schema-3 策略请求与批准记录
 2. 持久恢复面向最新安全前沿，尤其是阻塞人工门禁。
 3. 报告文件名和产物类型是内部实现细节。
 4. 当前参数代码中的“Planner”指阶段参数推荐器，不是父图规划或独立 Assembly 方法顾问。
-5. 公共确定性运行使用 `gene-agent run --manifest PATH --run-config PATH --data-dir PATH`。manifest 单独拥有会话身份，`data-dir` 决定 `runs/<session_id>/` 布局。RunConfig 必须明确包含 `requested_stages` JSON 列表，各项为 `{stage, allow_local_execution}`。固定方法名单由描述符默认值推导，只存于冻结 `workflow_steps`。Assembly 是阶段拥有的例外，可省略 `selected_method_names`，在上游 QC/Survey 后推荐确认；省略表示延迟绑定，显式名单必须恰好包含一个组装方法。固定阶段始终要求显式名单，读取和恢复拒绝缺失名单。列表保留字面顺序和重复 occurrence；stage 是路由选择，allow_local_execution 是进程授权，没有独立本地执行数组。`requested_stages` 不得为 null，`[]` 是合法空生物学计划；`None` 只表示未完成规划/TUI 草稿，公共入口在冻结/执行前拒绝。冻结生成唯一运行时权威 `workflow_steps`，从隐式 `step-000-inventory` 开始，后续位置 ID 如 `step-001-t2t`。运行时不得追加、重排或替换。
+5. 结构化启动使用 `gene-agent run --manifest PATH --run-config PATH --data-dir PATH`。manifest 提供 `session_id`，运行目录为 `<data-dir>/runs/<session_id>/`。RunConfig 的 `requested_stages` 必须是有序 JSON 列表，每项只含 `stage` 和 `allow_local_execution`，分别表示阶段与本地执行授权。允许重复和空列表。`null` 只表示未完成的交互草稿，不能启动。
+   - 冻结后，`workflow_steps` 是运行时唯一的阶段序列。首项为隐式的 `step-000-inventory`，后续每个阶段实例（occurrence）有独立位置 ID，如 `step-001-t2t`。运行时不得追加、重排或替换。
+   - `selected_method_names` 属于冻结步骤，用户不在 `requested_stages` 中填写。固定方法阶段由注册表生成明确名单，读取和恢复拒绝名单缺失。Assembly 可省略名单，由阶段在上游证据具备后绑定方法。若冻结记录已含该名单，必须恰有一个组装方法。
 6. Review 位置保留字面 RunConfig 数据；Assembly/T2T 不建立强制 Review，冻结不合成。明确请求的 Review 带 `review_target = {resource_type: "assembly", producer_step_id: "..."}`，绑定最近前置组装交接 occurrence。
 7. Gene Agent 是单操作者本地 pip 工具，信任控制运行目录的操作系统账户。完整性校验针对部分写入、崩溃、不兼容版本、意外损坏；不提供针对同一操作者的对抗隔离。
 
@@ -54,7 +56,9 @@ T2T 的 deterministic_baseline 使用单轮 schema-3 策略请求与批准记录
 
 ### 公共规划响应 v1（规划中）
 
-`plan --json` 返回调用时的规划结果。相同的计划可用 `plan_id` 引用，作为不透明字符串交给调用者。ID 在同一份结果的传递中保持稳定，重新探测可以产生新计划。它不占用会话目录；正式运行的 `session_id` 仍由 manifest 提供。只有确认后的 RunConfig 进入冻结事务。观察已有运行时继续使用 `inspect` 的 `supervision_state` 和 `workflow_progress`。a6 的现有消费者可以继续读取 `validate` 的 `valid/error/warnings` 及原有 inspect 字段。
+机器模式的 stdout 只输出一个 JSON 对象，进度与人读诊断写入 stderr。警告和错误在响应中可查。大型产物返回路径或引用，所有摘要隐藏凭据。保留 `validate` 默认 JSON 和 `inspect --json` 已有字段。以下状态、退出码和 schema 仅适用于 `plan`。
+
+`plan --json` 返回调用时的规划结果。相同的计划可用 `plan_id` 引用，作为不透明字符串交给调用者。ID 在同一份结果的传递中保持稳定，重新探测可以产生新计划。它不占用会话目录；正式运行的 `session_id` 仍由 manifest 提供。只有确认后的 RunConfig 进入冻结事务。观察已有运行时继续使用 `inspect` 的 `supervision_state` 和 `workflow_progress`。0.1.0a6 的现有消费者可以继续读取 `validate` 的 `valid/error/warnings` 及原有 inspect 字段。
 
 下列 JSON Schema 定义首版规划结果与命令错误的必需字段。阶段名、材料角色和方法 ID 使用现有注册表或输入契约中的名称。新增可选字段保持向前兼容，改变已有字段类型或含义需要新版本。
 
@@ -78,14 +82,44 @@ T2T 的 deterministic_baseline 使用单轮 schema-3 策略请求与批准记录
       "properties": {
         "status": {"enum": ["ready_for_review", "clarification_required", "blocked"]},
         "plan_id": {"type": "string", "minLength": 1},
-        "target_stage": {"type": "string"},
+        "target_stage": {"type": "string", "minLength": 1},
+        "error": false,
+        "configuration": {
+          "type": "object",
+          "required": ["scope", "model", "model_source", "case_directory", "case_source"],
+          "properties": {
+            "scope": {"enum": ["host_defaults", "run_config"]},
+            "model": {"type": ["string", "null"]},
+            "model_source": {"enum": ["environment", "dotenv", "default", "unset", "unknown"]},
+            "case_directory": {"type": ["string", "null"]},
+            "case_count": {"type": ["integer", "null"], "minimum": 0},
+            "parameter_eligible_count": {"type": ["integer", "null"], "minimum": 0},
+            "case_source": {"enum": ["host", "run_config", "disabled", "unset", "unknown"]}
+          },
+          "allOf": [
+            {
+              "if": {"properties": {"case_source": {"enum": ["host", "run_config"]}}},
+              "then": {"properties": {"case_directory": {"type": "string", "minLength": 1}}},
+              "else": {"properties": {"case_directory": {"type": "null"}, "case_count": {"type": "null"}, "parameter_eligible_count": {"type": "null"}}}
+            },
+            {
+              "if": {"properties": {"model_source": {"enum": ["unknown", "unset"]}}},
+              "then": {"properties": {"model": {"type": "null"}}},
+              "else": {"properties": {"model": {"type": "string", "minLength": 1}}}
+            },
+            {
+              "if": {"properties": {"scope": {"const": "host_defaults"}}},
+              "then": {"properties": {"case_source": {"enum": ["host", "unset", "unknown"]}}}
+            }
+          ]
+        },
         "inputs": {"type": "array", "items": {"$ref": "#/$defs/input"}},
         "stages": {"type": "array", "items": {"$ref": "#/$defs/stage"}},
         "method_candidates": {"type": "array", "items": {"$ref": "#/$defs/method"}},
         "decisions_required": {"type": "array", "items": {"$ref": "#/$defs/issue"}},
         "blockers": {"type": "array", "items": {"$ref": "#/$defs/issue"}}
       },
-      "required": ["plan_id", "target_stage", "inputs", "stages", "method_candidates", "decisions_required", "blockers"]
+      "required": ["plan_id", "target_stage", "configuration", "inputs", "stages", "method_candidates", "decisions_required", "blockers"]
     },
     {
       "properties": {"status": {"const": "error"}, "error": {"$ref": "#/$defs/issue"}},
@@ -95,11 +129,23 @@ T2T 的 deterministic_baseline 使用单轮 schema-3 策略请求与批准记录
   "allOf": [
     {
       "if": {"properties": {"status": {"const": "ready_for_review"}}},
-      "then": {"properties": {"next_action": {"properties": {"type": {"const": "review_plan"}}}}}
+      "then": {
+        "properties": {
+          "next_action": {"properties": {"type": {"const": "review_plan"}}},
+          "decisions_required": {"maxItems": 0},
+          "blockers": {"maxItems": 0}
+        }
+      }
     },
     {
       "if": {"properties": {"status": {"const": "clarification_required"}}},
-      "then": {"properties": {"next_action": {"properties": {"type": {"const": "ask_user"}}}, "decisions_required": {"minItems": 1}}}
+      "then": {
+        "properties": {
+          "next_action": {"properties": {"type": {"const": "ask_user"}}},
+          "decisions_required": {"minItems": 1},
+          "blockers": {"maxItems": 0}
+        }
+      }
     },
     {
       "if": {"properties": {"status": {"const": "blocked"}}},
@@ -138,7 +184,9 @@ T2T 的 deterministic_baseline 使用单轮 schema-3 策略请求与批准记录
 }
 ```
 
-`null` 表示材料事实不足或该项未探测。方法身份如 `assembly.candidate.hifiasm` 来自注册表。输入兼容且环境可用的 Assembly 候选仍为 `deferred`，最终身份取决于上游证据与方法确认。
+未给 RunConfig 时，`configuration.scope=host_defaults` 只描述主机默认值。传入草稿后，`run_config` 表示已按草稿解析覆盖关系。`disabled` 表示显式关闭，`unset` 表示未配置，`unknown` 表示无法确认，此时相应值为 `null`。探测外置案例库时，同时给出 `case_count` 与 `parameter_eligible_count`。未探测或加载失败时不填零，失败原因列入阻塞项。摘要不返回凭据，也不能据此推断模型已调用或案例已命中。草稿与目标的冲突列入待确认事项。
+
+候选的兼容性或环境可用性为 `null` 时，表示材料事实不足或该项未探测。方法身份如 `assembly.candidate.hifiasm` 来自注册表。输入兼容且环境可用的 Assembly 候选仍为 `deferred`，最终身份取决于上游证据与方法确认。
 
 | 结果 | 退出码 | 内容与下一步 |
 |---|---|---|
@@ -147,7 +195,9 @@ T2T 的 deterministic_baseline 使用单轮 schema-3 策略请求与批准记录
 | `blocked` | 0 | `blockers` 至少一项，如 `missing_tool`，附受影响的方法、环境及恢复建议，`resolve_blocker`。 |
 | `error` | 非零 | 请求无法解析或规划器自身失败，返回结构化 `error`。例如 `invalid_manifest` 对应 `correct_input`。 |
 
-`next_action` 供调用者决定下一步。任何计划状态都不能代替执行授权、持久评审决定或阶段产物验收。
+状态按 `error`、`blocked`、`clarification_required`、`ready_for_review` 的顺序判定。只有独立于待确认选择、已能证明阻止当前目标的条件才进入 `blockers`。单个候选不可用只影响该候选。存在阻塞时仍应一并列出已知的待确认事项。可供审阅时，两份列表都必须为空。
+
+`next_action` 供调用者决定下一步。缺少用户事实时，`decisions_required` 应逐项说明需要回答的问题和受影响的选择。能解析但没有受支持路线的请求返回 `blocked` 和 `unsupported_route`，与可修复的环境缺项 `missing_tool` 区分。任何计划状态都不能代替执行授权、持久评审决定或阶段产物验收。
 
 <a id="3-replay-terminology"></a>
 
@@ -443,7 +493,7 @@ data/
 1. 持久精确方法请求，含允许方法集合。
 2. 调用模型一次，单独持久原始响应。
 3. 验证明示 `recommended_method`、读段类型、路线、输入兼容、描述符支持身份。
-4. 持久解析推荐，请求人工确认。
+4. 持久化解析后的推荐，通过 [`route_selection` 门禁](#review-wait-policy)确认。
 5. 确认后绑定紧凑 `assembly_selection`，启动独立参数推荐事务。
 
 选定路线却无明确方法的响应拒绝。原始响应发布后、下一 checkpoint 前崩溃时，通过不可变请求哈希恢复，不再次调用。Checkpoint 只存三个引用和紧凑接受选择/profile；提示词、响应、推理、QC/Survey 证据、候选目录留在产物。
@@ -531,9 +581,37 @@ Checkpoint `active_interrupt` 只含有界控制数据：
 
 `payload.max_blocked_seconds` 是有效冻结策略值。运行全局 `ReviewPolicyConfig.max_blocked_seconds` 默认 300；唯一覆盖为 `review_policy.stages[stage].max_blocked_seconds`，只允许注册的评审阶段。有效值冻结到每个请求的评审所属阶段。一次阶段覆盖作用于该阶段全部门，包括 Assembly 参数审批与路线选择，没有门专属超时配置。Assembly Review 除非通过 `review_policy.stages.assembly_review` 显式覆盖，否则沿用全局值。
 
-值表示前台行为，不是持久截止时间。新运行进入同一附着执行器；结构化运行全部阶段为零等待时不要求 TTY，其余情况冻结前验证 stdin/stdout TTY；TUI 交互入口仍要求 TTY。`-1` 无限等，`0` 按[零等待策略](../topics/review-and-resume.md)立即采用可用产物、执行有效参数或沿用输入，正数是回车认领倒计时，到期触发既有合格 resolver。前台循环共享，决策保持门专属，由注册表声明。
+<a id="review-wait-policy"></a>
 
-`auto_decidable` 表示 LLM resolver 的资格；零等待是否有规则由注册表 `zero_wait_policy` 决定，inspect 将两者分别投影，不能将 false 解读为禁止所有自动动作。`recommendation_error` 保存解析及阶段语义校验错误，属于不可变请求内容；零等待拒绝该错误，不按合法保留建议处理。
+### 前台等待与门禁动作
+
+等待值只控制当前前台执行器。结构化新运行仅在本次计划涉及的所有评审阶段（含 Inventory）有效等待均为零时可无 TTY 运行。其他情况和 TUI 启动都要在冻结前验证 stdin 和 stdout 的 TTY。
+
+| 有效等待秒数 | 前台行为 |
+|---|---|
+| `-1` | 等待人工决定，无倒计时。 |
+| `0` | 立即执行当前请求允许的注册动作。自动动作失败时报错，保留 checkpoint，不切换到人工菜单。Hi-C 失败交接见下表。 |
+| 正数 | 操作者可按回车接管。到期只能执行合格的自动动作，无合格动作时等待人工决定。 |
+
+下表对应 `app/review/gates.py` 的注册项。`—` 表示没有专用 `zero_wait_policy`，此时仍可使用已绑定的有效推荐。`auto_decidable` 只表示 LLM 评审资格。`inspect` 分别投影这两项。所有动作均须通过当前请求允许的决策与证据校验。
+
+| 阶段 | 门禁 | `zero_wait_policy` | 零等待动作 |
+|---|---|---|---|
+| `inventory` | `inventory_review` | `continue` | 输入校验通过后继续。 |
+| `assembly` | `route_selection` | `—` | 执行有效的路线推荐。 |
+| `assembly` | `parameter_approval` | `—` | 批准请求绑定的参数推荐。 |
+| `assembly_dedup` | `dedup_recommendation` | `finishing` | 按下述候选规则执行。 |
+| `assembly_review` | `assembly_review` | `finish_review` | 评估成功后采纳当前交付，不以比较基线替换，不调用模型决定终止。 |
+| `hic_scaffolding` | `parameter_approval` | `—` | 批准请求绑定的参数推荐。 |
+| `hic_scaffolding` | `hic_scaffolding` | `adopt_result` | 采纳有效候选。失败交接没有可采纳候选时保持阻塞，等待人工处理。 |
+| `gapcloser` | `finishing_recommendation` | `finishing` | 按下述候选规则执行。 |
+| `gapcloser` | `gapcloser_adoption` | `adopt_result` | 采纳有效候选。 |
+| `t2t` | `finishing_recommendation` | `finishing` | 按下述候选规则执行。 |
+| `t2t` | `t2t_review` | `adopt_patches` | 采纳可选补丁，没有可选补丁时沿用输入。 |
+| `base_polish` | `finishing_recommendation` | `finishing` | 按下述候选规则执行。 |
+| `base_polish` | `base_polish_adoption` | `adopt_result` | 采纳有效候选。 |
+
+`finishing` 策略先拒绝推荐错误。有候选时采纳最新有效候选，已尝试但没有新候选时沿用输入。首次尝试前执行有效推荐或按合法建议保留输入。遵守阶段预算，保留策略依据。`recommendation_error` 记录解析和语义校验错误，不能解释为保留输入的建议。采纳只证明相应动作已通过执行校验，不能证明质量改善。
 
 不可变请求存在后才计时。参数门超时只批准请求绑定的精确推荐，不生成、编辑、合并、替换值。Resolver 资格、请求/推荐绑定、理由产物、类型化意图/应用生命周期仍权威。自动决策还须内部恢复事务来源和绑定倒计时 metadata 指明当前 `foreground_countdown`；决策来源仍由 resolver 拥有（`llm_provisional` 或 `auto_rule`），请求 metadata 不能自授权。
 

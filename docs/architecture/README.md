@@ -24,10 +24,15 @@
 flowchart LR
     operator["操作者"] --> run["结构化 gene-agent run"]
     operator --> tui["可选 TUI 与规划"]
-    skill["本机 CLI 操作 Skill"] -.-> agent["同一主机上的用户 agent"]
+    skill["本机 CLI 操作 Skill"] -.-> agent["同机 Coding Agent"]
+    operator --> agent
     agent --> run
-    run --> start["共享运行启动"]
-    tui --> start
+    operator --> rerun["rerun-assembly 复用已有结果"]
+    run -->|读取文件| inputs["manifest + RunConfig"]
+    tui -->|确认草稿后生成| inputs
+    rerun -->|准备新会话配置| inputs
+    inputs --> prepare["统一校验与规范化"]
+    prepare --> start["共享启动与预检"]
     start --> freeze["整次运行输入冻结"]
     freeze --> orchestration["运行时编排"]
     orchestration --> stage["编译后的阶段子图"]
@@ -35,12 +40,13 @@ flowchart LR
     execution --> data["数据与存储"]
     data --> evidence["执行证据"]
     data --> resources["资源交接"]
-    stage --> review["人工评审"]
-    review --> resume["恢复事务"]
+    stage --> review["按需进入评审门禁"]
+    review --> decision["人工或已授权的自动决定"]
+    decision --> resume["持久决策事务"]
     resume --> orchestration
 ```
 
-本机 agent 依据操作 Skill，通过 shell 调用与操作者相同的 CLI。CLI 和 TUI 将确认且校验后的配置交给同一个启动函数。[操作入口与分析交付](topics/system-map.md#local-cli-agents) · [统一交互执行](topics/runtime-orchestration.md#unified-interactive-execution)
+操作者或同机 Coding Agent 通过 `run` 提交配置文件。TUI 确认草稿后在内存中生成 manifest 和 RunConfig，`rerun-assembly` 则为新会话准备这两份输入。三个入口都调用 `prepare_session_inputs` 校验和规范化输入，再交给 `start_prepared_run` 启动。评审和恢复沿用原会话。[入口职责](topics/system-map.md#local-cli-agents) · [共享启动](topics/runtime-orchestration.md#unified-interactive-execution)
 
 整次运行冻结 manifest、运行配置和依赖快照。进入具体方法后，系统在 `Runner` 启动前另行冻结这一次尝试。
 
@@ -51,12 +57,12 @@ flowchart LR
 | 问题 | 入口 | 按需继续 |
 |---|---|---|
 | 整个系统是什么？ | [`topics/system-map.md`](topics/system-map.md) | 该页链接的运行时、数据与阶段契约 |
-| 目录和目标如何变成阶段草稿？ | [本机 agent 与 Skill](topics/system-map.md#local-cli-agents) | [只读规划（规划中）](topics/tui-and-planning.md#readonly-plan)、[机器响应契约](reference/data-contract.md#cli-plan-response) |
+| 从目录和目标到执行，哪些决定需要用户确认？ | [同机 Coding Agent 与 Skill](topics/system-map.md#local-cli-agents) | [只读规划与授权（规划中）](topics/tui-and-planning.md#readonly-plan)、[机器响应契约](reference/data-contract.md#cli-plan-response)、[独立黑盒验收](reference/conformance.md#agent-black-box) |
 | 结构化文件或 TUI 请求如何成为一次运行？ | [`topics/tui-and-planning.md`](topics/tui-and-planning.md) | [`topics/runtime-orchestration.md`](topics/runtime-orchestration.md)、冻结数据契约 |
 | 父图如何路由？ | [`topics/runtime-orchestration.md`](topics/runtime-orchestration.md) | 阶段契约与评审/恢复 |
 | 命令如何冻结、执行和收集？ | [`topics/execution.md`](topics/execution.md) | 执行生命周期与执行证据 |
 | 每种事实存放在哪里？ | [`topics/data-and-storage.md`](topics/data-and-storage.md) | 数据、资源与证据契约 |
-| 评审如何采纳候选、恢复或提出重试？ | [评审与恢复](topics/review-and-resume.md) | [Assembly 内部迭代（规划中）](topics/review-and-resume.md#assembly-quality-retry) |
+| 评审如何采纳候选、恢复或提出重试？ | [评审与恢复](topics/review-and-resume.md) | [Assembly 内部质量迭代（暂缓）](topics/review-and-resume.md#assembly-quality-retry) |
 | 方法参数如何提出并获批？ | [`topics/parameter-recommendation.md`](topics/parameter-recommendation.md) | 参数与执行契约 |
 | bootstrap 负责什么？ | [`topics/bootstrap.md`](topics/bootstrap.md) | 描述符与治理契约 |
 | AutoHiC 路径有什么不同？ | [`topics/autohic.md`](topics/autohic.md) | 参数、执行与资源契约 |
@@ -70,14 +76,14 @@ flowchart LR
 
 | 权威契约 | 职责 |
 |---|---|
-| [`reference/data-contract.md`](reference/data-contract.md) | 运行所有权、生命周期事实身份与唯一性、共享进度归约、checkpoint 边界、产物引用、Ledger/报告权威、保留与崩溃规则 |
+| [`reference/data-contract.md`](reference/data-contract.md) | [CLI 规划响应](reference/data-contract.md#cli-plan-response)、冻结步骤、[评审等待与门禁动作](reference/data-contract.md#review-wait-policy)、持久事实、进度与恢复 |
 | [`reference/execution-lifecycle.md`](reference/execution-lifecycle.md) | 整次运行的执行就绪、freeze/run/collect 图、尝试所有权与终态、方法处置、恢复路由和阶段适配器边界 |
 | [`reference/execution-evidence.md`](reference/execution-evidence.md) | 运行时结果与持久进程证据、日志引用的区别 |
 | [`reference/resource-handoff.md`](reference/resource-handoff.md) | 当前逻辑资源、不可变组装交付、解析优先级、Read QC 谱系和 FOFN 边界 |
 | [`reference/shared-facts.md`](reference/shared-facts.md) | 跨阶段生物学事实、基因组大小解析优先级、规划事实收集与冲突行为 |
-| [`reference/recommendation-policy.md`](reference/recommendation-policy.md) | Assembly 方法/路线与参数推荐各自独立的 advisor/baseline 模式 |
+| [`reference/recommendation-policy.md`](reference/recommendation-policy.md) | 各阶段顾问与确定性基线、模型依赖和策略证据 |
 | [`reference/parameter-recommendation.md`](reference/parameter-recommendation.md) | 精确模型 DTO、schema-3 证据、稀疏响应、审批和重试语义 |
-| [`reference/casepack.md`](reference/casepack.md) | Assembly v5 案例消费：活动目录、精简的来源方法证据、跨方法检索与软件解释 |
+| [`reference/casepack.md`](reference/casepack.md) | Assembly 案例消费，涵盖 `recommendation-cases.v1` 交换格式、来源优先级、检索与软件解释 |
 | [`reference/stage-contracts.md`](reference/stage-contracts.md) | 生物阶段输入/输出、阶段结果与方法处置、注册方法角色、QC 事实与评审触发条件 |
 | [`reference/descriptors.md`](reference/descriptors.md) | 软件包与方法能力元数据 |
 | [`reference/governance.md`](reference/governance.md) | 权威来源、变更控制与质量门禁政策 |
@@ -85,13 +91,17 @@ flowchart LR
 
 <a id="status-vocabulary"></a>
 
-## 状态词汇
+## 术语与状态
 
-- **已实现（implemented）**：链接的代码和测试实现了所述边界。
-- **规划中（planned）**：已接受的设计，当前产品尚不可用。
-- **一致性欠账（conformance-debt）**：已接受契约与实现仍有差异。
+| 术语 | 本目录中的含义 |
+|---|---|
+| Coding Agent、Skill、顾问 | Coding Agent 是同机操作 CLI 的外部客户端。Skill 是随包操作说明。顾问是 Gene Agent 在运行中按策略调用的推荐组件。 |
+| 规划、校验、预检 | 规划提出阶段草稿，校验检查输入和配置，启动预检检查本次运行的必要依赖。这三步均不授予执行权限。 |
+| 阶段、阶段实例、方法尝试 | 阶段是注册的能力。阶段实例（occurrence）是它在冻结计划中的一次出现。方法尝试（attempt）属于某个实例。 |
+| Assembly Review、评审门禁 | 前者是可重复的评估阶段。后者处理一次决策，可能由人工或已授权的规则完成。 |
+| 软件知识、外置案例库 | 随 wheel 分发的软件指导与主机提供的文献案例分别记录。启用顾问并不保证使用了外置案例。 |
 
-专题不得将规划中的行为描述为已实现。参考契约不得静默吸收实现例外，应将缺口记录到 [`reference/conformance.md`](reference/conformance.md)。
+**已实现**表示有代码和测试依据，真实样本验收另列。**规划中**表示设计已接受、当前版本不可用。**暂缓**表示保留设计但不纳入本轮开发。**一致性欠账**表示实现或验收与契约仍有差距，关闭条件见[架构一致性](reference/conformance.md)。同页包含多种状态时，在对应小节明确标注。
 
 更细的 `wired`、`executable`、`partial`、`placeholder` 和 `absent` 标签仅用于持续维护的 [LangGraph 实现地图](langgraph-implementation-map.md)，用于分类当前节点和方法，不替代上述三种专题/契约状态。
 

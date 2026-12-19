@@ -62,7 +62,7 @@
 
 注释只解释不明显的理由。架构正文和 PR 描述应陈述最终行为及 diff 无法直接说明的决策，省略中间尝试、被放弃的方案和从未合并的状态。
 
-纯文档变更无需完整执行器测试；增加必需文档或路径时，应保持项目结构测试通过。
+纯文档变更运行 `pytest -q tests/test_documentation_contracts.py tests/test_project_scaffold.py`。文档测试核对引用路径、方法清单和评审门禁注册表，并检查架构正文中逐字重复的长段落。语义一致性仍需对照契约与实现复核。
 
 <a id="repository-quality-gates"></a>
 

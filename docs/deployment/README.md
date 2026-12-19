@@ -6,7 +6,7 @@
 
 ## 独立分发与验收
 
-首轮独立分发覆盖本机 CLI、Codex Skill、配置校验、主机就绪、Assembly 到 Dedup、状态查询和结果定位。Genome Survey 可作为 Assembly 的输入，Review、Hi-C、精修和 TUI 保有各自的既有验收。案例扩展、论文采集和其他 agent 接入另按需求安排。
+0.1.0a6 已通过测试机独立小样本验收。Skill ZIP 包含一份环境映射示例和两对输入与运行模板，分别用于从原始材料开始和从已有组装进入 Dedup。Review、Hi-C、精修和 TUI 保有各自的验收，不能据此推断 Skill 已能独立引导所有这些任务。
 
 | 内容 | 分发位置 |
 |---|---|
@@ -23,7 +23,11 @@ python scripts/build_distribution.py /path/to/dist
 
 目标主机用 `python -m pip install /path/to/gene_agent-0.1.0a6-py3-none-any.whl` 安装本批 wheel。将 Skill ZIP 解压到目标项目的 `.agents/skills/`，或解压到当前用户的 `~/.agents/skills/` 跨项目使用。确认 `gene-agent/SKILL.md`、`references/` 和 `templates/` 随目录一起保留。用 `gene-agent --version` 对照 Skill 的 `VERSION`。配置外部工具后将 `GENE_AGENT_ENVS_CONFIG` 设为活动映射的绝对路径，可用 `gene-agent bootstrap --config PATH` 初始化。
 
-CI 从独立环境安装 wheel，在检出目录之外验证知识加载、配置校验、预检错误、最小启动及状态查询。测试机验收再用新版 `inspect --json` 读取 alpha.5 现存批次，并用同一套工具、输入和配置跑一条使用新 session ID 的 Assembly → Dedup。两项验收提供不同的运行证据。
+CI 在检出目录之外验证安装后的知识加载、配置校验、预检错误、最小启动及状态查询。下一版发布还应从解压后的 Skill 检查以下内容，再执行[不同模型的独立黑盒验收](../architecture/reference/conformance.md#agent-black-box)。
+
+- 每条声明支持的常规任务都有可用的随包模板和操作说明。逐一检查引用文件存在、命令与所装版本一致。未覆盖的任务写明限制，操作步骤不依赖仓库路径或内部 Python 接口。
+- 按任务列出用户需提供的事实、可从输入读取的事实和必须确认的选择。字段说明给出所在文件、类型、可选值、必填条件、省略行为、路径基准及常见错误。说明如何配置模型、接入案例库、核对启动摘要和查询运行证据。
+- 填写用的模板不预授执行或审批权限，不预选样本先验、对照策略或等待方式。完整示例与待填模板明确分开。用已知用户答复补全草稿后校验，另测缺项时能否停下来。
 
 <a id="one-authority-per-operation"></a>
 

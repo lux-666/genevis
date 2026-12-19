@@ -2,7 +2,7 @@
 
 # 项目 Bootstrap
 
-> **状态：** 已实现，为可选机器配置助手
+> **状态：** 已实现机器配置、模型配置与环境验证。主机默认案例目录及公开配置摘要规划中。
 >
 > **阅读场景：** 初始化、手动编辑或修复 `config/envs.yaml` 与 `.env`，或在冻结运行前诊断已配置包与 Conda 就绪状态。
 >
@@ -18,7 +18,11 @@
 
 ## 边界
 
-Bootstrap 准备可变机器/项目配置，不是工作流运行，不拥有生物学输入，也不是每次执行的必经步骤。操作者可直接创建或编辑 `config/envs.yaml`、`.env`；bootstrap 是生成、扩展、验证这些文件并实施有限布局修复的辅助入口。
+Bootstrap 负责机器或项目的可变配置。操作者可直接编辑环境映射及项目 `.env`，也可使用 `gene-agent bootstrap --config PATH` 初始化，或用 `gene-agent bootstrap --config PATH --update` 选择更新项。
+
+**模型配置。** 通过 `bootstrap` 配置 Gene Agent 调用的 LLM，模型名、服务地址和密钥分别对应 `GENE_AGENT_LLM_MODEL`、`GENE_AGENT_LLM_BASE_URL`、`GENE_AGENT_LLM_API_KEY`。已导出的变量优先于项目 `.env`。外部 Coding Agent 自己使用的模型由其宿主管理。本次运行中哪些阶段调用顾问由 [RunConfig 推荐策略](../reference/recommendation-policy.md)决定。
+
+**配置核对（规划中）。** [公开机器接口](runtime-orchestration.md#public-entry-boundary)应区分模型已配置、协议探测通过与实际请求成功。主机可配置 Assembly 默认案例目录，运行级覆盖与关闭规则由[案例契约](../reference/casepack.md#case-source-precedence)定义。
 
 `docs/examples/envs.yaml.example` 是已提交的通用种子。默认活动 `config/envs.yaml` 是被 Git 忽略的机器本地状态，由 bootstrap 或操作者创建；活动文件缺失时，执行绝不回退到示例。活动配置选择与执行共享优先级：显式 `bootstrap --config PATH`、`GENE_AGENT_ENVS_CONFIG`、仓库默认值。调用者可能使用不同当前目录时，覆盖路径应为绝对路径：相对覆盖跟随调用者当前目录，默认 `config/envs.yaml` 则锚定检出目录。
 
@@ -81,7 +85,7 @@ Bootstrap 验证已声明范围，不证明所有可能工作流的安装完整�
 
 ## 与两个冻结边界的关系
 
-`config/envs.yaml` 是可变机器状态。操作者之后确认 TUI 计划时，整次运行冻结将选定环境/包闭包及必需类型化数据库注册表捕获到 `control/dependency_manifest.json`。冻结执行器从快照解析，不使用后续 bootstrap 或手动修改。每个可执行方法再从已批准输入与冻结依赖创建更窄的方法尝试冻结。
+`config/envs.yaml` 是可变机器状态。所有新运行在整次运行冻结时将选定环境/包闭包及必需类型化数据库注册表捕获到 `control/dependency_manifest.json`。冻结执行器从快照解析，不使用后续 bootstrap 或手动修改。每个可执行方法再从已批准输入与冻结依赖创建更窄的方法尝试冻结。
 
 唯一隐式 dotenv 来源是活动主机映射所选项目旁的 `.env`：默认 `config/envs.yaml` 对应仓库根 `.env`；显式或 `GENE_AGENT_ENVS_CONFIG` 指向其他 `config/` 下路径时，对应那个项目根 `.env`。调用者当前目录的 `.env` 绝不是备用来源。已导出的变量仍通过 setdefault 加载保持优先。
 

@@ -55,6 +55,38 @@ def _markdown_anchors(text: str) -> set[str]:
 
 
 class DocumentationContractTests(unittest.TestCase):
+    def test_review_matrix_matches_registered_gates(self) -> None:
+        from app.review.gates import planned_review_gates, registered_review_stages
+
+        contract = (
+            PROJECT_ROOT / "docs/architecture/reference/data-contract.md"
+        ).read_text()
+        matrix = contract.split('<a id="review-wait-policy"></a>')[1].split("## 13.")[0]
+        rows = re.findall(
+            r"^\| `(\w+)` \| `(\w+)` \| `([\w—]+)` \|", matrix, re.MULTILINE
+        )
+        gates = planned_review_gates(registered_review_stages())
+        self.assertCountEqual(
+            rows, [(g.stage, g.gate_id, g.zero_wait_policy or "—") for g in gates]
+        )
+
+    def test_architecture_evidence_and_unique_contracts(self) -> None:
+        owners: dict[str, str] = {}
+        for page in sorted((PROJECT_ROOT / "docs/architecture").rglob("*.md")):
+            for number, line in _markdown_lines(page.read_text()):
+                location = f"{page.relative_to(PROJECT_ROOT)}:{number}"
+                for path in re.findall(
+                    r"`((?:app|tests|scripts)/[\w./-]+\.py)\b", line
+                ):
+                    self.assertTrue(
+                        (PROJECT_ROOT / path).is_file(), f"{location} {path}"
+                    )
+                if len(line) >= 120 and not line.startswith((">", "|")):
+                    self.assertNotIn(
+                        line, owners, f"{location} repeats {owners.get(line)}"
+                    )
+                    owners[line] = location
+
     def test_implementation_map_method_inventory_matches_the_registry(self) -> None:
         from app.schemas.descriptors import DescriptorRegistry
 
