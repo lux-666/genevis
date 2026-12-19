@@ -505,15 +505,7 @@ trace 是报告生成，不是轮询协议。公共输出为 `reports/session_su
 
 ### 比较两次已完成的组装
 
-先查看各自会话摘要中的 `quality_observations` 和 `assembly_attribution`，核对工具警告、参数的实际作用、各分支评审覆盖和最终交付。在安装 Gene Agent 的 Python 环境中，传入两个已完成的运行目录即可离线对比，无需重跑组装。
-
-```bash
-gene-agent compare-assemblies \
-  /server/path/data/runs/baseline \
-  /server/path/data/runs/advisor > comparison.json
-```
-
-长度差按第二组减第一组计算。先看 `primary.delta_bp`，再看 `final.delta_bp`。两者不同，展开两组的 `postprocessing`，在 `different_retention` 核对两份主组装共有、最终保留份数不同的序列。追溯不到主组装时相应字段为 `null`。旧记录缺少警告字段时仍需查原日志。详见[质量警告与交付归因](../architecture/reference/stage-contracts.md#质量警告与交付归因)。
+分别运行 `gene-agent inspect --session-id SESSION --data-dir DATA_ROOT --json`，核实两次运行的 `final_assembly`。需要质量警告时再加 `--trace` 生成会话摘要。使用各自的 `artifacts/index.jsonl` 定位主组装与后处理产物，按产物引用核对评审包中的候选和指标。跨运行比较由用户或同机 Coding Agent 按已确认的评价口径完成。[质量警告与交付归因](../architecture/reference/stage-contracts.md#质量警告与交付归因)
 
 <a id="review-interactively"></a>
 

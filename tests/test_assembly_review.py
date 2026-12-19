@@ -1564,10 +1564,12 @@ class AssemblyReviewStageTests(unittest.TestCase):
             trace = build_session_trace(result["data_dir"], result["session_id"])
             self.assertEqual(trace["quality_observations"], [quality])
             self.assertIn("16/95", render_trace_markdown(trace))
-            [branch] = trace["assembly_attribution"]["branches"]
-            [review] = branch["reviews"]
-            self.assertIn("busco", review["signals"]["available"])
-            self.assertIsNone(branch["is_final_delivery"])
+            [candidate] = report_data["candidates"]
+            self.assertIn("busco", candidate["signals"]["available"])
+            self.assertEqual(
+                candidate["primary_output_ref"],
+                ar_out["candidates"][0]["primary_output_ref"],
+            )
 
             artifact_events = [
                 json.loads(line)

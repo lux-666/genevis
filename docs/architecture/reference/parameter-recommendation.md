@@ -212,7 +212,7 @@ Assembly 输入存在性信号来自资产注册表，快照进类型化 `Assemb
 
 ## Hifiasm ONT 参数行为审计
 
-成功执行的主组装在产物索引的 `provenance.parameter_audit` 中记录稀疏 L2 的逐项审计。Review 和会话摘要通过 `assembly_attribution.branches[].parameter_audit` 展示结果。`evidence_refs` 串联模型请求与原始响应、解析、目录与事实快照、推荐、审批、冻结参数、命令和执行记录。基线的空 L2 映射保留空列表。`recommendation` 记录策略、是否跳过模型及请求里实际提供的外部案例数。案例出现在请求中不能证明模型采纳了它。
+成功执行的主组装在产物索引的 `provenance.parameter_audit` 中记录稀疏 L2 的逐项审计。根据评审包中候选的 `primary_output_ref.artifact_id` 定位索引行。`evidence_refs` 串联模型请求与原始响应、解析、目录与事实快照、推荐、审批、冻结参数、命令和执行记录。基线的空 L2 映射保留空列表。`recommendation` 记录策略、是否跳过模型及请求里实际提供的外部案例数。案例出现在请求中不能证明模型采纳了它。
 
 行为依据随参数目录冻结。仅在执行日志尾部提供唯一、精确匹配的 Hifiasm 版本，且批准值与冻结值、命令实参一致时分类。首批规则依据 ONT Benchmark 反馈中对 `0.25.0-r726` 的核查，限该版本。规则只解释已经执行的命令，不注入默认值或改写审批。
 

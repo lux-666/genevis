@@ -6,7 +6,6 @@ import json
 import logging
 from typing import Any
 
-from app.domains.assembly.attribution import attribution_markdown
 from app.domains.assembly.quality import quality_markdown
 
 logger = logging.getLogger(__name__)
@@ -23,7 +22,6 @@ def _render_assembly_review_markdown(payload: dict[str, Any], *, title: str) -> 
         ),
         "",
         *quality_markdown(payload.get("quality_observations", [])),
-        *attribution_markdown(payload.get("assembly_attribution", {})),
         "## Candidate Metrics",
         "",
         (

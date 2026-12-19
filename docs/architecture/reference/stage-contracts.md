@@ -290,17 +290,9 @@ Review 的 Assembly 参数质量诊断要求冻结评审目标由 Assembly 直�
 
 `quality_observations` 单独记录工具状态与质量观察。`calcuts` 的阈值复查提示、BUSCO 内部终止密码子警告可以同时具有 `execution_status = success` 和 `quality_status = warning`。保留候选、尝试、原文及运行内来源路径。BUSCO 显式计数优先，已知分子且原文省略分母时使用完整标记数。无法提取的计数留空。`no_known_warning` 只表示在已检查的文本中未匹配已知提示，`unknown` 表示证据不足。两类观察都不更改现有审批、失败和重试规则。
 
-Review 评审包与 `reports/assembly_review.md` 展示当次评审的候选。`reports/session_summary.json` 与同名 Markdown 从已登记证据重建各步骤的质量观察与分支信息。`assembly_attribution` 按主输出产物身份关联评审，区分未关联评审、缺测、失败与可用信号。仅在会话完成且交付经校验后标记最终产物。多次尝试可能产生未被采纳的候选。
+评审包使用已有的 `candidates[]`，每行的 `primary_output_ref` 与该候选的指标、信号状态和来源一起保存。按 `artifact_id` 关联产物索引，候选名称可能跨步骤重复。工具警告保留在生产阶段的产物来源中，`inspect --trace` 将其汇入 `reports/session_summary.json` 和 Markdown。评审包展示本次评估的信号告警。旧会话缺失证据时标为未知。
 
-常规去重只校验输出并保留来源引用。仅执行离线比较时，按 FASTA 完整序列的大写内容和拷贝数统计增删记录与碱基数。重命名和换行不算变化。内容修改、拆分和反向互补可能显示为一删一增。同内容的多个拷贝只能定位至来源 ID 集合。缺少证据时不推断某个参数的因果作用。
-
-已有两个完整的本地运行目录时，可离线读取索引、Ledger 和已交付 FASTA，比较主组装与后处理，不重跑工具或调用模型。
-
-```bash
-gene-agent compare-assemblies data/runs/baseline data/runs/advisor > comparison.json
-```
-
-`primary` 与 `final` 记录右组减左组的差异。`left.postprocessing` 和 `right.postprocessing` 分别列出交付链上的逐步增删。`postprocessing_delta_bp` 是最终长度差减去主组装长度差。`different_retention` 列出两份主组装中拷贝数相同、最终保留数不同且没有新增拷贝的相同序列。无法唯一追溯主组装时，相关比较为 `null`。交付未经校验时拒绝比较。旧运行没有记录的参数审计、质量观察和评审覆盖不会自动补写，空记录不代表没有警告。该比较不计算综合排名，也不假定两组输入、模型和外部案例相同。
+最终交付取自 `inspect --json` 的 `final_assembly`。按 `primary_output_ref` 和索引里的 `dependency_refs` 回查来源，缺少唯一来源时停止推断。阶段是否完成、候选是否被评审、结果是否采纳分别依据执行记录、评审包和交付记录。常规去重沿用原有 FASTA 校验。跨运行分析遵循[同机 Coding Agent 分工](../topics/system-map.md#local-cli-agents)。
 
 ## 7. Hi-C Scaffolding
 

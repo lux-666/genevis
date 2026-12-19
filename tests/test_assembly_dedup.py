@@ -11,7 +11,6 @@ from pathlib import Path
 from app.control.workflow_plan import workflow_steps_from_run_config
 from app.graph.builder import build_graph
 from app.integrity import sha256_file
-from app.reports.assembly_comparison import _read_run
 from app.reports.trace_writer import build_session_trace, render_trace_markdown
 from app.schemas.artifacts import (
     ASSEMBLY_CANDIDATE_BUNDLE,
@@ -696,43 +695,6 @@ class AssemblyDedupStageTests(unittest.TestCase):
                 result["workflow_step_outcome"]["deliveries"][0]["delivery_mode"],
                 "materialized",
             )
-
-            ledger = Ledger(run_dir)
-            ledger.create_session("s1", state["input_manifest_ref"])
-            ledger.record_resource_delivered(
-                "s1",
-                stage="assembly",
-                workflow_step_id="step-001-assembly",
-                resource_type="assembly",
-                delivery_mode="materialized",
-                candidate_bundle_ref=raw_bundle_ref,
-                primary_output_ref=raw_primary_ref,
-            )
-            ledger.record_stage_completed(
-                "s1", "assembly", workflow_step_id="step-001-assembly"
-            )
-            ledger.record_resource_delivered(
-                "s1",
-                stage="assembly_dedup",
-                workflow_step_id="step-002-assembly_dedup",
-                resource_type="assembly",
-                delivery_mode="materialized",
-                candidate_bundle_ref=dedup["purged_candidate_bundle_ref"],
-                primary_output_ref=dedup["purged_primary_output_ref"],
-            )
-            ledger.record_stage_completed(
-                "s1", "assembly_dedup", workflow_step_id="step-002-assembly_dedup"
-            )
-            ledger.record_session_terminal(
-                "s1", outcome="completed", stage="assembly_dedup"
-            )
-            comparison = _read_run(run_dir)
-            self.assertEqual(comparison.primary, comparison.final)
-            self.assertEqual(comparison.summary["quality_observations"], [quality])
-            [step] = comparison.summary["postprocessing"]
-            self.assertEqual(step["stage"], "assembly_dedup")
-            self.assertEqual(step["changes"]["delta_bp"], 0)
-            self.assertEqual(step["input_ref"], raw_primary_ref["path_ref"])
 
     def test_local_dedup_without_explicit_purge_approval_passes_through(self):
         with tempfile.TemporaryDirectory() as tmpdir:

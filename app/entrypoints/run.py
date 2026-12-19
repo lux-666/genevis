@@ -169,12 +169,6 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Write a JSON decision-file template for the active review gate",
     )
 
-    compare = subparsers.add_parser(
-        "compare-assemblies",
-        help="Compare two completed run directories offline (JSON, right minus left)",
-    )
-    compare.add_argument("left", type=Path, help="Baseline run directory")
-    compare.add_argument("right", type=Path, help="Comparison run directory")
     audit_parser = subparsers.add_parser(
         "audit-route",
         help="Verify execution coverage against the frozen workflow",
@@ -2013,10 +2007,6 @@ def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
     if args.command == "bootstrap" and args.check:
         return _check_bootstrap(args.config)
-    if args.command == "compare-assemblies":
-        from app.reports.assembly_comparison import run_comparison
-
-        return run_comparison(args.left, args.right)
     if args.command == "audit-route":
         from app.diagnostics.route_acceptance import run_audit
 
