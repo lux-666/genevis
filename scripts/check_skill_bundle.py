@@ -38,6 +38,7 @@ def main() -> None:
                 "FASTQ",
                 "version_check",
                 "version_mismatch",
+                "survey_expert_enabled",
             )
         )
         mapping = root / "envs.yaml"
@@ -50,7 +51,12 @@ def main() -> None:
                     },
                     "stages": {
                         stage: {"required_tools": ["fixture"]}
-                        for stage in ("read_qc", "assembly", "assembly_dedup")
+                        for stage in (
+                            "read_qc",
+                            "genome_survey",
+                            "assembly",
+                            "assembly_dedup",
+                        )
                     },
                 }
             )
@@ -74,12 +80,16 @@ def main() -> None:
         (root / "reads.fq").write_text("@r\nACGT\n+\nIIII\n")
         (root / "source.fa").write_text(">a\nACGT\n")
         reads = yaml.safe_load((forms / "reads.yaml").read_text())
-        reads.update(session_id="skill-check", genome_size_estimate=1200)
+        reads["session_id"] = "skill-check"
         reads["assets"][0].update(platform="pacbio_hifi", paths=["reads.fq"])
         assembly = yaml.safe_load((forms / "assembly.yaml").read_text())
         assembly["assets"][0]["paths"] = ["source.fa"]
-        reads["assets"].extend(assembly["assets"])
-        (root / "m.json").write_text(json.dumps(reads))
+        combined = dict(
+            reads,
+            genome_size_estimate=1200,
+            assets=reads["assets"] + assembly["assets"],
+        )
+        (root / "m.json").write_text(json.dumps(combined))
         args = ("--manifest", "m.json")
         plan = ("plan", *args, "--through", "assembly_dedup", "--json")
         ambiguous = call(*plan)
@@ -87,6 +97,8 @@ def main() -> None:
         (question,) = ambiguous["decisions_required"]
         assert question["code"] == "ambiguous_start"
         assert question["phase"] == "planning"
+        path = root / "c.json"
+        draft = ("--run-config", path.name)
         for start, filename in (
             ("reads", "through-dedup.json"),
             ("assembly", "dedup.json"),
@@ -97,9 +109,7 @@ def main() -> None:
             assert all(
                 s["allow_local_execution"] is None for s in config["requested_stages"]
             )
-            path = root / "c.json"
             path.write_text(json.dumps(config))
-            draft = ("--run-config", "c.json")
             assert not call("validate", *args, *draft, expected=1)["valid"]
             preview = call(*plan, "--start-from", start)
             assert "review_wait_policy_required" in {
@@ -157,12 +167,52 @@ def main() -> None:
                 assert any(
                     b["code"] == "incompatible_input" for b in rejected["blockers"]
                 )
+        # Use the distributed draft as a client, with no checkout or model.
+        reads["assets"][0].update(
+            sample_id="sample", metadata={"individual_id": "a", "sample_role": "target"}
+        )
+        (root / "m.json").write_text(json.dumps(reads))
+        config = json.loads((forms / "through-dedup.json").read_text())
+        config["requested_stages"] = config["requested_stages"][:2]
+        for step in config["requested_stages"]:
+            step["allow_local_execution"] = True
+        del config["assembly_dedup"], config["assembly"]
+        config["review_policy"]["max_blocked_seconds"] = 0
+        config["shared_parameters"]["species_facts"]["ploidy"] = 2
+        survey = config["genome_survey"]
+        assert survey["expert_review"] is False
+        survey["survey_parameters"].update(kmer_size=21, hash_size="1M")
+        for requested, through, enabled in (
+            (False, "genome_survey", False),
+            (True, "genome_survey", True),
+            (True, "assembly", False),
+        ):
+            if through == "assembly":
+                config["requested_stages"].append(
+                    {"stage": "assembly", "allow_local_execution": True}
+                )
+                config["assembly"] = {
+                    key: "deterministic_baseline"
+                    for key in ("method_route_advisor", "parameter_advisor")
+                }
+            survey["expert_review"] = requested
+            path.write_text(json.dumps(config))
+            valid = call("validate", *args, *draft)
+            planned = call("plan", *args, *draft, "--through", through, "--json")
+            assert valid["summary"]["survey_expert_enabled"] is enabled
+            assert planned["draft"]["survey_expert_enabled"] is enabled
+            blockers = {issue["code"] for issue in planned["blockers"]}
+            assert ("model_configuration" in blockers) is enabled
+            assert (
+                planned["draft"]["settings"]["genome_survey"]["values"]["expert_review"]
+                is requested
+            )
         assert not (root / "runs").exists()
         assert (
             call("audit-route", "--run-dir", "absent", expected=1)["status"]
             == "invalid_evidence"
         )
-    print("Installed CLI + Skill: confirmed both starts, incomplete forms and blockers")
+    print("Installed CLI + Skill passed both starts, blockers and Survey policies")
 
 
 if __name__ == "__main__":

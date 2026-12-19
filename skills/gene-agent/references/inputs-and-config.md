@@ -17,6 +17,14 @@ Call `plan` first with just the manifest and endpoint. Use the resulting stages,
 - Confirm the intended `assembly.method_route_advisor` and `assembly.parameter_advisor` separately (`advisor` or `deterministic_baseline`, both default to `advisor`). `assembly_dedup.recommendation_mode` accepts the same choices but defaults to `deterministic_baseline`. Preserve any experiment controls. Record agreed resource limits; `threads` is a positive integer within each applicable settings block. Do not promise enforcement of unspecified host limits.
 - For Dedup confirm `automatic_purge_approved` explicitly and `coverage_mode` (`read_depth` by default needs compatible supporting long reads; `self_alignment` may be requested for FASTA alone). Missing reads do not authorize a change. A refusal to purge does not constitute a successful purge.
 
+## Survey evidence and optional review
+
+Preserve each confirmed asset's `sample_id` and `metadata.individual_id` and `metadata.sample_role` when known. Supported roles are `target`, `maternal`, `paternal`, `offspring` (also `F1`), `mixed`, and `unknown`. Keep different individuals separate. Clarify uncertain grouping before combining inputs. Never fill an unknown size with a model guess.
+
+Leave `genome_survey.expert_review` off unless requested. With a full local Survey it allows a review by the configured Gene Agent model using supplied evidence only, without search. A run including Assembly with `assembly.parameter_advisor=deterministic_baseline` skips this review even if requested. Compare `validate` → `summary.survey_expert_enabled` with `plan` → `draft.survey_expert_enabled`. Report a conflict without changing the experimental controls. Do not enable another model to work around a skipped review.
+
+Optional `genome_survey.size_evidence` takes up to 32 user-supplied local records with `scientific_name`, `source`, `method` (`flow_cytometry` or `densitometry`), and positive integer `lower_bp` and `upper_bp` in haploid-equivalent bases, lower first. Only names matching `shared_parameters.species_facts.scientific_name` qualify. Keep these advisory records separate from an explicit `genome_size_estimate`. Omit unconfirmed measurements and sources.
+
 ## Host and knowledge
 
 No environment variable or pre-existing YAML is required on first use. Check `gene-agent bootstrap --check` before host setup. The installed CLI normally creates `~/.config/gene-agent/envs.yaml` (under `XDG_CONFIG_HOME` if set) after confirmation in `gene-agent bootstrap`. For a known nonstandard mapping, use `GENE_AGENT_ENVS_CONFIG` with its absolute path; `--config PATH` only applies to that bootstrap invocation. Do not create or change bindings without consent. Never search the current workspace for credentials or copy a private configuration into it.

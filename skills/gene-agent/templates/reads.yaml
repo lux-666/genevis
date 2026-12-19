@@ -3,4 +3,7 @@ assets:
   - asset_type: raw_long_reads  # replace for confirmed clean reads
     platform: null
     paths: []
+    # Optional confirmed identity fields on each asset
+    # sample_id: ...
+    # metadata: {individual_id: ..., sample_role: ...}
 # Add genome_size_estimate only when known (positive integer in bases).
