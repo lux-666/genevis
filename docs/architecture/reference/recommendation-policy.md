@@ -29,7 +29,7 @@ Assembly `RecommendationPolicy` 拥有两个独立且冻结的顾问模式：
 
 `RunConfig.hic_scaffolding.parameter_advisor` 在 AutoHiC 参数边界使用同样两个值。AutoHiC 的阶段方法固定，因此没有方法选择顾问。
 
-策略选择 Assembly/AutoHiC 的 advisor 或 deterministic_baseline。Assembly/AutoHiC advisor 使用 schema-3 模型请求、响应、解析和持久参数审批，人工或自动批准遵循[等待模式矩阵](data-contract.md#review-wait-policy)；对应 baseline 同样保存精确模型请求格式，但生成空 L2 策略响应并自动批准，不调用模型。确定性参数基线是独立策略路径，不是审批门禁旁路。
+策略选择 Assembly/AutoHiC 的 advisor 或 deterministic_baseline。Assembly/AutoHiC advisor 使用 schema-3 模型请求、响应、解析和持久参数审批，人工或自动批准遵循[等待模式矩阵](data-contract.md#review-wait-policy)；对应 baseline 同样保存精确模型请求格式，但生成空 L2 策略响应并自动批准，不调用模型。确定性参数基线是独立策略路径，不是审批门禁旁路。`inspect --json` 核验参数请求后，按其中的 `policy_skipped_model=true` 排除仅用于记录策略的请求。`assembly_advisors.parameters.calls` 只列可供核对的顾问请求，缺失或损坏的证据保留未知状态。
 
 <a id="persisted-advisor-response-envelope"></a>
 

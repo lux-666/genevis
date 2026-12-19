@@ -34,13 +34,25 @@ def advisor_calls(index: ArtifactIndexView) -> list[dict[str, Any]]:
             "status": "unknown",
             "case_count": None,
         }
-        rows.append(row)
         try:
             request_ref = ArtifactRef.model_validate(
                 {key: record[key] for key in ArtifactRef.model_fields}
             )
             path = index.resolve(request_ref)
             request = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, KeyError, TypeError):
+            request = None
+        # Baselines persist the same request shape for reproducibility.
+        if (
+            not method
+            and isinstance(request, dict)
+            and request.get("policy_skipped_model") is True
+        ):
+            continue
+        rows.append(row)
+        if not isinstance(request, dict):
+            continue
+        try:
             payload = json.loads(request["messages"][1]["content"])
             if method and (
                 payload != request["prompt_payload"]

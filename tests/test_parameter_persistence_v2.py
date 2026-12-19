@@ -810,6 +810,11 @@ def test_deterministic_baseline_persists_policy_decision_without_model_call(
     assert approved_bundle.chain.manifest.summary["policy"] == "deterministic_baseline"
     assert approved_bundle.chain.manifest.summary["policy_skipped_model"] is True
     assert approved_bundle.approved_l2 == {}
+    from app.control.advisor_evidence import advisor_calls
+    from app.storage.artifacts import read_artifact_index_view
+
+    index = read_artifact_index_view(state["data_dir"], state["session_id"])
+    assert advisor_calls(index) == []
 
 
 def test_baseline_freeze_uses_empty_l2_without_policy_branch(tmp_path: Path) -> None:
