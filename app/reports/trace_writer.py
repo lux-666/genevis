@@ -147,9 +147,6 @@ def build_session_trace(data_dir: str | Path, session_id: str) -> dict[str, Any]
         "route": route,
         "stage_path_observed": observed_path,
         "stages": stages,
-        "quality_observations": [
-            item for stage in stages for item in stage.get("quality_observations", [])
-        ],
         "decisions": [_decision_record(decision) for decision in decisions],
         "decisions_by_origin": counts_by_origin(decisions),
         "pending_review_requests": _pending_review_requests(review_occurrences),
@@ -1189,7 +1186,6 @@ def render_trace_markdown(trace: dict[str, Any]) -> str:
     )
     lines.append("")
 
-    lines.extend(quality_markdown(trace.get("quality_observations", [])))
     stage_terminal_integrity = trace.get("stage_terminal_integrity") or []
     if stage_terminal_integrity:
         lines.append("## Stage Terminal Integrity Warning")
@@ -1252,6 +1248,7 @@ def render_trace_markdown(trace: dict[str, Any]) -> str:
             if method.get("disposition_reason"):
                 line += f" — {method['disposition_reason']}"
             lines.append(line)
+        lines.extend(quality_markdown(stage.get("quality_observations", [])))
         for candidate in stage.get("candidate_methods", []):
             enabled = candidate.get("execution_enabled")
             lines.append(

@@ -22,6 +22,7 @@ def _render_assembly_review_markdown(payload: dict[str, Any], *, title: str) -> 
         ),
         "",
         *quality_markdown(payload.get("quality_observations", [])),
+        "",
         "## Candidate Metrics",
         "",
         (

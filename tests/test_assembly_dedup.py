@@ -660,7 +660,13 @@ class AssemblyDedupStageTests(unittest.TestCase):
                 ).is_file()
             )
             trace = build_session_trace(run_dir, "s1")
-            [quality] = trace["quality_observations"]
+            step = next(
+                s
+                for s in trace["stages"]
+                if s["workflow_step_id"] == "step-002-assembly_dedup"
+            )
+            [quality] = step["quality_observations"]
+            self.assertNotIn("quality_observations", trace)
             self.assertEqual(quality["quality_status"], "warning")
             self.assertEqual(quality["execution_status"], "success")
             self.assertIn("please recheck the cutoffs", render_trace_markdown(trace))

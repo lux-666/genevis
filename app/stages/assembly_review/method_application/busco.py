@@ -405,22 +405,7 @@ def collect_busco_artifacts(state: TopLevelState) -> StateUpdate:
                 metadata=metadata,
             )
         else:
-            metadata.update(
-                {
-                    "return_code": result.return_code,
-                    "error": result.error,
-                    "quality": {
-                        "stage": "assembly_review",
-                        "candidate_id": candidate_id,
-                        "attempt_id": attempt.attempt_id,
-                        "tool": "busco",
-                        "execution_status": "failed",
-                        "quality_status": "unknown",
-                        "warnings": [],
-                        "inspected_refs": [],
-                    },
-                }
-            )
+            metadata.update({"return_code": result.return_code, "error": result.error})
             signals = update_signal(
                 signals,
                 signal_name="busco",

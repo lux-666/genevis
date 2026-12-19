@@ -1562,7 +1562,10 @@ class AssemblyReviewStageTests(unittest.TestCase):
             self.assertIn(str(summary_ref), busco_signal["metric_refs"])
             self.assertEqual(summary_payload["quality"], quality)
             trace = build_session_trace(result["data_dir"], result["session_id"])
-            self.assertEqual(trace["quality_observations"], [quality])
+            [review_step] = [
+                s for s in trace["stages"] if s["stage"] == "assembly_review"
+            ]
+            self.assertEqual(review_step["quality_observations"], [quality])
             self.assertIn("16/95", render_trace_markdown(trace))
             [candidate] = report_data["candidates"]
             self.assertIn("busco", candidate["signals"]["available"])
@@ -1672,6 +1675,7 @@ class AssemblyReviewStageTests(unittest.TestCase):
                 if signal["signal_name"] == "busco"
             )
             self.assertEqual(busco_signal["status"], "failed")
+            self.assertNotIn("quality", busco_signal["metadata"])
             self.assertIn("candidate_not_rejected_from_metrics", busco_signal["notes"])
             artifact_events = [
                 json.loads(line)

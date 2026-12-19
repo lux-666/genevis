@@ -78,9 +78,7 @@ def tool_quality(
 
 
 def quality_markdown(observations: list[dict[str, Any]]) -> list[str]:
-    if not observations:
-        return []
-    lines = ["## Tool quality observations", ""]
+    lines: list[str] = []
     for item in observations:
         lines.append(
             f"- {item['stage']} / {item['candidate_id']} / {item['tool']} "
@@ -92,4 +90,4 @@ def quality_markdown(observations: list[dict[str, Any]]) -> list[str]:
                 counts = f"{warning['numerator']}/{warning.get('denominator') or '?'} "
             text = warning["text"].replace("`", "'")
             lines.append(f"  - {counts}`{text}` — `{warning['source_ref']}`")
-    return [*lines, ""]
+    return lines
