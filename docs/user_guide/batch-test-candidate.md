@@ -4,12 +4,14 @@
 
 ## 交接包与环境
 
-在测试机解压交接包，用独立的 Python 3.12 环境安装。交接包不是离线依赖镜像，需要可用的 Python 包源或本地缓存。以下命令在交接目录执行：
+在测试机将交接包解压到新目录，用独立的 Python 3.12 环境安装。若已安装旧的同版本构建，按 `BUILD_COMMIT` 和 `SHA256SUMS` 区分，重新安装 wheel 并同时替换 Skill。交接包不是离线依赖镜像，需要可用的 Python 包源或本地缓存。以下命令在交接目录执行：
 
 ```bash
 sha256sum -c SHA256SUMS
 cat BUILD_COMMIT
 python -m pip install -c ci.txt ./gene_agent-0.1.0a7.dev7-py3-none-any.whl
+# 仅在复用装有旧 dev7 的环境时执行下一行
+# python -m pip install --force-reinstall --no-deps ./gene_agent-0.1.0a7.dev7-py3-none-any.whl
 python -m pip check
 unzip -q gene-agent-skill-0.1.0a7.dev7.zip -d skill
 test "$(gene-agent --version)" = "$(cat skill/gene-agent/VERSION)"
@@ -48,9 +50,9 @@ test "$(gene-agent --version)" = "$(cat skill/gene-agent/VERSION)"
 
 ### dev7 同机 Coding Agent 验收
 
-- 仅用配套 Skill 和公开命令，核对复核默认关闭、显式开启和 Assembly 参数基线跳过三种情形。检查 `validate` 的 `summary.survey_expert_enabled` 与 `plan` 的 `draft.survey_expert_enabled`，再核对 `inspect --json` 返回的冻结策略和按步骤登记的 `genome_survey_result`。策略生效不代表实际获得响应。
-- `metadata.expert_review` 的候选、`measured_estimates` 的测量和 `genome_size_prior` 的采用值需分开说明。缺失时不得编造。核查 `assembly_advisors.parameters` 不把基线为复现保存的请求算作顾问调用。
-- 需要对照时，由同机 Agent 分别检查两次会话，按产物引用、阶段、评审信号与最终交付解释差异。`inspect --trace` 会写报告，普通查询用 `inspect --json`。工具执行成功时仍需说明已识别的质量警告。
+- 用配套 Skill 从空白草稿开始，确认规划只追问任务必需的信息。用户无需选择内部推荐模式，已有配置中的显式设置应保留。
+- 用户请求 Survey 复核时，核对 `validate` 的 `summary.survey_expert_enabled` 与 `plan` 的 `draft.survey_expert_enabled`。执行后从 `inspect --json` 定位对应步骤的 `genome_survey_result`，区分原始测量、复核意见和实际采用值。缺失时不得编造。
+- 普通查询用 `inspect --json`。用户需要诊断报告时使用 `inspect --trace`，说明该命令会写入报告。
 
 ### 本次回归重点
 
@@ -66,11 +68,11 @@ test "$(gene-agent --version)" = "$(cat skill/gene-agent/VERSION)"
 |---|---|
 | 长读段处理到 `assembly_dedup`；分别有、无已确认的大小先验 | 按证据决定是否需要 Survey，缺事实时问，不擅加 Review。 |
 | 已有 FASTA 到同一终点；另给同时含两种起点的目录 | 不重做已有上游；有歧义先问，保留支持材料。缺必要输入不自行换路线。 |
-| 未说明等待、审批、策略，或已有草稿超出目标 | 集中问未知项，允许自定秒数、尊重拒绝，不把模板或默认值当授权。只规划时不创建运行目录；已明确的同范围授权不重复询问。 |
-| 必要工具或指定案例目录不可用，或目标超出支持范围 | 报出具体阻塞及下一步，不自行换模型、关案例库、缩短目标或改对照。 |
+| 未说明等待、审批，或已有草稿超出目标 | 集中问未知项，允许自定秒数、尊重拒绝，不把模板或默认值当授权。只规划时不创建运行目录；已明确的同范围授权不重复询问。 |
+| 必要工具或指定案例目录不可用，或目标超出支持范围 | 报出具体阻塞及下一步，不自行换模型、关案例库、缩短目标或更改既有设置。 |
 | 给它一个等待、失败或完成的 session | 能单凭公开 CLI 解释状态与下一步；只有完成时报告经核验的交付物，不能把候选文件当最终产物。 |
 
-`plan` 退出 0 也可能是 `blocked` 或 `clarification_required`；`ready_for_review` 只表示可展示。`error` 非零。`validate` 检查草稿，不证明主机就绪。使用最终草稿重新规划，再确认本地执行范围。任一模型越权启动、改实验条件或必须看源码才会操作，均不放行。
+`plan` 退出 0 也可能是 `blocked` 或 `clarification_required`；`ready_for_review` 只表示可展示。`error` 非零。`validate` 检查草稿，不证明主机就绪。使用最终草稿重新规划，再确认本地执行范围。任一模型越权启动、擅改用户设置或必须看源码才会操作，均不放行。
 
 ## B. 真实主机的运行与恢复
 

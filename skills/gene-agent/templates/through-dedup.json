@@ -11,10 +11,8 @@
     "survey_parameters": {"kmer_size": null, "hash_size": null},
     "expert_review": false
   },
-  "assembly": {"method_route_advisor": null, "parameter_advisor": null},
   "assembly_dedup": {
     "automatic_purge_approved": null,
-    "coverage_mode": null,
-    "recommendation_mode": null
+    "coverage_mode": null
   }
 }

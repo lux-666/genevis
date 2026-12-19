@@ -30,6 +30,7 @@ def main() -> None:
         ):
             text = (skill / page).read_text()
             assert "from app." not in text and "docs/examples" not in text
+            assert "baseline" not in text.lower()
         guide = (skill / "SKILL.md").read_text()
         assert all(
             word in guide
@@ -104,6 +105,9 @@ def main() -> None:
             ("assembly", "dedup.json"),
         ):
             config = json.loads((forms / filename).read_text())
+            assert "method_route_advisor" not in config.get("assembly", {})
+            assert "parameter_advisor" not in config.get("assembly", {})
+            assert "recommendation_mode" not in config["assembly_dedup"]
             assert config["review_policy"]["max_blocked_seconds"] is None
             assert config["assembly_dedup"]["automatic_purge_approved"] is None
             assert all(
@@ -112,6 +116,9 @@ def main() -> None:
             path.write_text(json.dumps(config))
             assert not call("validate", *args, *draft, expected=1)["valid"]
             preview = call(*plan, "--start-from", start)
+            assert all(
+                q["code"] != "advisor_choice" for q in preview["decisions_required"]
+            )
             assert "review_wait_policy_required" in {
                 q["code"]
                 for q in preview["decisions_required"]
@@ -128,14 +135,10 @@ def main() -> None:
             ]
             if start == "reads":
                 del config["genome_survey"], config["shared_parameters"]
-                config["assembly"].update(
-                    method_route_advisor="deterministic_baseline",
-                    parameter_advisor="deterministic_baseline",
-                )
+                config["assembly"] = {"disable_cases": True}
             config["assembly_dedup"].update(
                 automatic_purge_approved=True,
                 coverage_mode="read_depth",
-                recommendation_mode="deterministic_baseline",
             )
             config["review_policy"]["max_blocked_seconds"] = 0
             path.write_text(json.dumps(config))
@@ -144,7 +147,9 @@ def main() -> None:
             assert reply["status"] == "blocked" and not reply["decisions_required"], (
                 reply
             )
-            assert reply["blockers"][0]["code"] == "missing_tool"
+            codes = {b["code"] for b in reply["blockers"]}
+            assert "missing_tool" in codes
+            assert ("model_configuration" in codes) == (start == "reads")
             if start == "reads":
                 (root / "input.fa").write_text(">r\nACGT\n")
                 bad = {
@@ -160,12 +165,14 @@ def main() -> None:
                 }
                 (root / "bad.json").write_text(json.dumps(bad))
                 invalid = ("--manifest", "bad.json", *draft)
-                assert "FASTQ" in call("validate", *invalid, expected=1)["error"]
-                rejected = call(
+                checked = call("validate", *invalid)
+                assert any("FASTQ" in warning for warning in checked["warnings"])
+                planned = call(
                     "plan", *invalid, "--through", "assembly_dedup", "--json"
                 )
                 assert any(
-                    b["code"] == "incompatible_input" for b in rejected["blockers"]
+                    not row["input_compatible"] and "FASTQ" in row["reason"]
+                    for row in planned["method_candidates"]
                 )
         # Use the distributed draft as a client, with no checkout or model.
         reads["assets"][0].update(
@@ -176,37 +183,23 @@ def main() -> None:
         config["requested_stages"] = config["requested_stages"][:2]
         for step in config["requested_stages"]:
             step["allow_local_execution"] = True
-        del config["assembly_dedup"], config["assembly"]
+        del config["assembly_dedup"]
         config["review_policy"]["max_blocked_seconds"] = 0
         config["shared_parameters"]["species_facts"]["ploidy"] = 2
         survey = config["genome_survey"]
         assert survey["expert_review"] is False
         survey["survey_parameters"].update(kmer_size=21, hash_size="1M")
-        for requested, through, enabled in (
-            (False, "genome_survey", False),
-            (True, "genome_survey", True),
-            (True, "assembly", False),
-        ):
-            if through == "assembly":
-                config["requested_stages"].append(
-                    {"stage": "assembly", "allow_local_execution": True}
-                )
-                config["assembly"] = {
-                    key: "deterministic_baseline"
-                    for key in ("method_route_advisor", "parameter_advisor")
-                }
-            survey["expert_review"] = requested
+        for enabled in (False, True):
+            survey["expert_review"] = enabled
             path.write_text(json.dumps(config))
             valid = call("validate", *args, *draft)
-            planned = call("plan", *args, *draft, "--through", through, "--json")
+            planned = call(
+                "plan", *args, *draft, "--through", "genome_survey", "--json"
+            )
             assert valid["summary"]["survey_expert_enabled"] is enabled
             assert planned["draft"]["survey_expert_enabled"] is enabled
             blockers = {issue["code"] for issue in planned["blockers"]}
             assert ("model_configuration" in blockers) is enabled
-            assert (
-                planned["draft"]["settings"]["genome_survey"]["values"]["expert_review"]
-                is requested
-            )
         assert not (root / "runs").exists()
         assert (
             call("audit-route", "--run-dir", "absent", expected=1)["status"]
