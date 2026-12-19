@@ -2,7 +2,7 @@
 
 # 运行数据契约
 
-> **状态：** 已实现的运行契约与[规划中的 CLI 响应](#cli-plan-response)分别说明。实现缺口见[架构一致性](conformance.md)。
+> **状态：** 已实现的运行契约与[CLI 响应](#cli-plan-response)分别说明。实现缺口见[架构一致性](conformance.md)。
 >
 > **阅读场景：** 精确事实所有权、运行路径、checkpoint 预算、崩溃行为、回放或保留规则。
 >
@@ -54,11 +54,15 @@ T2T 的 deterministic_baseline 使用单轮 schema-3 策略请求与批准记录
 
 <a id="cli-plan-response"></a>
 
-### 公共规划响应 v1（规划中）
+### 公共规划响应 v1
 
 机器模式的 stdout 只输出一个 JSON 对象，进度与人读诊断写入 stderr。警告和错误在响应中可查。大型产物返回路径或引用，所有摘要隐藏凭据。保留 `validate` 默认 JSON 和 `inspect --json` 已有字段。以下状态、退出码和 schema 仅适用于 `plan`。
 
 `plan --json` 返回调用时的规划结果。相同的计划可用 `plan_id` 引用，作为不透明字符串交给调用者。ID 在同一份结果的传递中保持稳定，重新探测可以产生新计划。它不占用会话目录；正式运行的 `session_id` 仍由 manifest 提供。只有确认后的 RunConfig 进入冻结事务。观察已有运行时继续使用 `inspect` 的 `supervision_state` 和 `workflow_progress`。0.1.0a6 的现有消费者可以继续读取 `validate` 的 `valid/error/warnings` 及原有 inspect 字段。
+
+提交草稿后，`validate` 的 `summary.survey_expert_enabled` 与 `plan` 的 `draft.survey_expert_enabled` 表示当前配置下的有效复核策略。原始开关仍见 `settings.genome_survey.values.expert_review`。仅有 manifest 时 `draft` 为 `null`。已有会话在冻结输入可验证且包含 Survey 时由 `inspect --json` 返回 `execution.survey_expert_enabled`。策略生效不保证阶段已运行。
+
+`latest_relevant_artifacts` 沿用最多八类最近产物的限制，包含 `genome_survey_result` 和 `genome_survey.expert_review`。完整记录按工作流步骤 ID 查询产物索引。结果中的 `metadata.expert_review` 记录实际复核状态，采信结果见[阶段契约](stage-contracts.md#survey-expert-review)。缺少证据时不推断调用成功。
 
 下列 JSON Schema 定义首版规划结果与命令错误的必需字段。阶段名、材料角色和方法 ID 使用现有注册表或输入契约中的名称。新增可选字段保持向前兼容，改变已有字段类型或含义需要新版本。
 

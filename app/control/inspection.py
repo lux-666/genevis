@@ -22,7 +22,7 @@ from app.review.interrupt_context import generic_interrupt_context
 from app.review.persistence import ReviewPersistenceError, load_review_request
 from app.review.records import counts_by_origin, decision_records
 from app.review.status import ReviewStatusProjection, project_review_history
-from app.schemas.artifacts import ArtifactRef
+from app.schemas.artifacts import GENOME_SURVEY_EXPERT_REVIEW, ArtifactRef
 from app.schemas.limits import ROUTE_TRACE_LIMIT
 from app.schemas.state import (
     TopLevelState,
@@ -873,6 +873,8 @@ def _artifact_ref_from_event_ref(value: object) -> ArtifactRef:
 
 def _latest_relevant_artifacts(artifacts: list[dict[str, Any]]) -> list[dict[str, Any]]:
     relevant_prefixes = (
+        "genome_survey_result",
+        GENOME_SURVEY_EXPERT_REVIEW,
         "assembly_review.",
         "hic_scaffolding.",
     )
@@ -973,7 +975,10 @@ def _inspect_execution_read_model(
     }
     if bundle.model_binding_sha256:
         execution["model_binding_sha256"] = bundle.model_binding_sha256
-    if "assembly" in bundle.run_config.requested_stage_names():
+    stages = bundle.run_config.requested_stage_names()
+    if "genome_survey" in stages:
+        execution["survey_expert_enabled"] = bundle.run_config.survey_expert_enabled()
+    if "assembly" in stages:
         from app.schemas.run_config import AssemblyRunConfig
 
         assembly = bundle.run_config.assembly or AssemblyRunConfig()

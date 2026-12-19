@@ -49,6 +49,7 @@ def draft_summary(config: RunConfig) -> dict[str, Any]:
         settings["assembly_dedup"] = config.assembly_dedup or AssemblyDedupRunConfig()
     return {
         "requested_stages": [item.model_dump() for item in config.requested_stages],
+        "survey_expert_enabled": config.survey_expert_enabled(),
         "review_waits": {
             stage: {
                 "seconds": seconds,

@@ -7,8 +7,10 @@ from unittest.mock import Mock, patch
 
 import pytest
 
+from app.control.inspection import inspect_session
 from app.control.stage_seeds import stage_seeds_from_run_config
 from app.domains.genome_size import resolve_genome_size
+from app.entrypoints.draft import draft_summary
 from app.execution.run_readiness import required_llm_output_methods
 from app.schemas.run_config import RunConfig
 from app.stages.genome_survey.builder import build_stage
@@ -148,6 +150,15 @@ EOF
     saved = resolve_artifact_ref(output["data_dir"], "s1", review["ref"])
     assert str(saved) in survey["artifact_refs"]
     assert json.loads(saved.read_text())["messages"] == messages
+    inspected = inspect_session("s1", output["data_dir"])
+    refs = {
+        r["artifact_type"]: r["path_ref"]
+        for r in inspected["latest_relevant_artifacts"]
+    }
+    assert refs["genome_survey.expert_review"] == review["ref"]["path_ref"]
+    assert Path(output["data_dir"]) / refs["genome_survey_result"] == Path(
+        survey["result_artifact_ref"]
+    )
     assert (
         resolve_artifact_ref(
             output["data_dir"], "s1", survey["genomescope2_model_ref"]
@@ -232,6 +243,7 @@ def test_expert_preflight_matches_execution_seed(enabled, local, baseline, expec
             else None,
         }
     )
+    assert draft_summary(config)["survey_expert_enabled"] == bool(expected)
     assert required_llm_output_methods(config) == expected
     seed = stage_seeds_from_run_config(config, shared_parameters=None)["genome_survey"]
     assert bool(seed.get("expert_review")) == bool(expected)
