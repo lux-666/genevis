@@ -14,11 +14,13 @@ def _registry_conda(tmp_path: Path) -> Path:
     conda = tmp_path / "conda"
     conda.write_text(
         "#!/bin/sh\n"
+        'action="$1"\n'
         "while [ $# -gt 0 ]; do\n"
-        'case "$1" in run|--live-stream|--no-capture-output) shift;;\n'
+        'case "$1" in run|list|--live-stream|--no-capture-output) shift;;\n'
         '-p) target="$2"; shift 2;; -n) exit 7;; *) break;; esac\ndone\n'
         'printf "%s %s\\n" "$target" "$*" >> '
         f"{shlex.quote(str(tmp_path / 'calls.log'))}\n"
+        'if [ "$action" = list ]; then echo "[]"; exit 0; fi\n'
         'export PATH="$target/bin:/usr/bin:/bin"\n'
         'exec "$@"\n'
     )

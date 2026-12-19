@@ -17,6 +17,7 @@ from app.storage.ledger import Ledger
 from app.storage.paths import SessionPaths
 from tests import test_read_qc as qc_fixture
 from tests.busco_fixture import ensure_test_host_envs
+from tests.conda_fixture import write_fake_conda
 
 
 @pytest.mark.parametrize("filtered", [False, True])
@@ -77,7 +78,20 @@ def test_rerun_assembly_reuses_qc_from_blocked_or_rejected_source(
             os.environ["PATH"],
         ]
     )
-    monkeypatch.setenv("GENE_AGENT_ENVS_CONFIG", str(ensure_test_host_envs(tmp_path)))
+    # The assembly route probe uses the frozen registry even when preflight is
+    # stubbed. Only selection runs here, so fail if the assembler is executed.
+    flye = tmp_path / "bin" / "flye"
+    flye.write_text("#!/bin/sh\nexit 1\n")
+    flye.chmod(0o755)
+    registry = ensure_test_host_envs(tmp_path)
+    envs = json.loads(registry.read_text())
+    envs["default"]["conda_bin"] = str(write_fake_conda(tmp_path))
+    envs["methods"]["assembly.candidate.flye"] = {
+        "conda_prefix": str(tmp_path),
+        "required_tools": ["flye"],
+    }
+    registry.write_text(json.dumps(envs))
+    monkeypatch.setenv("GENE_AGENT_ENVS_CONFIG", str(registry))
     monkeypatch.setattr(run, "_foreground_review_available", lambda: True)
     monkeypatch.setattr(
         run, "_interactive_gate_loop", lambda _g, _c, result, *a, **kw: result
@@ -126,7 +140,7 @@ def test_rerun_assembly_reuses_qc_from_blocked_or_rejected_source(
                 root,
             ]
         )
-        == 0
+        == 3  # Pending method review.
     )
     source_state, source_step = read_completed_qc_source(source_paths)
     assert source_state["supervision_state"] == "blocked_human"
@@ -158,7 +172,7 @@ def test_rerun_assembly_reuses_qc_from_blocked_or_rejected_source(
     source_ledger = Ledger(source_paths.run_dir).read_event_rows("source")
     assert (
         run.main(["rerun-assembly", "--from-session", "source", "--data-dir", root])
-        == 0
+        == 3
     )
     (child_dir,) = [
         p for p in Path(root, "runs").iterdir() if p != source_paths.run_dir

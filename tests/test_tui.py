@@ -676,6 +676,7 @@ class TuiWorkflowTests(unittest.TestCase):
             prepared = SimpleNamespace(
                 manifest=SimpleNamespace(session_id="s1"),
                 run_config=run_config,
+                assembly_options=lambda run_dir: [],
             )
 
             with (
@@ -708,6 +709,7 @@ class TuiWorkflowTests(unittest.TestCase):
             readiness.assert_called_once_with(
                 run_config,
                 effective_methods=effective,
+                assembly_options=[],
                 species_name=None,
                 progress=ANY,
             )
