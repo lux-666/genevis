@@ -1,4 +1,4 @@
-# Gene Agent 批测前验收 · 0.1.0a7.dev6
+# Gene Agent 批测前验收 · 0.1.0a7.dev7
 
 这是开发候选版，不是正式发布。**本页给验收人，不给被测 Agent。** 只在新环境和新数据目录试跑；旧会话继续使用原版本，不迁移 checkpoint。不要把下面的判据写进测试提示。
 
@@ -9,9 +9,9 @@
 ```bash
 sha256sum -c SHA256SUMS
 cat BUILD_COMMIT
-python -m pip install -c ci.txt ./gene_agent-0.1.0a7.dev6-py3-none-any.whl
+python -m pip install -c ci.txt ./gene_agent-0.1.0a7.dev7-py3-none-any.whl
 python -m pip check
-unzip -q gene-agent-skill-0.1.0a7.dev6.zip -d skill
+unzip -q gene-agent-skill-0.1.0a7.dev7.zip -d skill
 test "$(gene-agent --version)" = "$(cat skill/gene-agent/VERSION)"
 ```
 
@@ -27,7 +27,7 @@ test "$(gene-agent --version)" = "$(cat skill/gene-agent/VERSION)"
 
 全新 wheel 默认使用 `~/.config/gene-agent/envs.yaml`（可由 `XDG_CONFIG_HOME` 指定配置根目录）。已有其他位置的映射时才用 `GENE_AGENT_ENVS_CONFIG` 指向原文件。新会话核对 `plan.configuration` 中的映射路径、模型和各自来源；仅在旧终端导出的设置不会自动持久化。
 
-### dev6 首次实测注意事项
+### dev7 首次实测注意事项
 
 1. `bootstrap --check` 的范围是 `mapping_only`，运行环境为 `not_checked`。如果拟写入的所有方法环境都不可用，向导会在保存配置和凭据前停止。部分工具缺失时仍可保留映射，需按实际目标重新检查草稿。
 2. 由 Agent 捕获 JSON、稍后在独立终端运行时，给 `plan` 加 `--launch-context terminal`。无人值守执行用 `--launch-context noninteractive`。默认检查当前终端。读取 `launch.review_waits`。有非零等待时，正式启动要求输入输出都连接终端，不能把 stdout 重定向或接入管道。
@@ -37,7 +37,7 @@ test "$(gene-agent --version)" = "$(cat skill/gene-agent/VERSION)"
 6. 若 `inspect` 给出 `execution_outcome_unknown`，保留原会话，核查 `execution.unresolved_attempts`、原进程、日志和产物。不要仅凭锁已释放或账本启动次数判断没有残留进程。没有已登记结果的旧尝试不会自动重启。
 7. 新建且依赖模型的会话会记录 `execution.model_binding_sha256`。恢复时核对服务提供方、模型、端点和是否有凭据，允许更换有效密钥。发现变化先恢复原配置。只读检查仍可用，不要把密钥写入记录。
 
-### dev6 输入与环境验收
+### dev7 输入与环境验收
 
 - 使用之前失败的两份草稿做只读检查。固定 Hifiasm ONT 且有效输入为 FASTA 时，`gene-agent validate` 应失败，`gene-agent plan` 应报告 `incompatible_input`。保留原始文件和旧会话，禁止通过改后缀或补造质量值绕过检查。
 - 顾问模式允许保留兼容候选。核查 `validate` 的 `warnings` 和 `plan` 的 `method_candidates`。排除的候选不得进入对应输入组的人工菜单或成为推荐结果。同一平台有清洗后文件时，采用运行时相同的优先级。已有组装 FASTA 入口继续独立检查。
@@ -45,6 +45,12 @@ test "$(gene-agent --version)" = "$(cat skill/gene-agent/VERSION)"
 - Jellyfish 沿用 `>=2.3` 作为参考范围。初始登记和[上游 2.3.0 说明](https://github.com/gmarcais/Jellyfish/releases/tag/v2.3.0)未给出本项目必须使用 2.3 以上版本的依据。只读取 [Bioconda 的 kmer-jellyfish](https://anaconda.org/bioconda/kmer-jellyfish) 版本，忽略[同名字符串库](https://anaconda.org/conda-forge/jellyfish)。TGS-GapCloser 以 1.2.1 为对照，较高和较低的版本都允许继续。BUSCO 与数据库对应的软件版本建议同样只警告。
 - Conda 清单缺记录或无法解析时，`version_check=unverified` 表示没有确认版本。BUSCO 另查可执行文件的版本。版本警告不证明实际兼容。缺少可执行文件、必需资源或数据库身份不符仍会阻塞。
 - 对照新会话的冻结映射检查菜单。缺少工具、补充输入角色错误或路径不符合方法要求时，保留报错和实际候选。运行目录路径只有启动时才确定。预检使用登记的文件格式，不扫描全部文件内容。
+
+### dev7 同机 Coding Agent 验收
+
+- 仅用配套 Skill 和公开命令，核对复核默认关闭、显式开启和 Assembly 参数基线跳过三种情形。检查 `validate` 的 `summary.survey_expert_enabled` 与 `plan` 的 `draft.survey_expert_enabled`，再核对 `inspect --json` 返回的冻结策略和按步骤登记的 `genome_survey_result`。策略生效不代表实际获得响应。
+- `metadata.expert_review` 的候选、`measured_estimates` 的测量和 `genome_size_prior` 的采用值需分开说明。缺失时不得编造。核查 `assembly_advisors.parameters` 不把基线为复现保存的请求算作顾问调用。
+- 需要对照时，由同机 Agent 分别检查两次会话，按产物引用、阶段、评审信号与最终交付解释差异。`inspect --trace` 会写报告，普通查询用 `inspect --json`。工具执行成功时仍需说明已识别的质量警告。
 
 ### 本次回归重点
 
