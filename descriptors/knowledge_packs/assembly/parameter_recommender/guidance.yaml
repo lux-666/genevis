@@ -44,6 +44,29 @@ guidance:
       - Corrected input is not supported by this adapter; behavior in other allowed tool versions requires verification.
       - "Source: https://github.com/Nextomics/NextDenovo/blob/v2.5.2/nextDenovo ; https://github.com/Nextomics/NextDenovo/blob/v2.5.2/doc/OPTION.rst ; version equivalence is not established."
 
+  - guidance_id: hifiasm.hifi.counting.v1
+    methods: [assembly.candidate.hifiasm]
+    parameters: [bloom_filter_bits, kmer_length, minimizer_window, correction_rounds]
+    relevant_metrics: [read_qc.total_bases, read_qc.read_n50, genome_survey.genome_size]
+    guidance: >-
+      For small HiFi inputs compare Bloom allocation with retaining singleton
+      k-mers. Distinguish memory savings from assembly quality. Check read
+      quality and repeat evidence before changing seed density or correction.
+    caveats:
+      - Size alone does not establish the memory budget or number of distinct k-mers.
+      - "Source: https://hifiasm.readthedocs.io/en/latest/parameter-reference.html"
+
+  - guidance_id: hifiasm.ont.filtering.v1
+    methods: [assembly.candidate.hifiasm_ont]
+    parameters: [read_length_cutoff, score_cutoff, max_overlap_diff_ec, max_overlap_diff_final]
+    relevant_metrics: [read_qc.shortest_read, read_qc.read_n50, read_qc.mean_quality]
+    guidance: >-
+      Account for prior filtering. N50 and mean quality cannot establish
+      retained depth at a new cutoff. Compare divergence limits with the ONT
+      preset and preserve the correction/final bound ordering.
+    caveats:
+      - "Source: https://github.com/chhylp123/hifiasm/blob/0.25.0/CommandLines.cpp"
+
   - guidance_id: hifiasm.connectivity.low_coverage.v1
     methods: [assembly.candidate.hifiasm, assembly.candidate.hifiasm_ont]
     parameters:
@@ -55,13 +78,10 @@ guidance:
       - read_qc.raw_coverage
       - read_qc.read_n50
     guidance: >-
-      Low effective read coverage leaves fewer supported overlaps and can make
-      the assembly graph fragile. Consider overlap retention, high-frequency
-      seed filtering, and graph cleaning together so that filtering does not
-      remove the limited connectivity still supported by the reads.
+      At low depth, weigh useful overlap retention against false connections
+      when changing seed filtering or graph cleaning.
     caveats:
-      - Low coverage cannot always be repaired by parameter tuning; additional data may be needed.
-      - Read length and quality determine whether nominal coverage contributes useful overlaps.
+      - Derived depth shares the uncertainty of the size used as its denominator.
 
   - guidance_id: hifiasm.purging.heterozygosity.v1
     methods: [assembly.candidate.hifiasm, assembly.candidate.hifiasm_ont]
@@ -73,12 +93,10 @@ guidance:
       - genome_survey.heterozygosity
       - genome_survey.repeat_fraction
     guidance: >-
-      Heterozygous sequence and duplicated sequence can produce similar graph
-      signals. Consider purging settings as a group, balancing removal of true
-      duplicate haplotigs against preservation of genuine haplotype divergence.
+      Weigh duplicate haplotig removal against loss of true divergence.
+      Check ploidy, phasing and the intended output before adjusting purging.
     caveats:
-      - Genome-survey estimates are population-level summaries and may not describe every locus.
-      - Initial recommendations should remain conservative when no assembly review is available.
+      - A broad heterozygosity interval does not establish low heterozygosity.
 
   - guidance_id: hifiasm.repeats.graph_handling.v1
     methods: [assembly.candidate.hifiasm, assembly.candidate.hifiasm_ont]
@@ -92,13 +110,10 @@ guidance:
       - read_qc.raw_coverage
       - read_qc.read_n50
     guidance: >-
-      Repeat-rich samples can create high-frequency seeds, ambiguous overlaps,
-      and complex graph structures. Interpret seed frequency controls, overlap
-      retention, and graph cleaning jointly rather than treating any one knob
-      as a complete repeat-resolution strategy.
+      In repeats, retaining more frequent seeds or overlaps can increase
+      resolution, ambiguity and runtime. Consider cleaning together with retention.
     caveats:
-      - A global repeat fraction does not identify the lengths or identities of the repeats.
-      - Aggressive filtering or cleaning can also remove valid low-support sequence.
+      - Global repeat fraction cannot reveal repeat lengths.
 
   - guidance_id: hifiasm.retry.over_purging.v1
     methods: [assembly.candidate.hifiasm, assembly.candidate.hifiasm_ont]

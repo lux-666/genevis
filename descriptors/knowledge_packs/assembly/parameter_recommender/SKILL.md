@@ -7,7 +7,7 @@ Recommend an explicit parameter mapping for Flye, NextDenovo, hifiasm, or hifias
 The model receives four distinct inputs:
 
 1. Current-sample observations from read QC, genome survey, and run configuration.
-2. The model-adjustable parameter catalog, without an application-selected baseline.
+2. The mode-specific L2 catalog with native options and available build-specific defaults. Known fixed options provide read-only context.
 3. Optional paper case cards containing original parameters, excerpts, rationale, citation, applicability, outcomes, and numeric similarity.
 4. Method-guidance cards describing biological mechanisms without fixed trigger values.
 
@@ -15,9 +15,9 @@ Paper cards are analogs, not recipes. Runtime literature comes only from the con
 
 ## Selection, Augmentation, Generation, Validation
 
-- Selection compares observations only when name, unit, platform and material state match. Missing case dimensions remain in the query denominator; weights are not renormalized over matches. Material and lexical ranks are fused, then source and method diversity are applied. Same-method evidence receives a small preference for parameter recommendations, but cannot create relevance by itself. `unknown` is not a raw/filtered wildcard.
+- Selection compares observations only when name, unit, platform and material state match. Missing case dimensions remain in the query denominator; weights are not renormalized over matches. Discount uncertain genome size and depth derived from it together. At most one supplemental case may match on this signal alone. Fuse similarity and rank, favor matching sample names and platforms, then apply source and method diversity. Platform and tool identity alone cannot establish relevance. `unknown` is not a raw/filtered wildcard.
 - Augmentation presents each selected task-specific card exactly once and adds applicable method-guidance cards. It never synthesizes a second copy of parameters, quotes, rationale, or citation.
-- Generation is one LLM call. The model judges the evidence and returns the explicit L2 parameter mapping it recommends passing for this attempt. It may omit an L2 parameter when the tool default should apply.
+- Generation is one LLM call. The model judges the evidence and returns the explicit L2 parameter mapping it recommends passing for this attempt. Omit parameters left at their defaults. For an empty mapping, explain evaluated defaults and missing evidence in the summary.
 - Application parsing checks only the declared JSON response shape. Parameter values are shown to the human reviewer without catalog-range or biological hard-rule rejection.
 
 ## Biological Reasoning

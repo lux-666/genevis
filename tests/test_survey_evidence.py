@@ -200,6 +200,7 @@ def test_model_can_review_survey_inputs_but_cannot_invent_a_size(tmp_path):
     assert assessment["model_ploidy"] == 2 and assessment["kmer_size"] == 21
     assert "untrusted" not in json.dumps(request)
     assert "hg_size" not in request["adjustable_parameters"]
+    assert "--hg-size" not in request["method_decision"]["fixed_options"]
     with pytest.raises(ParameterCommandError, match="hg_size.*not cataloged as L2"):
         project(state, {"hg_size": "200m"})
 
@@ -225,6 +226,8 @@ def test_expert_veto_reaches_execution_but_preserves_operator_prior(tmp_path, pr
     assert genome.get("effective_genome_size", {}).get("value") == prior
     assert "999999999" not in json.dumps(request)
     assert ("--hg-size" in argv) == bool(prior)
+    fixed = request["method_decision"]["fixed_options"]
+    assert fixed.get("--hg-size") == ("80m" if prior else None)
     assert ("raw_coverage" in request["facts"]["sequencing"]) == bool(prior)
 
 
@@ -264,3 +267,7 @@ def test_validation_and_explicit_prior_are_independent(
         assert argv[argv.index("--n-hap") + 1] == "2"
         if expected and not prior:
             assert genome["effective_genome_size"]["origin"]["kind"] == "derived"
+            assert (
+                request["method_decision"]["fixed_options"]["--hg-size"]
+                == argv[argv.index("--hg-size") + 1]
+            )

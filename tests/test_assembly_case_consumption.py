@@ -171,10 +171,167 @@ def test_partial_numeric_similarity_is_kept_without_unknown_read_wildcards():
     ]["cases"]
 
 
+@pytest.mark.parametrize("purpose", ["method_choice", "parameters"])
+def test_unreviewed_midpoint_cannot_crowd_out_a_matching_sample(purpose):
+    # The source software setting is not an independently measured size.
+    same = paper("same", "NextDenovo", 0, settings=("genome size = 220 Mb",))
+    sample = same.cases[0].model_copy(
+        update={
+            "observations": (),
+            "content": {
+                "samples": [{"name": "Fragaria vesca 'Hawaii 4'", "context": []}]
+            },
+        }
+    )
+    corpus = snapshot().model_copy(
+        update={
+            "papers": (
+                same.model_copy(update={"cases": (sample,)}),
+                *(
+                    paper(str(i), "hifiasm", 110e6 + i, settings=("-l 2",))
+                    for i in range(6)
+                ),
+            )
+        }
+    )
+    current = {
+        "text": "Fragaria vesca",
+        "platforms": ["ont"],
+        "observations": [observation(110e6).model_dump()],
+        "facts": {
+            "species": {"scientific_name": "Fragaria vesca"},
+            "genome": {
+                "estimate_confidence": "low",
+                "survey_assessment": {"decision_reason": "interval_midpoint"},
+            },
+        },
+    }
+    result = retrieve_assembly_cases(
+        corpus,
+        current,
+        purpose=purpose,
+        selected_method="assembly.candidate.hifiasm_ont",
+    )
+    assert result["trace"][0]["species_match"]
+    assert result["evidence"]["cases"][0]["case_id"] == "same:assemble"
+    assert result["evidence"]["cases"][0]["match"]["missing"] == ["genome_size"]
+    assert result["trace"][1]["genome_size_weight"] == 0.25
+    assert result["trace"][1]["material"] == 0.25
+    assert result["trace"][1]["score"] < result["trace"][0]["score"]
+    assert len(result["evidence"]["cases"]) == 2
+    assert all(t["decision"] == "weak_size_only_limit" for t in result["trace"][2:])
+    assert "genome_size_weight" not in json.dumps(
+        project_assembly_evidence(result["evidence"])
+    )
+    current["facts"]["genome"]["survey_assessment"]["expert_verdict"] = "supported"
+    reviewed = retrieve_assembly_cases(
+        corpus,
+        current,
+        purpose=purpose,
+        selected_method="assembly.candidate.hifiasm_ont",
+    )
+    assert len(reviewed["evidence"]["cases"]) == 5
+    assert not any(t["weak_size_only"] for t in reviewed["trace"])
+
+
+def test_size_weight_also_dampens_derived_depth_but_not_independent_qc():
+    source = paper("depth", "hifiasm", 10, settings=("-l 2",))
+    coverage = Observation(
+        name="coverage",
+        unit="x",
+        value=50,
+        platform="ont",
+        state="raw",
+        object_id="reads",
+        basis="QC",
+        origin="derived",
+    )
+    n50 = coverage.model_copy(
+        update={"name": "read_n50", "unit": "bp", "origin": "reported"}
+    )
+    case = source.cases[0].model_copy(update={"observations": (coverage, n50)})
+    corpus = snapshot().model_copy(
+        update={"papers": (source.model_copy(update={"cases": (case,)}),)}
+    )
+    genome = {
+        "estimate_confidence": "low",
+        "survey_assessment": {"decision_reason": "interval_midpoint"},
+    }
+    current = {
+        "observations": [o.model_dump() for o in (coverage, n50)],
+        "facts": {"genome": genome},
+    }
+
+    def rank():
+        return retrieve_assembly_cases(corpus, current, purpose="method_choice")[
+            "trace"
+        ][0]
+
+    weak = rank()
+    assert weak["material"] == (0.25 + 1) / 2
+    assert not weak["weak_size_only"]
+    current["observations"] = [coverage.model_dump()]
+    assert rank()["weak_size_only"]
+    current["observations"].append(n50.model_dump())
+    genome["survey_assessment"]["expert_verdict"] = "supported"
+    assert rank()["material"] == 1 and rank()["score"] > weak["score"]
+    genome["survey_assessment"] = {"decision_reason": "survey_point"}
+    assert rank()["material"] == (0.5 + 1) / 2
+    genome["effective_genome_size"] = {"origin": {"kind": "provided"}}
+    assert rank()["material"] == 1
+
+
+@pytest.mark.parametrize("platform", ["hifi", "ont"])
+def test_platform_fit_breaks_same_tool_ties_without_creating_a_match(platform):
+    papers = []
+    for name in ("ont", "hifi"):
+        item = paper(name, "hifiasm", 420e6, settings=("-l 2",))
+        case = item.cases[0].model_copy(update={"input_platforms": (name,)})
+        papers.append(item.model_copy(update={"cases": (case,)}))
+    corpus = snapshot().model_copy(update={"papers": tuple(papers)})
+    args = dict(
+        purpose="parameters",
+        selected_method=TARGET if platform == "hifi" else TARGET + "_ont",
+    )
+    current = {**query(), "platforms": [platform]}
+    result = retrieve_assembly_cases(corpus, current, **args)
+    assert result["trace"][0]["case_id"] == platform + ":assemble"
+    assert result["trace"][0]["platform_overlap"] == 1
+    assert not retrieve_assembly_cases(corpus, {"platforms": [platform]}, **args)[
+        "trace"
+    ]
+    # The method query contains every available route. Ranking a confirmed
+    # method must leave that query intact and use its actual input platform.
+    mixed = {**current, "platforms": ["hifi", "ont"]}
+    method = args["selected_method"]
+    basis = build_parameter_basis_snapshot(
+        method_id=method,
+        catalog=load_parameter_catalog(method),
+        facts=CanonicalRecommendationFacts(),
+        context=AssemblyRecommendationContext(
+            stage="assembly",
+            assembly_route=platform,
+            target_level="draft",
+            read_type="pacbio_hifi" if platform == "hifi" else "ont_raw",
+        ),
+        knowledge=corpus,
+        material_query=mixed,
+    )
+    assert basis["material_query"]["platforms"] == ["hifi", "ont"]
+    assert basis["retrieval_trace"][0]["case_id"] == platform + ":assemble"
+    assert (
+        basis["knowledge_evidence"]["cases"][0]["match"]["platform_differences"] == []
+    )
+
+
 @pytest.mark.parametrize(
     "source_settings, expected_explanations",
     [
         (("read_cutoff = 10000",), {"read_cutoff"}),
+        (
+            ("genome size = 220 Mb", "read cutoff = 50,000", "seed depth = 45"),
+            {"genome_size", "read_cutoff"},
+        ),
         (
             ("read_cutoff = 10000", "nextgraph_a = 2"),
             {"read_cutoff", "nextgraph_a"},
@@ -232,7 +389,7 @@ def test_cross_method_case_and_native_config_explanation_survive_real_messages(
     )
     messages = render_assembly_parameter_messages(dto)
     text = messages[1]["content"]
-    assert "read_cutoff = 10000" in text
+    assert all(setting in text for setting in source_settings)
     assert "Minimum read length cutoff" in text
     assert "NextDenovo" in text
     assert "read_cutoff" not in dto["adjustable_parameters"]

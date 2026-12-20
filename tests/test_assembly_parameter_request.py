@@ -10,6 +10,7 @@ from pydantic import ValidationError
 from app.domains.assembly.constants import (
     FLYE_METHOD,
     HIFIASM_METHOD,
+    HIFIASM_ONT_METHOD,
     NEXTDENOVO_METHOD,
 )
 from app.llm.parameters.assembly.request import (
@@ -20,6 +21,7 @@ from app.llm.parameters.assembly.response import (
     PARAMETER_RECOMMENDATION_CONTRACT,
 )
 from app.schemas.parameter_recommendation import (
+    AssemblyMaterialContext,
     AssemblyRecommendationContext,
     CanonicalAssetPresence,
     CanonicalGenomeFacts,
@@ -52,14 +54,14 @@ def _quantity(
     )
 
 
-def _facts() -> CanonicalRecommendationFacts:
+def _facts(*, ont: bool = False) -> CanonicalRecommendationFacts:
     return CanonicalRecommendationFacts(
         species=CanonicalSpeciesFacts(
             scientific_name="novel species",
             ploidy=_quantity(2, "count", kind="provided", producer="run_config"),
         ),
         reads=CanonicalReadFacts(
-            read_type="pacbio_hifi",
+            read_type="ont_raw" if ont else "pacbio_hifi",
             total_bases=_quantity(
                 32_000_000_000,
                 "bp",
@@ -101,7 +103,7 @@ def _facts() -> CanonicalRecommendationFacts:
                 producer="parameter_recommendation",
             )
         ),
-        asset_presence=CanonicalAssetPresence(has_hifi=True),
+        asset_presence=CanonicalAssetPresence(has_hifi=not ont, has_ont=ont),
     )
 
 
@@ -211,6 +213,8 @@ def test_initial_builder_returns_only_the_strict_model_dto() -> None:
                 "max",
                 "description",
                 "notes",
+                "flag",
+                "defaults_by_build",
             }
         )
 
@@ -362,5 +366,94 @@ def test_other_methods_receive_only_their_own_guidance_without_cases() -> None:
 
         json.dumps(request)
         assert request["method_guidance"]
-        assert all(method_id in card["methods"] for card in request["method_guidance"])
+        for card in request["method_guidance"]:
+            assert set(card["parameters"]) <= request["adjustable_parameters"].keys()
+            assert "methods" not in card
+        if method_id == NEXTDENOVO_METHOD:
+            assert (
+                request["adjustable_parameters"]["read_cutoff"]["config_key"]
+                == "read_cutoff"
+            )
+        else:
+            assert (
+                request["adjustable_parameters"]["min_overlap"]["flag"]
+                == "--min-overlap"
+            )
         assert "literature_cases" not in request
+
+
+@pytest.mark.parametrize("method", [HIFIASM_METHOD, HIFIASM_ONT_METHOD])
+def test_initial_request_is_mode_specific_bounded_and_shows_fixed_options(method):
+    ont = method == HIFIASM_ONT_METHOD
+    catalog = load_parameter_catalog(method)
+    ctx = AssemblyRecommendationContext(
+        stage="assembly",
+        assembly_route="ont" if ont else "hifi",
+        read_type="ont_raw" if ont else "pacbio_hifi",
+        target_level="draft",
+    )
+    args = dict(method_id=method, catalog=catalog, facts=_facts(ont=ont), context=ctx)
+    basis = build_parameter_basis_snapshot(**args)
+    request = build_parameter_request_dto(
+        **args, task="recommend_initial", basis_snapshot=basis
+    )
+    params = request["adjustable_parameters"]
+    assert not any(k.startswith(("trio_", "hic_", "ul_")) for k in params)
+    assert {"hg_size", "n_hap", "threads", "seed", "skip_triobin"}.isdisjoint(params)
+    assert ("read_length_cutoff" in params) == ont
+    assert ("score_cutoff" in params) == ont
+    assert params["bloom_filter_bits"]["flag"] == "-f"
+    assert params["max_overlap_diff_ec"]["defaults_by_build"] == {
+        "0.25.0-r726": 0.07 if ont else 0.04
+    }
+    if ont:
+        assert params["read_length_cutoff"]["defaults_by_build"] == {
+            "0.25.0-r726": 1000
+        }
+    fixed = request["method_decision"]["fixed_options"]
+    assert fixed == {
+        "--hg-size": "1g",
+        "--n-hap": 2,
+        "--seed": 11,
+        **({"--ont": True} if ont else {}),
+    }
+    assert "fixed_options" not in basis["method_decision"]
+    assert "hic_weight_rounds" in basis["catalog_snapshot"]["parameters"]
+    guidance = request["method_guidance"]
+    assert all(set(c["parameters"]) <= params.keys() for c in guidance)
+    assert any("score_cutoff" in c["parameters"] for c in guidance) == ont
+    assert any("correction_rounds" in c["parameters"] for c in guidance) != ont
+    assert not any("previous" in c["guidance"] for c in guidance)
+    # Budget applies to the static advice, independent of sample facts or cases.
+    assert len(json.dumps([params, guidance, fixed], separators=(",", ":"))) < 9500
+
+
+@pytest.mark.parametrize("phase", ["hic", "trio"])
+def test_joint_inputs_expose_only_bound_parameter_groups(phase):
+    ctx = _context().model_copy(
+        update={
+            "material_inputs": AssemblyMaterialContext(
+                phasing_mode=phase,
+                ultralong_ont_files=1,
+                hic_pairs=int(phase == "hic"),
+                trio_maternal_files=int(phase == "trio"),
+                trio_paternal_files=int(phase == "trio"),
+            )
+        }
+    )
+    args = dict(
+        method_id=HIFIASM_METHOD,
+        catalog=load_parameter_catalog(HIFIASM_METHOD),
+        facts=_facts(),
+        context=ctx,
+    )
+    request = build_parameter_request_dto(
+        **args,
+        task="recommend_initial",
+        basis_snapshot=build_parameter_basis_snapshot(**args),
+    )
+    params = request["adjustable_parameters"]
+    assert "ul_cut" in params and "score_cutoff" not in params
+    assert ("hic_weight_rounds" in params) == (phase == "hic")
+    assert ("trio_dual" in params) == (phase == "trio")
+    assert ("skip_triobin" in params) == (phase == "trio")

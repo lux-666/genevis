@@ -1,0 +1,55 @@
+from __future__ import annotations
+
+import pytest
+
+from app.domains.assembly.software_knowledge import (
+    capture_software_knowledge,
+    explain_settings,
+)
+from app.knowledge.assembly_cases import SourceMethod
+
+
+@pytest.fixture(scope="module")
+def software():
+    return capture_software_knowledge()
+
+
+def test_explains_typographic_long_flags_and_compact_short_options(software):
+    method = SourceMethod(
+        tool="hifiasm",
+        settings=("–telo-m CCCTAA -l0 -D10 -telo-mist",),
+    )
+    assert set(explain_settings(method, software)["settings"]) == {
+        "--telo-m",
+        "-l",
+        "-D",
+    }
+
+
+def test_setting_names_require_token_boundaries(software):
+    method = SourceMethod(
+        tool="hifiasm",
+        settings=("-telo-m motif -DANGER -level -l0junk -l-extra --ont-test",),
+    )
+    assert explain_settings(method, software)["settings"] == {}
+    prose = SourceMethod(
+        tool="NextDenovo", settings=("Read cutoff based on genome size estimates.",)
+    )
+    assert explain_settings(prose, software)["settings"] == {}
+
+
+@pytest.mark.parametrize(
+    "mode,flags,ont",
+    [
+        (None, "", False),
+        ("contig", "", False),
+        ("HiFi + ONT", "", False),
+        ("ONT simplex", "", True),
+        (None, "--ont", True),
+    ],
+)
+def test_hifiasm_notes_follow_explicit_source_mode(software, mode, flags, ont):
+    method = SourceMethod(tool="hifiasm", mode=mode, settings=(f"{flags} --low-het",))
+    for catalogs in (software, dict(reversed(software.items()))):
+        notes = explain_settings(method, catalogs)["settings"]["--low-het"]["notes"]
+        assert bool(notes) == ont

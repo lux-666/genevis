@@ -5,7 +5,11 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from app.domains.assembly.constants import ASSEMBLY_CANDIDATES
+from app.domains.assembly.constants import (
+    ASSEMBLY_CANDIDATES,
+    HIFIASM_METHOD,
+    HIFIASM_ONT_METHOD,
+)
 from app.domains.assembly.method_guidance import load_method_guidance
 from app.domains.assembly.selection import METHOD_ALIASES, SHARED_TO_METHOD_READ_TYPE
 from app.domains.parameter_recommendation.catalog import load_method_parameter_catalog
@@ -55,18 +59,20 @@ def capture_software_knowledge() -> dict[str, Any]:
 
 
 def explain_settings(method: SourceMethod, software: dict[str, Any]) -> dict[str, Any]:
-    matches = [
-        v
-        for v in software.values()
-        if canonical_tool(v["tool"]) == canonical_tool(method.tool)
-    ]
+    # Unknown mode must not leak ONT-specific notes into generic cases.
+    ont_mode = re.match(
+        r"^(?:--)?ont(?:\b|_)", (method.mode or "").strip(), re.I
+    ) or any(_setting_mentions_native_flag(s, "--ont") for s in method.settings)
+    preferred = HIFIASM_ONT_METHOD if ont_mode else HIFIASM_METHOD
     explanations: dict[str, Any] = {}
-    for entry in matches:
+    for key in sorted(software, key=lambda key: key != preferred):
+        entry = software[key]
+        if canonical_tool(entry["tool"]) != canonical_tool(method.tool):
+            continue
         for native, spec in entry["parameters"].items():
-            if any(
-                re.search(r"(?<![\w-])" + re.escape(native) + r"(?![\w-])", s)
-                for s in method.settings
-            ):
+            if native in explanations:
+                continue
+            if any(_setting_mentions_native_flag(s, native) for s in method.settings):
                 explanations[native] = {
                     "meaning": spec["meaning"],
                     "notes": spec["notes"],
@@ -81,6 +87,21 @@ def explain_settings(method: SourceMethod, software: dict[str, Any]) -> dict[str
             "established. Unexplained source settings remain unknown."
         ),
     }
+
+
+def _setting_mentions_native_flag(setting: str, native: str) -> bool:
+    """Recognize paper typography and attached numbers without matching prefixes."""
+    token = re.escape(native)
+    if native.startswith("--"):
+        # A single typeset dash sometimes replaces the double hyphen.
+        token = r"(?:--|[‐‑‒–—−])" + re.escape(native[2:])
+    elif native.startswith("-") and len(native) == 2:
+        token += r"(?:[+-]?(?:\d+(?:\.\d+)?|\.\d+))?"
+    elif not native.startswith("-") and "_" in native:
+        # Only treat a prose label like "read cutoff" as a key in an assignment.
+        label = token.replace("_", r"\s+")
+        token = rf"(?:{token}|{label}(?=\s*[:=]))"
+    return re.search(r"(?<![\w-])" + token + r"(?![\w-])", setting) is not None
 
 
 def candidate_descriptions(

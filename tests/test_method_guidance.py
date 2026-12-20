@@ -28,6 +28,8 @@ def test_checked_in_guidance_loads_and_covers_mvp_areas():
         "flye.overlaps.connectivity.v1",
         "nextdenovo.reads.cutoff.v1",
         "hifiasm.connectivity.low_coverage.v1",
+        "hifiasm.hifi.counting.v1",
+        "hifiasm.ont.filtering.v1",
         "hifiasm.purging.heterozygosity.v1",
         "hifiasm.repeats.graph_handling.v1",
         "hifiasm.retry.over_purging.v1",
@@ -42,9 +44,14 @@ def test_model_cards_are_method_filtered_and_deterministic():
     ont_cards = registry.model_cards_for_method(HIFIASM_ONT_METHOD)
 
     assert [card["guidance_id"] for card in hifi_cards] == sorted(
-        key for key in registry.by_id if key.startswith("hifiasm.")
+        key
+        for key, record in registry.by_id.items()
+        if HIFIASM_METHOD in record.methods
     )
-    assert hifi_cards == ont_cards
+    hifi_ids = {card["guidance_id"] for card in hifi_cards}
+    ont_ids = {card["guidance_id"] for card in ont_cards}
+    assert hifi_ids - ont_ids == {"hifiasm.hifi.counting.v1"}
+    assert ont_ids - hifi_ids == {"hifiasm.ont.filtering.v1"}
     assert hifi_cards == registry.model_cards_for_method(HIFIASM_METHOD)
     assert all(
         set(card)

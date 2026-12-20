@@ -46,8 +46,19 @@ def build_parameter_basis_snapshot(
             "target_level": context.target_level,
         }
     )
+    # The frozen method query may list several available routes. Rank against
+    # the confirmed inputs without rebinding the original QC observations.
+    platforms: set[str] = {context.assembly_route}
+    if context.material_inputs.ultralong_ont_files:
+        platforms.add("ont")
+    if context.material_inputs.phasing_mode == "hic":
+        platforms.add("hic")
     retrieved = retrieve_assembly_cases(
-        library, query, purpose="parameters", selected_method=method_id
+        library,
+        query,
+        purpose="parameters",
+        selected_method=method_id,
+        selected_platforms=platforms,
     )
     selection = assembly.get("assembly_selection") or {}
     return {

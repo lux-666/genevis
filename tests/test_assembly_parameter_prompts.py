@@ -128,6 +128,22 @@ def test_prompt_is_one_system_user_pair_without_response_example(
     assert "never foreign-tool keys" in messages[0]["content"]
 
 
+@pytest.mark.parametrize("method_id", ["flye", "nextdenovo", "hifiasm", "hifiasm_ont"])
+def test_system_prompt_is_compact_and_requires_default_and_conflict_accounting(
+    method_id: str,
+) -> None:
+    system = render_assembly_parameter_messages(_request_dto(method_id))[0]["content"]
+
+    # Keep task guidance bounded because the evidence DTO is already the large
+    # part of this request.  The ONT prompt is the longest method-specific one.
+    assert len(system) <= 1600
+    assert "method_decision.fixed_options" in system
+    assert "survey uncertainty or conflicts" in system
+    assert "evaluated defaults and missing evidence" in system
+    assert "defaults_by_build" in system and "adjustable_parameters" in system
+    assert "even without an exact precedent" in system
+
+
 def test_retry_context_is_rendered_exactly_from_the_strict_dto() -> None:
     request = _request_dto()
     request["task"] = "retry_after_execution_failure"

@@ -9,11 +9,22 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from app.domains.assembly.constants import HIFIASM_METHOD, HIFIASM_ONT_METHOD
 from app.domains.assembly.material_query import visible_query
+from app.domains.assembly.selection import method_read_type
+from app.domains.parameter_recommendation.resolution import resolve_l1_fact
 from app.knowledge.assembly_cases import canonical_tool
 from app.knowledge.assembly_retrieval import project_assembly_evidence
 from app.schemas.artifacts import ParameterAttemptTask
-from app.schemas.parameter_catalog import MethodParameterCatalog
+from app.schemas.parameter_catalog import (
+    CliOptionApplication,
+    CliSwitchApplication,
+    ConfigKeyApplication,
+    FixedExecutorSource,
+    MaterializedDefaultExecutorSource,
+    MethodParameterCatalog,
+    ParameterSpec,
+)
 from app.schemas.parameter_recommendation import (
     AssemblyRecommendationContext,
     CanonicalRecommendationFacts,
@@ -125,6 +136,72 @@ def validate_recorded_parameter_request(
     return dict(request_dto)
 
 
+def _applicable(
+    name: str, method_id: str, context: AssemblyRecommendationContext
+) -> bool:
+    """Narrow only the model view. Execution retains the full frozen catalog."""
+    if method_id not in {HIFIASM_METHOD, HIFIASM_ONT_METHOD}:
+        return True
+    inputs = context.material_inputs
+    if name.startswith("trio_") or name == "skip_triobin":
+        return inputs.phasing_mode == "trio"
+    if name.startswith("hic_"):
+        return inputs.phasing_mode == "hic"
+    if name.startswith("ul_"):
+        return inputs.ultralong_ont_files > 0
+    if name in {"read_length_cutoff", "score_cutoff"}:
+        return method_id == HIFIASM_ONT_METHOD
+    return True
+
+
+def _parameter_description(spec: ParameterSpec) -> dict[str, Any]:
+    fields = {"value_type", "allowed_values", "min", "max", "description", "notes"}
+    view = spec.model_dump(mode="json", include=fields, exclude_none=True)
+    if isinstance(spec.application, (CliOptionApplication, CliSwitchApplication)):
+        view["flag"] = spec.application.flag
+    elif isinstance(spec.application, ConfigKeyApplication):
+        view["config_key"] = spec.application.key
+    defaults = {
+        build: evidence.default
+        for build, evidence in spec.version_evidence.items()
+        if evidence.default is not None
+    }
+    if defaults:
+        view["defaults_by_build"] = defaults
+    return view
+
+
+def _fixed_options(
+    catalog: MethodParameterCatalog,
+    facts: CanonicalRecommendationFacts,
+    context: AssemblyRecommendationContext,
+) -> dict[str, Any]:
+    """Show known non-adjustable options without runtime paths or resource guesses."""
+    options = {}
+    for name, spec in catalog.parameters.items():
+        if spec.layers.l2 is not None or spec.value_type in {"path", "path_list"}:
+            continue
+        value = None
+        if spec.layers.l1 is not None:
+            value = resolve_l1_fact(spec.layers.l1, facts, context)
+        if value is None and isinstance(
+            spec.layers.l0, (FixedExecutorSource, MaterializedDefaultExecutorSource)
+        ):
+            value = spec.layers.l0.value
+        if name == "read_type":
+            value = method_read_type(catalog.method_id, context.read_type)
+        if value is None or value is False:
+            continue
+        app = spec.application
+        if isinstance(app, (CliOptionApplication, CliSwitchApplication)):
+            options[app.flag] = value
+        elif isinstance(app, ConfigKeyApplication):
+            options[app.key] = value
+        else:
+            options[name] = value
+    return options
+
+
 def build_parameter_request_dto(
     *,
     method_id: str,
@@ -138,16 +215,27 @@ def build_parameter_request_dto(
         method_id=method_id, catalog=catalog, basis_snapshot=basis_snapshot
     )
     evidence = basis_snapshot["knowledge_evidence"]
-    fields = ("value_type", "allowed_values", "min", "max", "description", "notes")
     adjustable = {
-        name: {
-            k: v
-            for k, v in spec.model_dump(mode="json").items()
-            if k in fields and v is not None
-        }
+        name: _parameter_description(spec)
         for name, spec in catalog.parameters.items()
-        if spec.layers.l2 is not None
+        if spec.layers.l2 is not None and _applicable(name, method_id, context)
     }
+    decision = deepcopy(basis_snapshot["method_decision"])
+    decision["fixed_options"] = _fixed_options(catalog, facts, context)
+    guidance = [
+        {
+            key: card[key]
+            for key in ("parameters", "guidance", "caveats")
+            if card.get(key)
+        }
+        for card in basis_snapshot["method_guidance"]
+        if task == "retry_after_review_failure"
+        or not any(
+            m.startswith("assembly_review.") for m in card.get("relevant_metrics", [])
+        )
+    ]
+    material = visible_query(basis_snapshot["material_query"])
+    material.pop("material_inputs", None)  # already bound in assembly_context
     return AssemblyParameterRequestDTO(
         schema_version=3,
         recommendation_contract="parameter_recommendation_v1",
@@ -157,7 +245,7 @@ def build_parameter_request_dto(
         assembly_context=context,
         adjustable_parameters=adjustable,
         knowledge_evidence=project_assembly_evidence(evidence),
-        material_context=deepcopy(visible_query(basis_snapshot["material_query"])),
-        method_decision=deepcopy(basis_snapshot["method_decision"]),
-        method_guidance=deepcopy(basis_snapshot["method_guidance"]),
+        material_context=material,
+        method_decision=decision,
+        method_guidance=guidance,
     ).model_dump(mode="json", exclude_none=True)

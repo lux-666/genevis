@@ -277,7 +277,7 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Homozygous read coverage; no producer measures this — must come from model recommendation."
+    description: "Auto-inferred homozygous depth. Total bases / size does not measure it."
 
   n_hap:
     value_type: int
@@ -295,6 +295,11 @@ parameters:
     description: "Assumed haplotype count; supplied species ploidy overrides the diploid default."
 
   kmer_length:
+    version_evidence:
+      "0.25.0-r726": &hifiasm_build
+        behavior: configured
+        source: "https://github.com/chhylp123/hifiasm/blob/0.25.0/CommandLines.cpp"
+        default: 51
     value_type: int
     application:
       kind: cli_option
@@ -308,6 +313,8 @@ parameters:
     description: "K-mer length; hifiasm requires <64."
 
   minimizer_window:
+    version_evidence:
+      "0.25.0-r726": {<<: *hifiasm_build, default: 51}
     value_type: int
     application:
       kind: cli_option
@@ -321,6 +328,8 @@ parameters:
     description: "Minimizer window size."
 
   bloom_filter_bits:
+    version_evidence:
+      "0.25.0-r726": {<<: *hifiasm_build, default: 37}
     value_type: int
     application:
       kind: cli_option
@@ -331,9 +340,11 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Number of bits for the bloom filter; 0 disables it."
+    description: "Bloom filter bits. Zero disables the initial filter."
 
   high_freq_kmer_drop:
+    version_evidence:
+      "0.25.0-r726": {<<: *hifiasm_build, default: 5.0}
     value_type: float
     application:
       kind: cli_option
@@ -347,6 +358,8 @@ parameters:
     description: "Drop k-mers occurring above FLOAT*coverage."
 
   max_overlaps_per_read:
+    version_evidence:
+      "0.25.0-r726": {<<: *hifiasm_build, default: 100}
     value_type: int
     application:
       kind: cli_option
@@ -360,6 +373,8 @@ parameters:
     description: "Consider up to max(-D*coverage, -N) overlaps per oriented read."
 
   correction_rounds:
+    version_evidence:
+      "0.25.0-r726": {<<: *hifiasm_build, default: 3}
     value_type: int
     application:
       kind: cli_option
@@ -386,6 +401,8 @@ parameters:
     description: "Trim this many bases from both ends of reads."
 
   max_kmer_occurrence:
+    version_evidence:
+      "0.25.0-r726": {<<: *hifiasm_build, default: 2000}
     value_type: int
     application:
       kind: cli_option
@@ -399,6 +416,8 @@ parameters:
     description: "Rescue repetitive overlaps with k-mers below this occurrence count."
 
   min_hist_count:
+    version_evidence:
+      "0.25.0-r726": {<<: *hifiasm_build, default: 5}
     value_type: int
     application:
       kind: cli_option
@@ -412,6 +431,8 @@ parameters:
     description: "Ignore k-mer spectrum counts below this value."
 
   max_overlap_diff_ec:
+    version_evidence:
+      "0.25.0-r726": {<<: *hifiasm_build, default: 0.04}
     value_type: float
     application:
       kind: cli_option
@@ -422,9 +443,11 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Maximum overlap difference during error correction."
+    description: "Correction overlap divergence limit. Must be >= max_overlap_diff_final."
 
   max_overlap_diff_final:
+    version_evidence:
+      "0.25.0-r726": {<<: *hifiasm_build, default: 0.03}
     value_type: float
     application:
       kind: cli_option
@@ -545,6 +568,8 @@ parameters:
     description: "Integer correction mode parameter."
 
   assembly_cleaning_rounds:
+    version_evidence:
+      "0.25.0-r726": {<<: *hifiasm_build, default: 4}
     value_type: int
     application:
       kind: cli_option
@@ -595,6 +620,8 @@ parameters:
     description: "Remove tip unitigs composed of <=INT reads."
 
   max_overlap_drop_ratio:
+    version_evidence:
+      "0.25.0-r726": {<<: *hifiasm_build, default: 0.8}
     value_type: float
     application:
       kind: cli_option
@@ -608,6 +635,8 @@ parameters:
     description: "Max overlap drop ratio."
 
   min_overlap_drop_ratio:
+    version_evidence:
+      "0.25.0-r726": {<<: *hifiasm_build, default: 0.2}
     value_type: float
     application:
       kind: cli_option
@@ -765,7 +794,7 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Purge duplication level."
+    description: "Purge intensity, from 0 (off) to 3 (strongest)."
 
   purge_similarity:
     value_type: float

@@ -201,6 +201,29 @@ def _tokens(text: str) -> set[str]:
     return set(re.findall(r"[a-z][a-z0-9_-]+|[\u4e00-\u9fff]", text.casefold()))
 
 
+def _size_weight(facts: dict[str, Any]) -> float:
+    """Retrieval only. The survey producer owns adoption and withholding."""
+    genome = facts.get("genome") or {}
+    size = genome.get("effective_genome_size") or {}
+    if (size.get("origin") or {}).get("kind") == "provided":
+        return 1.0
+    assessment = genome.get("survey_assessment") or {}
+    if assessment.get("expert_verdict") == "supported":
+        return 1.0
+    if assessment.get("decision_reason") == "interval_midpoint":
+        return 0.25
+    return 0.5 if genome.get("estimate_confidence") == "low" else 1.0
+
+
+def _species_pattern(facts: dict[str, Any]) -> re.Pattern[str] | None:
+    """Prefer a full name in a sample label, not a genus or incidental citation."""
+    name = (facts.get("species") or {}).get("scientific_name") or ""
+    words = name.split()
+    if len(words) < 2:
+        return None
+    return re.compile(r"(?<!\w)" + r"\s+".join(map(re.escape, words)) + r"(?!\w)", re.I)
+
+
 def _matches(
     query: list[Observation], observed: tuple[Observation, ...]
 ) -> dict[int, dict[str, Any]]:
@@ -240,6 +263,7 @@ def retrieve_assembly_cases(
     *,
     purpose: Literal["method_choice", "parameters"],
     selected_method: str | None = None,
+    selected_platforms: set[str] | None = None,
     limit: int = 5,
     max_chars: int = 32000,
 ) -> dict[str, Any]:
@@ -250,6 +274,16 @@ def retrieve_assembly_cases(
     observations = [
         Observation.model_validate(o) for o in query.get("observations", [])
     ]
+    facts = query.get("facts") or {}
+    size_weight = _size_weight(facts)
+    weights = [
+        size_weight
+        if o.name == "genome_size" or (o.name == "coverage" and o.origin == "derived")
+        else 1.0
+        for o in observations
+    ]
+    species = _species_pattern(facts)
+    platforms = selected_platforms or set(query.get("platforms", []))
     words = _tokens(query.get("text", ""))
     target = knowledge.software.get(selected_method or "", {}).get("tool", "")
     if purpose == "parameters" and not target:
@@ -261,7 +295,8 @@ def retrieve_assembly_cases(
                 continue
             matches = _matches(observations, case.observations)
             material = (
-                sum(m["similarity"] for m in matches.values()) / len(observations)
+                sum(m["similarity"] * weights[i] for i, m in matches.items())
+                / len(observations)
                 if observations
                 else 0.0
             )
@@ -273,6 +308,18 @@ def retrieve_assembly_cases(
             # Same-tool status alone is insufficient evidence of relevance.
             if material <= 0 and lexical <= 0:
                 continue
+            # Size and depth derived from it are a single uncertain signal.
+            weak_size_only = lexical == 0 and all(
+                weights[i] < 1 for i, m in matches.items() if m["similarity"] > 0
+            )
+            species_match = species is not None and any(
+                species.search(sample["name"])
+                for sample in case.content.get("samples", [])
+            )
+            case_platforms = set(case.input_platforms)
+            platform_overlap = len(platforms & case_platforms) / max(
+                1, len(platforms | case_platforms)
+            )
             rows.append(
                 {
                     "paper": paper,
@@ -281,6 +328,9 @@ def retrieve_assembly_cases(
                     "material": material,
                     "lexical": lexical,
                     "direct": direct,
+                    "species_match": species_match,
+                    "platform_overlap": platform_overlap,
+                    "weak_size_only": weak_size_only,
                 }
             )
     for row in rows:
@@ -295,7 +345,14 @@ def retrieve_assembly_cases(
         for i, row in enumerate(ranked, 1):
             if row[metric] != previous:
                 rank, previous = i, row[metric]
-            row["score"] += (2 if metric == "material" else 1) / (10 + rank)
+            # Pure reciprocal ranks erase uncertainty when size is the only
+            # comparable observation. Preserve the weighted evidence magnitude.
+            strength = row[metric] * (2 if metric == "material" else 1)
+            row["score"] += strength / (10 + rank)
+    for row in rows:
+        if row["species_match"]:
+            row["score"] += 1 / 11  # one first-place lexical match
+        row["score"] *= 1 + 0.25 * row["platform_overlap"]
     result: dict[str, Any] = {
         "purpose": purpose,
         "stage": "assembly",
@@ -317,15 +374,22 @@ def retrieve_assembly_cases(
     groups: set[tuple[str, str]] = set()
     counts: Counter[str] = Counter()
     tool_counts: Counter[str] = Counter()
+    weak_size_selected = False
     remaining = list(rows)
     while remaining:
         # Diversity is a modest preference, not an equal software quota.
         row = max(
             remaining,
             key=lambda r: (
+                not r["weak_size_only"],
+                r["weak_size_only"] and r["platform_overlap"] > 0,
                 r["score"]
                 / (1 + 0.15 * tool_counts[canonical_tool(r["case"].method.tool)])
-                + (0.002 if purpose == "parameters" and r["direct"] else 0),
+                + (
+                    0.002 * r["platform_overlap"]
+                    if r["direct"] and purpose == "parameters"
+                    else 0
+                ),
                 r["material"],
                 r["case"].case_id,
             ),
@@ -337,6 +401,8 @@ def retrieve_assembly_cases(
         decision = "selected"
         if len(result["cases"]) >= limit:
             decision = "limit"
+        elif row["weak_size_only"] and weak_size_selected:
+            decision = "weak_size_only_limit"
         elif group in groups or counts[source] >= 2:
             decision = "shared_configuration_or_source_limit"
         else:
@@ -367,7 +433,7 @@ def retrieve_assembly_cases(
                         if index not in row["matches"]
                     ],
                     "platform_differences": sorted(
-                        set(case.input_platforms) ^ set(query.get("platforms", []))
+                        set(case.input_platforms) ^ platforms
                     ),
                 },
             }
@@ -382,11 +448,16 @@ def retrieve_assembly_cases(
                 groups.add(group)
                 counts[source] += 1
                 tool_counts[canonical_tool(case.method.tool)] += 1
+                weak_size_selected |= row["weak_size_only"]
         trace.append(
             {
                 "case_id": case.case_id,
                 "material": row["material"],
                 "lexical": row["lexical"],
+                "genome_size_weight": size_weight,
+                "species_match": row["species_match"],
+                "platform_overlap": row["platform_overlap"],
+                "weak_size_only": row["weak_size_only"],
                 "score": row["score"],
                 "decision": decision,
             }

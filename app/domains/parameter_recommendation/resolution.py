@@ -113,7 +113,7 @@ def resolve_parameters(
 
         # L1: canonical fact lookup
         if layers.l1 is not None:
-            raw = _resolve_l1_fact(layers.l1, facts, stage_ctx)
+            raw = resolve_l1_fact(layers.l1, facts, stage_ctx)
             if raw is not None:
                 l1_candidate = (raw, True)
                 l1_out[name] = raw
@@ -274,7 +274,7 @@ def _resolve_l0_source(
 # ---------------------------------------------------------------------------
 
 
-def _resolve_l1_fact(
+def resolve_l1_fact(
     fact_source: FactSource,
     facts: CanonicalRecommendationFacts,
     stage_ctx: Any,
