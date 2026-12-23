@@ -108,3 +108,55 @@ def test_summary_is_optional_but_never_synthesized() -> None:
     )
 
     assert result["summary"] is None
+
+
+@pytest.mark.parametrize("method", ["hifiasm", "hifiasm_ont", "flye", "nextdenovo"])
+def test_strict_schema_tracks_the_visible_catalog(method):
+    from app.llm.parameters.assembly.request import _parameter_description
+    from app.llm.parameters.assembly.response import parameter_schema
+    from app.stages.assembly.parameters.catalog import load_parameter_catalog
+
+    catalog = load_parameter_catalog("assembly.candidate." + method)
+    visible = {
+        k: _parameter_description(spec)
+        for k, spec in catalog.parameters.items()
+        if spec.layers.l2 is not None
+    }
+    schema = parameter_schema({"adjustable_parameters": visible})
+    params = schema["properties"]["parameters"]
+    for obj in (schema, params):
+        assert obj["additionalProperties"] is False
+        assert obj["required"] == list(obj["properties"])
+    assert params["required"] == list(visible)
+    assert "threads" not in params["properties"]
+    for k, entry in params["properties"].items():
+        value, null = entry["anyOf"]
+        assert null == {"type": "null"}
+        assert value.get("minimum") == visible[k].get("min")
+        assert value.get("maximum") == visible[k].get("max")
+        assert value.get("enum") == visible[k].get("allowed_values")
+
+
+@pytest.mark.parametrize(
+    "values,reason",
+    [
+        ({"threads": 1}, "not cataloged"),
+        ({"invented": None}, "unavailable"),
+        ({"hg_size": "1m"}, "not cataloged"),
+        ({"minimizer_window": 501}, "above maximum"),
+        ({"minimizer_window": True}, "cannot be rendered"),
+        ({"purge_level": 5}, "allowed_values"),
+        ({"read_length_cutoff": 1000}, "unavailable"),
+        ({"purge_level": None}, "no_candidate"),
+        ({}, "no_candidate"),
+    ],
+)
+def test_invalid_function_submissions_never_reach_approval(values, reason):
+    from app.llm.parameters.assembly.response import parse_parameter_submission
+    from app.stages.assembly.parameters.catalog import load_parameter_catalog
+
+    catalog = load_parameter_catalog("assembly.candidate.hifiasm")
+    with pytest.raises(ValueError, match=reason):
+        parse_parameter_submission(
+            {"parameters": values, "summary": "test"}, _request(), catalog
+        )

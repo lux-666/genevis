@@ -3,15 +3,17 @@
 The model returns the explicit L2 parameter mapping it recommends for the
 current attempt. Application code does not merge catalog defaults, previous
 attempts, or policy-derived values into that mapping. Omitted L2 parameters are
-not emitted by Gene Agent and remain tool defaults. After syntactic parsing the
-recommendation is shown to a human, and an approved recommendation is the exact
-mapping consumed by command construction.
+not emitted by Gene Agent and remain tool defaults. Validate new function
+submissions before review and preserve the original parser for historical records.
 """
 
 from __future__ import annotations
 
 from copy import deepcopy
-from typing import Any
+from typing import Any, Mapping
+
+from app.domains.parameter_recommendation.resolution import validate_l2_parameters
+from app.schemas.parameter_catalog import MethodParameterCatalog
 
 PARAMETER_RECOMMENDATION_CONTRACT = "parameter_recommendation_v1"
 
@@ -56,3 +58,61 @@ def normalize_parameter_recommendation(
         "parameters": deepcopy(parameters),
         "summary": summary,
     }
+
+
+def parameter_schema(request: Mapping[str, Any]) -> dict[str, Any]:
+    """Strict tools require every property. Null denotes an omitted L2 option."""
+    types = {
+        "int": "integer",
+        "float": "number",
+        "boolean": "boolean",
+        "string": "string",
+        "path": "string",
+        "path_list": "array",
+    }
+    properties = {}
+    for name, spec in request["adjustable_parameters"].items():
+        value: dict[str, Any] = {"type": types[spec["value_type"]]}
+        if value["type"] == "array":
+            value["items"] = {"type": "string"}
+        for source, key in (
+            ("allowed_values", "enum"),
+            ("min", "minimum"),
+            ("max", "maximum"),
+        ):
+            if spec.get(source) is not None:
+                value[key] = spec[source]
+        properties[name] = {"anyOf": [value, {"type": "null"}]}
+    return {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["parameters", "summary"],
+        "properties": {
+            "parameters": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": properties,
+                "required": list(properties),
+            },
+            "summary": {"type": "string"},
+        },
+    }
+
+
+def parse_parameter_submission(
+    payload: dict[str, Any], request: Mapping[str, Any], catalog: MethodParameterCatalog
+) -> dict[str, Any]:
+    """Convert strict nullable arguments to the existing sparse approval shape."""
+    result = normalize_parameter_recommendation(payload, dict(request))
+    if not result["summary"]:
+        raise ValueError("submit_recommendation requires a non-empty summary")
+    parameters = result["parameters"]
+    sparse = {k: v for k, v in parameters.items() if v is not None}
+    validate_l2_parameters(catalog, sparse)
+    unavailable = sorted(parameters.keys() - request["adjustable_parameters"].keys())
+    if unavailable:
+        raise ValueError(f"parameters unavailable for current inputs: {unavailable}")
+    if not sparse:
+        raise ValueError("no_candidate: no explicit L2 change submitted")
+    result["parameters"] = sparse
+    return result

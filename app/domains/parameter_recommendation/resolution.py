@@ -77,14 +77,7 @@ def resolve_parameters(
             f"declared by catalog {catalog.catalog_id!r}"
         )
 
-    # Validate approved L2 keys are all cataloged as L2.
-    for key in approved_l2:
-        spec = catalog.parameters.get(key)
-        if spec is None or spec.layers.l2 is None:
-            raise ValueError(
-                f"approved L2 key {key!r} is not cataloged as L2-adjustable "
-                f"in catalog {catalog.catalog_id!r}"
-            )
+    validate_l2_parameters(catalog, approved_l2)
 
     facts = snapshot.facts
     stage_ctx = snapshot.stage_context
@@ -127,12 +120,6 @@ def resolve_parameters(
 
         # --- Choose effective value by precedence ---
         if l2_candidate[1]:
-            _validate_resolved_catalog_value(
-                name,
-                spec,
-                l2_candidate[0],
-                source="l2",
-            )
             effective[name] = l2_candidate[0]
             source_by[name] = "l2"
         elif l1_candidate[1]:
@@ -174,6 +161,21 @@ def resolve_parameters(
 # ---------------------------------------------------------------------------
 # Catalog value validation
 # ---------------------------------------------------------------------------
+
+
+def validate_l2_parameters(
+    catalog: MethodParameterCatalog, approved_l2: dict[str, Any]
+) -> None:
+    """Apply the same L2 membership and value checks before review and execution."""
+    # Validate approved L2 keys are all cataloged as L2.
+    for key in approved_l2:
+        spec = catalog.parameters.get(key)
+        if spec is None or spec.layers.l2 is None:
+            raise ValueError(
+                f"approved L2 key {key!r} is not cataloged as L2-adjustable "
+                f"in catalog {catalog.catalog_id!r}"
+            )
+        _validate_resolved_catalog_value(key, spec, approved_l2[key], source="l2")
 
 
 def _validate_resolved_catalog_value(
