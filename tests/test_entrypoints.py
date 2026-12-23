@@ -47,6 +47,7 @@ from app.schemas.artifacts import (
     ArtifactMeta,
     ArtifactRef,
     AssemblyCandidateBundle,
+    AssemblyNativeOutput,
 )
 from app.schemas.run_config import RunConfig
 from app.schemas.state import initial_state
@@ -139,72 +140,57 @@ def _artifact_ref_json(
     ).model_dump(mode="json")
 
 
-def _publish_executed_assembly_candidate(
-    paths: SessionPaths,
-    *,
-    workflow_step_id: str,
-    stage: str,
-):
-    work_dir = paths.workflow_step_work_dir(workflow_step_id, stage)
+def _publish_executed_assembly_candidate(paths: SessionPaths, workflow_step_id: str):
+    work_dir = paths.workflow_step_work_dir(workflow_step_id, "assembly")
     work_dir.mkdir(parents=True, exist_ok=True)
-    method_name = "assembly_review.contract"
-    candidate_id = "flye"
+    method_name = "assembly.candidate.hifiasm"
 
-    assembly_source = work_dir / "final.fasta"
-    assembly_source.write_text(">contig1\nACGT\n", encoding="utf-8")
-    assembly = publish_artifact_record(
-        paths.run_dir,
-        paths.session_id,
-        ArtifactMeta.from_file(
-            assembly_source,
-            stage=stage,
-            method_name=method_name,
-            artifact_type=ASSEMBLY_DRAFT_ASSEMBLY,
-        ),
-    )
+    def publish(name: str, content: str, kind: str):
+        source = work_dir / name
+        source.write_text(content, encoding="utf-8")
+        return publish_artifact_record(
+            paths.run_dir,
+            paths.session_id,
+            ArtifactMeta.from_file(
+                source, stage="assembly", method_name=method_name, artifact_type=kind
+            ),
+        )
+
+    assembly = publish("final.fasta", ">contig1\nACGT\n", ASSEMBLY_DRAFT_ASSEMBLY)
+    graph = publish("primary.gfa", "S\tcontig1\tACGT\n", "assembly.hifiasm_native_gfa")
     planned = AssemblyCandidateBundle(
         session_id=paths.session_id,
-        candidate_id=candidate_id,
+        candidate_id="hifiasm",
         method_name=method_name,
         status="planned",
         input_type="clean_long_reads",
         input_member_ids={"primary": ["reads-1"]},
-        input_member_platforms={"primary": ["ont"]},
+        input_member_platforms={"primary": ["pacbio_hifi"]},
         parameter_attempt_id=0,
         expected_outputs=["primary_assembly"],
     )
-    planned_source = work_dir / "candidate.planned.json"
-    planned_source.write_text(planned.model_dump_json(), encoding="utf-8")
-    planned_artifact = publish_artifact_record(
-        paths.run_dir,
-        paths.session_id,
-        ArtifactMeta.from_file(
-            planned_source,
-            stage=stage,
-            method_name=method_name,
-            artifact_type=ASSEMBLY_CANDIDATE_BUNDLE,
-        ),
+    plan = publish(
+        "candidate.planned.json", planned.model_dump_json(), ASSEMBLY_CANDIDATE_BUNDLE
     )
     executed = planned.model_copy(
         update={
             "status": "executed",
-            "plan_ref": planned_artifact.ref,
+            "plan_ref": plan.ref,
             "primary_output": assembly.ref,
+            "native_outputs": [
+                AssemblyNativeOutput(
+                    artifact_class="assembly_graph",
+                    native_role="hifiasm.primary_graph_bp",
+                    media_type="application/gfa",
+                    artifact_ref=graph.ref,
+                )
+            ],
         }
     )
-    executed_source = work_dir / "candidate.executed.json"
-    executed_source.write_text(executed.model_dump_json(), encoding="utf-8")
-    executed_artifact = publish_artifact_record(
-        paths.run_dir,
-        paths.session_id,
-        ArtifactMeta.from_file(
-            executed_source,
-            stage=stage,
-            method_name=method_name,
-            artifact_type=ASSEMBLY_CANDIDATE_BUNDLE,
-        ),
+    candidate = publish(
+        "candidate.executed.json", executed.model_dump_json(), ASSEMBLY_CANDIDATE_BUNDLE
     )
-    return executed_artifact, assembly
+    return candidate, assembly
 
 
 def _write_assembly_review_request(
@@ -671,31 +657,27 @@ class EntrypointTests(unittest.TestCase):
             run_dir = v2_run_dir(data_root, "s1")
             paths = SessionPaths.from_run_dir(run_dir)
             ensure_run_layout(paths)
-            workflow_step_id = "step-001-assembly_review"
+            workflow_step_id = "step-001-assembly"
             candidate, assembly = _publish_executed_assembly_candidate(
-                paths,
-                workflow_step_id=workflow_step_id,
-                stage="assembly_review",
+                paths, workflow_step_id
             )
             ledger = Ledger(run_dir)
             ledger.create_session("s1", paths.to_ref(paths.manifest_path))
             ledger.record_resource_delivered(
                 "s1",
-                stage="assembly_review",
+                stage="assembly",
                 workflow_step_id=workflow_step_id,
                 resource_type="assembly",
-                delivery_mode="reused",
+                delivery_mode="materialized",
                 candidate_bundle_ref=candidate.ref,
                 primary_output_ref=assembly.ref,
             )
             ledger.record_stage_completed(
                 "s1",
-                "assembly_review",
+                "assembly",
                 workflow_step_id=workflow_step_id,
             )
-            ledger.record_session_terminal(
-                "s1", outcome="completed", stage="assembly_review"
-            )
+            ledger.record_session_terminal("s1", outcome="completed", stage="assembly")
 
             code, stdout, stderr = _capture_cli(
                 _run_inspect,
@@ -707,6 +689,20 @@ class EntrypointTests(unittest.TestCase):
             self.assertEqual(stderr, "")
             self.assertIsNotNone(summary["final_assembly"], summary)
             self.assertEqual(summary["next_action"]["kind"], "completed")
+            self.assertEqual(
+                summary["next_action"]["relevant_refs"],
+                [str(paths.artifact_index_path)],
+            )
+            delivery = summary["final_assembly"]
+            bundle = json.loads(Path(delivery["candidate_bundle_path"]).read_text())
+            self.assertEqual(bundle["status"], "executed")
+            for field in (
+                "candidate_id",
+                "method_name",
+                "parameter_attempt_id",
+                "native_outputs",
+            ):
+                self.assertEqual(delivery[field], bundle[field])
             self.assertEqual(
                 summary["final_assembly"]["primary_output_path"], str(assembly.path)
             )
@@ -722,6 +718,13 @@ class EntrypointTests(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assertEqual(stderr, "")
             self.assertIn(f"final_assembly: {assembly.path}", stdout)
+            self.assertIn(f"candidate_bundle: {candidate.path}", stdout)
+            self.assertIn(bundle["method_name"], stdout)
+            (native,) = delivery["native_outputs"]
+            self.assertIn(native["native_role"], stdout)
+            self.assertIn(native["artifact_ref"]["path_ref"], stdout)
+            graph = run_dir / native["artifact_ref"]["path_ref"]
+            self.assertEqual(graph.read_text(), "S\tcontig1\tACGT\n")
 
             assembly.path.write_text(">tampered\nAAAA\n", encoding="utf-8")
             code, stdout, stderr = _capture_cli(
@@ -737,6 +740,7 @@ class EntrypointTests(unittest.TestCase):
                 summary["next_action"]["kind"], "final_assembly_integrity_error"
             )
             self.assertNotIn("command", summary["next_action"])
+            self.assertEqual(summary["next_action"]["relevant_refs"], [])
             self.assertIn(
                 "integrity validation", summary["final_assembly_integrity_error"]
             )
@@ -747,11 +751,9 @@ class EntrypointTests(unittest.TestCase):
             run_dir = v2_run_dir(data_root, "s1")
             paths = SessionPaths.from_run_dir(run_dir)
             ensure_run_layout(paths)
-            workflow_step_id = "step-001-assembly_review"
+            workflow_step_id = "step-002-assembly_review"
             candidate, assembly = _publish_executed_assembly_candidate(
-                paths,
-                workflow_step_id=workflow_step_id,
-                stage="assembly_review",
+                paths, "step-001-assembly"
             )
             ledger = Ledger(run_dir)
             ledger.create_session("s1", paths.to_ref(paths.manifest_path))

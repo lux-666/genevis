@@ -976,6 +976,92 @@ class PublicRunSQLiteIntegrationTests(unittest.TestCase):
                     waiter.assert_not_called()
                     self.assertEqual(report["supervision_state"], "completed")
 
+    def test_delivered_candidate_and_statistics_from_public_results(self):
+        """Follow the same portable references the distributed Skill describes."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            envs = ensure_test_host_envs(root)
+            (root / "assembly.fa").write_text(">ctg1\nACGTACGT\n")
+            manifest = root / "manifest.yaml"
+            manifest.write_text(
+                "session_id: review-export\nsample_id: Sample_A\n"
+                "user_metadata: {target_species: Fixture species}\n"
+                "assets:\n  - asset_type: assembly_fasta_registered\n"
+                "    paths: [assembly.fa]\n"
+            )
+            config = root / "run.json"
+            config.write_text(
+                json.dumps(
+                    {
+                        "requested_stages": [
+                            {"stage": "assembly_review", "allow_local_execution": False}
+                        ],
+                        "assembly_review": {"busco": _busco_config()},
+                        "review_policy": {"max_blocked_seconds": 0},
+                    }
+                )
+            )
+            data = root / "data"
+            data_args = ["--data-dir", str(data)]
+            inputs = ["--manifest", str(manifest), "--run-config", str(config)]
+            with patch.dict(
+                os.environ,
+                {
+                    "GENE_AGENT_ENVS_CONFIG": str(envs),
+                    "XDG_STATE_HOME": str(root / "state"),
+                },
+            ):
+                code, _, error = _capture_call(
+                    run_entry.main, ["run", *inputs, *data_args]
+                )
+                self.assertEqual(code, 0, error)
+                code, output, error = _capture_call(run_entry.main, ["list", "--json"])
+                self.assertEqual(code, 0, error)
+                (recent,) = json.loads(output)["runs"]
+                self.assertEqual(recent["sample_ids"], ["Sample_A"])
+                self.assertEqual(recent["last_stage"], "assembly_review")
+                self.assertEqual(recent["status"], "completed")
+                self.assertEqual(recent["data_root"], str(data.resolve()))
+                self.assertEqual(recent["session_id"], "review-export")
+                code, output, error = _capture_call(
+                    run_entry.main,
+                    [
+                        "inspect",
+                        "--session-id",
+                        recent["session_id"],
+                        "--data-dir",
+                        recent["data_root"],
+                        "--json",
+                    ],
+                )
+                self.assertEqual(code, 0, error)
+            result = json.loads(output)
+            delivery = result["final_assembly"]
+            run = (data / "runs/review-export").resolve()
+            index_path = run / "artifacts/index.jsonl"
+            self.assertIn(str(index_path), result["next_action"]["relevant_refs"])
+            index = [json.loads(line) for line in index_path.read_text().splitlines()]
+            (packet_row,) = [
+                r
+                for r in index
+                if r["artifact_type"] == "assembly_review.review_packet"
+            ]
+            packet = json.loads((run / packet_row["path_ref"]).read_text())
+            (candidate,) = [
+                c
+                for c in packet["candidates"]
+                if c["primary_output_ref"] == delivery["primary_output_ref"]
+            ]
+            self.assertEqual(candidate["metrics"], {})
+            ref = packet["raw_refs"]["related_species_statistics_pack_ref"]
+            (row,) = [r for r in index if r["artifact_id"] == ref["artifact_id"]]
+            self.assertEqual(row["workflow_step_id"], packet_row["workflow_step_id"])
+            self.assertEqual(row["path_ref"], ref["path_ref"])
+            pack = json.loads((run / ref["path_ref"]).read_text())
+            self.assertEqual(pack["metric_definitions"]["contig_n50_bp"]["unit"], "bp")
+            self.assertEqual(pack["computed_summary"]["record_count"], 1)
+            self.assertIsNone(pack["target_position"]["n50_percentile"])
+
     def test_registered_assembly_with_supporting_asset_starts_at_review(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

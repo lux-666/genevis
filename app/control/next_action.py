@@ -12,6 +12,7 @@ from app.control.resume import _preferred_template_decision
 from app.review.gates import (
     find_review_gate,
 )
+from app.storage.paths import artifact_index_path
 
 
 def build_next_action(
@@ -100,14 +101,21 @@ def build_next_action(
         return _review_gate_next_action(summary, data_dir=data_dir)
 
     if summary.get("supervision_state") == "completed":
-        refs = _artifact_refs(
-            summary.get("latest_final_report"),
+        # inspect_session counted the records in this run's validated index.
+        index = (
+            artifact_index_path(data_dir, summary["session_id"])
+            if summary.get("artifact_count")
+            else None
         )
         return {
             "kind": "completed",
-            "summary": ("Workflow completed; inspect the listed final report."),
+            "summary": (
+                "Workflow completed. Find published results in the artifact index."
+                if index
+                else "Workflow completed."
+            ),
             "required_fields": [],
-            "relevant_refs": refs,
+            "relevant_refs": _artifact_refs(index, summary.get("latest_final_report")),
         }
 
     env_block = summary.get("latest_env_preflight_block")

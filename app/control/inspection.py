@@ -853,6 +853,15 @@ def _latest_verified_assembly_delivery(
                 "stage": stage,
                 "workflow_step_id": workflow_step_id,
                 "delivery_mode": summary.get("delivery_mode"),
+                **verified.bundle.model_dump(
+                    mode="json",
+                    include={
+                        "candidate_id",
+                        "method_name",
+                        "parameter_attempt_id",
+                        "native_outputs",
+                    },
+                ),
                 "candidate_bundle_ref": candidate_ref.model_dump(mode="json"),
                 "candidate_bundle_path": str(verified.path),
                 "primary_output_ref": primary_ref.model_dump(mode="json"),

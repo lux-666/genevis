@@ -487,7 +487,7 @@ gene-agent inspect \
   --data-dir /server/path/data
 ```
 
-规范完成后，`final_assembly` 是最新交付组装的验证绝对路径。JSON 还含不可变主输出引用 `primary_output_ref`、候选包、生产阶段和工作流 occurrence；完整性失败报告错误而不返回路径。
+如果只想看本次 Assembly，运行上面的命令即可。完成后查看 `final_assembly` 的主 FASTA 路径、采用的方法、候选包和已保留的原生文件。无需追加 Assembly Review 或准备物种数据库。交付完整性检查失败时，命令报告错误并隐藏交付路径。
 
 对一个或多个独立会话做机器可读轮询：
 
@@ -497,6 +497,8 @@ gene-agent inspect \
   --data-dir /server/path/data \
   --json
 ```
+
+用 JSON 查看结果时，先读 `final_assembly.primary_output_path` 和 `candidate_bundle_path`。同一候选的 `native_outputs` 按角色列出可用文件，`artifact_ref.path_ref` 相对 `DATA_ROOT/runs/SESSION/`。如果后续步骤沿用了原组装，`delivery_mode` 为 `reused`。只查看更早的某一步时，按该步的 `workflow_step_id` 查交付记录。把路径交给 Coding Agent 即可按需从 FASTA 计算序列长度统计。QUAST、BUSCO 和近缘比较需要各自的证据。
 
 workflow_progress 来自验证冻结计划、规范 Ledger 终态、验证活动门。Checkpoint、执行标记、锁属于相邻 execution 诊断，不是进度真相。冻结输入无法验证时隐藏计划派生字段，不猜恢复权威。
 

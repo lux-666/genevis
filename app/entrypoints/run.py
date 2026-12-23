@@ -1396,6 +1396,20 @@ def _print_inspect_text(
     final_assembly = summary.get("final_assembly")
     if isinstance(final_assembly, dict):
         print(f"final_assembly: {final_assembly.get('primary_output_path')}")
+        print(
+            f"  delivery: {final_assembly['workflow_step_id']} "
+            f"({final_assembly['delivery_mode']})"
+        )
+        print(
+            f"  candidate: {final_assembly['candidate_id']} "
+            f"({final_assembly['method_name']})"
+        )
+        print(f"  candidate_bundle: {final_assembly['candidate_bundle_path']}")
+        for output in final_assembly["native_outputs"]:
+            print(
+                f"  {output['native_role']} (run-relative): "
+                f"{output['artifact_ref']['path_ref']}"
+            )
     if summary.get("final_assembly_integrity_error"):
         print(
             "WARNING: final_assembly_integrity_error: "
