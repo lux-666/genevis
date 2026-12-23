@@ -747,11 +747,10 @@ def freeze_session_inputs(
             fcntl.flock(lock_handle.fileno(), fcntl.LOCK_UN)
 
 
-def validate_frozen_inputs(
-    paths: SessionPaths, *, for_execution: bool = False
-) -> FrozenInputBundle:
-    """Verify a complete frozen input transaction without mutating it."""
-
+def read_frozen_manifest(
+    paths: SessionPaths,
+) -> tuple[FrozenInputsMarker, InputManifest]:
+    """Verify only the committed manifest for clients that need input identities."""
     marker = _load_marker(paths)
     if marker.session_id != paths.session_id:
         raise FrozenInputIntegrityError(
@@ -762,14 +761,25 @@ def validate_frozen_inputs(
             "frozen input marker must contain exactly " + ", ".join(_FILE_KEYS)
         )
 
-    for key in _FILE_KEYS:
-        _verify_frozen_file(paths, marker, key)
+    _verify_frozen_file(paths, marker, "input_manifest")
 
     manifest = _load_frozen_manifest(paths.input_manifest_path)
     if manifest.session_id != paths.session_id:
         raise FrozenInputIntegrityError(
             "frozen input manifest session_id does not match its run directory"
         )
+    return marker, manifest
+
+
+def validate_frozen_inputs(
+    paths: SessionPaths, *, for_execution: bool = False
+) -> FrozenInputBundle:
+    """Verify a complete frozen input transaction without mutating it."""
+
+    marker, manifest = read_frozen_manifest(paths)
+    for key in _FILE_KEYS:
+        if key != "input_manifest":
+            _verify_frozen_file(paths, marker, key)
     run_config = _load_frozen_run_config(paths.run_config_path)
     declarations = canonicalize_input_declarations(manifest, run_config)
     if not declarations.manifest_report["valid"]:

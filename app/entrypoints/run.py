@@ -48,6 +48,7 @@ from app.schemas.state import (
     TopLevelState,
     initial_state,
 )
+from app.storage.data_roots import register_data_root
 from app.storage.ledger import Ledger
 from app.storage.paths import DataLayoutError, SessionPaths, locate_session_data_dir
 from app.version import __version__
@@ -139,6 +140,22 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     rerun_parser.add_argument(
         "--run-config", help="Optional new run config; defaults to the source workflow"
+    )
+    list_parser = subparsers.add_parser(
+        "list",
+        help="List recent runs across known data roots",
+        description="Read-only. List started sessions by Ledger time, newest first. "
+        "Exit 1 if the registry or all requested roots are unreadable.",
+        epilog="Example: gene-agent list --data-dir /project/results --json",
+    )
+    list_parser.add_argument(
+        "--data-dir",
+        action="append",
+        metavar="ROOT",
+        help="Search only this data root (repeatable). Defaults to registered roots.",
+    )
+    list_parser.add_argument(
+        "--json", action="store_true", help="Emit runs and warnings"
     )
     inspect_parser = subparsers.add_parser(
         "inspect", help="Inspect a workflow session from durable records"
@@ -609,6 +626,14 @@ def _execute_verified_frozen_session(
     manifest_ref = paths.to_ref(paths.input_manifest_path)
     ledger = Ledger(run_dir)
     ledger.create_session(session_id, manifest_ref)
+
+    try:
+        register_data_root(paths.data_root)
+    except (OSError, ValueError, RuntimeError) as exc:
+        print(
+            f"warning: cannot register data root {paths.data_root}: {exc}",
+            file=sys.stderr,
+        )
 
     workflow_steps = workflow_steps_from_run_config(run_config)
     shared_parameters = (
@@ -1176,6 +1201,37 @@ def _run_storage_audit(args: argparse.Namespace) -> int:
         return 1
     print(json.dumps(audit, ensure_ascii=False, sort_keys=True))
     return 0
+
+
+def _run_list(args: argparse.Namespace) -> int:
+    from app.control.discovery import list_runs
+
+    result = list_runs(args.data_dir)
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False))
+    else:
+        for warning in result["warnings"]:
+            print(f"warning: {warning}", file=sys.stderr)
+        if result.get("error"):
+            print(f"error: {result['error']}", file=sys.stderr)
+        elif not result["runs"]:
+            print("No runs found. Use --data-dir ROOT to search an existing project.")
+        else:
+            print(
+                "SESSION\tFINISHED OR CREATED (UTC)\tSAMPLES\t"
+                "LAST STAGE\tSTATUS\tDATA ROOT"
+            )
+            for run in result["runs"]:
+                print(
+                    run["session_id"],
+                    run["finished_at"] or run["created_at"],
+                    ", ".join(run["sample_ids"]) or "-",
+                    run["last_stage"] or "-",
+                    run["status"],
+                    run["data_root"],
+                    sep="\t",
+                )
+    return int("error" in result)
 
 
 def _run_inspect(args: argparse.Namespace) -> int:
@@ -2039,6 +2095,8 @@ def main(argv: list[str] | None = None) -> int:
             )
         )
         return 0
+    if args.command == "list":
+        return _run_list(args)
     if args.command == "inspect":
         return _run_inspect(args)
     # Parse first so an explicit bootstrap config selects its own project .env;

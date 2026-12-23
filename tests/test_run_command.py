@@ -767,6 +767,7 @@ class RunHandlerTests(unittest.TestCase):
                     "app.execution.run_readiness.preflight_run_readiness",
                     side_effect=ValueError("seqkit missing"),
                 ),
+                patch("app.entrypoints.run.register_data_root") as register,
                 patch("app.storage.frozen_inputs.freeze_session_inputs") as freeze,
                 patch("app.entrypoints.run.execute_frozen_session") as execute,
             ):
@@ -775,6 +776,7 @@ class RunHandlerTests(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertIn("seqkit missing", stderr)
             self.assertFalse(data_dir.exists())
+            register.assert_not_called()
             freeze.assert_not_called()
             execute.assert_not_called()
 
@@ -922,6 +924,10 @@ class PublicRunSQLiteIntegrationTests(unittest.TestCase):
                 with (
                     patch.dict(os.environ, {"GENE_AGENT_ENVS_CONFIG": str(mapping)}),
                     patch(
+                        "app.entrypoints.run.register_data_root",
+                        side_effect=PermissionError("state directory is read-only"),
+                    ),
+                    patch(
                         "app.entrypoints.run._foreground_review_available",
                         return_value=bool(override),
                     ),
@@ -947,6 +953,7 @@ class PublicRunSQLiteIntegrationTests(unittest.TestCase):
                         ],
                     )
                 self.assertEqual(code, 3 if override else 0, stderr)
+                self.assertIn("cannot register data root", stderr)
                 _, stdout, _ = _capture_call(
                     run_entry.main,
                     [

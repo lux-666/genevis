@@ -41,7 +41,7 @@ class EnvResolverPrecedenceTests(unittest.TestCase):
         host.write_text("default: {fallback_env: shared}")
         (root / "host/.env").write_text(
             "GENE_AGENT_LLM_MODEL=chosen\nGENE_AGENT_ENVS_CONFIG=/other\n"
-            "HOME=/other\nXDG_CONFIG_HOME=/other\n"
+            "HOME=/other\nXDG_CONFIG_HOME=/other\nXDG_STATE_HOME=/other\n"
         )
         link.symlink_to(host)
         self.assertEqual(env_resolver.active_config(), (host.resolve(), "user"))

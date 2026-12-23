@@ -209,6 +209,8 @@ gate 行为来自已验证并冻结的 RunConfig，README 不维护它们的第�
 
 ### 5. Inspect or recover
 
+用 `gene-agent list --json` 跨项目查找最近启动或结束的运行。查找未登记的旧项目时加 `--data-dir /server/path/data`。用返回的 `data_root` 和 `session_id` 一起核实结果。
+
 ```bash
 gene-agent inspect \
   --session-id <SESSION> \

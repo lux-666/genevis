@@ -108,6 +108,29 @@ class AttemptAlreadyStartedError(RuntimeError):
     """A process may have started, but no result was recovered."""
 
 
+def project_session_terminal(
+    events: Iterable[dict[str, Any]],
+) -> dict[str, Any] | None:
+    """Keep the first terminal and diagnose all duplicate or conflicting rows."""
+    terminals = [row for row in events if row["event_type"] == "session_terminal"]
+    if not terminals:
+        return None
+
+    terminal_integrity: dict[str, Any] | None = None
+    if len(terminals) > 1:
+        outcomes = [row["summary"].get("outcome") for row in terminals]
+        terminal_integrity = {
+            "kind": (
+                "duplicate_session_terminal"
+                if all(outcome == outcomes[0] for outcome in outcomes[1:])
+                else "conflicting_session_terminal"
+            ),
+            "terminal_count": len(terminals),
+            "duplicate_rows": terminals[1:],
+        }
+    return {"canonical": terminals[0], "terminal_integrity": terminal_integrity}
+
+
 def project_stage_terminal_events(
     events: Iterable[Mapping[str, Any]],
 ) -> tuple[
@@ -753,27 +776,7 @@ class Ledger:
         ``duplicate_session_terminal``; different outcomes are
         ``conflicting_session_terminal``. Neither replaces the first row.
         """
-        terminals = [
-            row
-            for row in self.read_event_rows(session_id)
-            if row["event_type"] == "session_terminal"
-        ]
-        if not terminals:
-            return None
-
-        terminal_integrity: dict[str, Any] | None = None
-        if len(terminals) > 1:
-            outcomes = [row["summary"].get("outcome") for row in terminals]
-            terminal_integrity = {
-                "kind": (
-                    "duplicate_session_terminal"
-                    if all(outcome == outcomes[0] for outcome in outcomes[1:])
-                    else "conflicting_session_terminal"
-                ),
-                "terminal_count": len(terminals),
-                "duplicate_rows": terminals[1:],
-            }
-        return {"canonical": terminals[0], "terminal_integrity": terminal_integrity}
+        return project_session_terminal(self.read_event_rows(session_id))
 
     def read_session(self, session_id: str) -> dict[str, Any] | None:
         """Project session metadata from ``session_created``."""

@@ -31,7 +31,12 @@ def load_dotenv_without_override(
             key, value = line.split("=", 1)
             key = key.strip()
             # The selected mapping owns this dotenv, not the other way around.
-            if key not in {"GENE_AGENT_ENVS_CONFIG", "HOME", "XDG_CONFIG_HOME"}:
+            if key not in {
+                "GENE_AGENT_ENVS_CONFIG",
+                "HOME",
+                "XDG_CONFIG_HOME",
+                "XDG_STATE_HOME",
+            }:
                 env.setdefault(key, value.strip().strip('"').strip("'"))
         return path
     return None

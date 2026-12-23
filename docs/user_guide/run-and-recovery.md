@@ -471,6 +471,14 @@ TUI 与结构化 run 汇入同一冻结会话执行器。
 
 ## 检查
 
+查找最近的任务时，用 `gene-agent list` 查看表格，或用 `gene-agent list --json` 供脚本读取。新任务会自动记住数据根目录。登记只保存在当前用户的主机状态目录。旧项目、换机或登记丢失时，可直接指定一个或多个目录，不会修改登记。
+
+```bash
+gene-agent list --data-dir /server/project_A/results --data-dir /server/project_B/data --json
+```
+
+每行的 `data_root` 和 `session_id` 一起定位运行。先看 `warnings`，离线项目可能不在列表里。用下方命令核对实际状态和交付。[发现范围与时间口径](../architecture/reference/data-contract.md#run-discovery)
+
 人类可读检查：
 
 ```bash

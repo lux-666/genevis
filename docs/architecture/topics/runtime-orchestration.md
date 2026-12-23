@@ -28,6 +28,7 @@
 |---|---|
 | 配置机器、校验草稿 | `bootstrap` 可初始化或更新机器映射并探测已配置的方法。`validate --manifest PATH --run-config PATH` 只读校验草稿和声明的输入，默认输出 JSON。 |
 | 启动或继续分析 | `run` 启动前调用内部 `preflight_run_readiness`，通过后冻结并执行。`tui` 提供可选的交互采集和确认。`rerun-assembly` 可用已完成的 Read QC 结果启动新运行。`review` 和 `resume` 按已有门禁处理决策。 |
+| 查找历史运行 | [`list --json`](../reference/data-contract.md#run-discovery) 从已登记或指定的数据根目录读取运行摘要，按 Ledger 时间倒序排列。 |
 | 查询状态、证据和产物 | `inspect --json` 是已有的机器读取入口。日志使用执行证据中的引用，存储核验使用 `storage-audit`。[执行证据](../reference/execution-evidence.md) |
 
 ### 公开机器接口
