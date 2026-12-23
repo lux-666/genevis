@@ -34,6 +34,7 @@ import nbformat
 import numpy as np
 from matplotlib.collections import PolyCollection
 from matplotlib.lines import Line2D
+from matplotlib.ticker import MaxNLocator
 from nbformat.v4 import new_code_cell, new_markdown_cell, new_notebook
 
 from app.reference.ncbi import (
@@ -307,7 +308,7 @@ def _draw_distribution(
     ax.set_ylabel(spec["ylabel"])
     ax.set_title(spec["title"])
 
-    # Compact stats box: n, cohort median, and target position.
+    # Keep all observations visible even in the narrow summary panels.
     lines = [f"cohort n = {n}"]
     if n:
         lines.append(f"median = {spec['fmt'](float(np.median(vals)))}")
@@ -315,23 +316,10 @@ def _draw_distribution(
         lines.append(f"target = {spec['fmt'](target_value * scale)}")
         if percentile is not None:
             lines.append(f"percentile = {percentile:.1f}")
-    ax.text(
-        0.03,
-        0.97,
-        "\n".join(lines),
-        transform=ax.transAxes,
-        va="top",
-        ha="left",
-        fontsize=8,
-        color=C_TEXT,
-        bbox=dict(
-            boxstyle="round,pad=0.4",
-            facecolor="white",
-            edgecolor=C_GRID,
-            linewidth=0.8,
-            alpha=0.9,
-        ),
-    )
+    stats = "   ·   ".join(lines[:2])
+    if len(lines) > 2:
+        stats += "\n" + "   ·   ".join(lines[2:])
+    ax.set_xlabel(stats, fontsize=8, labelpad=8)
 
 
 _BUSCO_LABELS = [
@@ -582,18 +570,17 @@ def _draw_scatter(
         ),
         Line2D([], [], color=C_MEDIAN, linestyle="--", label="cohort median"),
     ]
-    ax.legend(handles=handles if has_target else [handles[0], handles[2]], loc="best")
-    if size_encoded:
-        ax.text(
-            0.03,
-            0.03,
-            "point size scales with BUSCO complete %",
-            transform=ax.transAxes,
-            fontsize=7,
-            color=C_MEDIAN,
-            va="bottom",
-            ha="left",
-        )
+    ax.legend(
+        handles=handles if has_target else [handles[0], handles[2]],
+        loc="upper center",
+        bbox_to_anchor=(0.5, -0.18),
+        ncol=2,
+        fontsize=7.5,
+        columnspacing=0.8,
+        handlelength=1.5,
+        title="Point size scales with BUSCO complete %" if size_encoded else None,
+        title_fontsize=7,
+    )
     return True
 
 
@@ -640,6 +627,7 @@ def _draw_composition(ax: Axes, computed_summary: dict[str, Any]) -> bool:
     ax.set_yticks(y)
     ax.set_yticklabels(labels)
     ax.set_xlim(0, max(counts) * 1.16)
+    ax.xaxis.set_major_locator(MaxNLocator(nbins=4, integer=True))
     ax.set_xlabel("Number of reference assemblies")
     ax.set_title(f"Cohort composition (n = {total})")
     ax.spines["left"].set_visible(False)
@@ -729,16 +717,13 @@ skips
         _draw_distribution(panel, spec, values, tv, pct)
         fig, ax = plt.subplots(figsize=_FIG_SIZE)
         _draw_distribution(ax, spec, values, tv, pct)
-        if any(
-            h.get_label() in ("cohort median", "target")
-            for h in ax.get_children()
-            if hasattr(h, "get_label")
-        ):
-            ax.legend(loc="upper right")
-        title = spec["title"]
+        ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.15), ncol=2)
+        title = f"{spec['title']} — related-species cohort"
         if metric == "chromosome_count":
-            title += f" {KARYOTYPE_CAPTION}"
-        ax.set_title(f"{title} — related-species cohort")
+            title += f"\n{KARYOTYPE_CAPTION}"
+            for axis in (panel, ax):
+                axis.yaxis.set_major_locator(MaxNLocator(integer=True))
+        ax.set_title(title)
         fig.tight_layout(rect=(0, 0.04, 1, 1))
         _save(f"{metric}_distribution", fig)
 

@@ -397,6 +397,27 @@ class RenderStatisticsFiguresTests(unittest.TestCase):
         finally:
             plt.close(fig)
 
+    def test_chromosome_title_fits_and_scatter_legend_clears_points(self):
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            patch("matplotlib.figure.Figure.savefig", autospec=True) as save,
+        ):
+            render_statistics_figures(_make_statistics_pack(), Path(tmpdir))
+        figures = {path.stem: fig for (fig, path), _ in save.call_args_list}
+        counts = figures["chromosome_count_distribution"]
+        counts.canvas.draw()
+        title = counts.axes[0].title.get_window_extent()
+        self.assertGreaterEqual(title.x0, 0)
+        self.assertLessEqual(title.x1, counts.bbox.x1)
+        for tick in counts.axes[0].get_yticks():
+            self.assertTrue(float(tick).is_integer())
+        for fig in (figures["n50_vs_assembly_size"], figures["summary_panel"]):
+            fig.canvas.draw()
+            ax = next(ax for ax in fig.axes if ax.get_title() == "N50 vs assembly size")
+            legend = ax.get_legend().get_window_extent()
+            self.assertFalse(ax.bbox.overlaps(legend))
+            self.assertGreaterEqual(legend.y0, 0)
+
     def test_unavailable_pack_writes_nothing(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             out_dir = Path(tmpdir) / "figures"
@@ -427,6 +448,7 @@ class RenderStatisticsFiguresTests(unittest.TestCase):
                 path = Path(result[key])
                 self.assertTrue(path.exists(), f"missing figure file for {key}")
                 self.assertTrue(path.is_absolute())
+                self.assertTrue(path.with_suffix(".pdf").is_file())
                 with path.open("rb") as handle:
                     self.assertEqual(handle.read(4), _PNG_MAGIC)
 
