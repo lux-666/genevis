@@ -50,6 +50,7 @@ from app.stages.assembly_dedup.state import (
 from app.stages.base import (
     absolute_data_dir,
     append_route_trace,
+    record_attempt_success,
     stage_artifacts_dir,
     stage_work_dir,
 )
@@ -59,7 +60,6 @@ from app.stages.resource_specs import ASSEMBLY_CANDIDATES_SPEC
 from app.stages.sequences import validate_assembly_fasta
 from app.storage.artifacts import (
     publish_artifact_record,
-    record_registered_artifacts,
     register_artifact_records,
 )
 from app.storage.assembly_candidates import (
@@ -909,16 +909,7 @@ def _collect_purge_dups_result(
         return _fail(state, "purged candidate primary output ref drifted")
     artifacts.extend([plan_artifact, bundle_artifact])
     register_artifact_records(data_dir, session_id, artifacts)
-    artifact_payloads = [artifact.model_dump(mode="json") for artifact in artifacts]
-    ledger = Ledger(data_dir)
-    attempt_id = attempt.attempt_id
-    ledger.record_attempt_succeeded(session_id, attempt, artifacts=artifact_payloads)
-    record_registered_artifacts(
-        data_dir,
-        session_id,
-        artifact_payloads,
-        attempt_id=attempt_id,
-    )
+    record_attempt_success(state, attempt, artifacts)
     return _update_output(
         state,
         {

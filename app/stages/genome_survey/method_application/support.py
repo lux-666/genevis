@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from pathlib import Path
 
 from app.schemas.artifacts import ArtifactMeta
 from app.schemas.descriptors import FrozenAttemptSpec
@@ -15,9 +14,7 @@ from app.stages.genome_survey.state import (
 )
 from app.storage.artifacts import (
     publish_or_recover_work_artifact,
-    record_registered_artifacts,
 )
-from app.storage.ledger import Ledger
 
 
 def survey_output(state: TopLevelState) -> GenomeSurveyCursor:
@@ -61,23 +58,3 @@ def attempt_artifacts(
             )
         )
     return artifacts
-
-
-def record_attempt_success(
-    state: TopLevelState,
-    attempt: FrozenAttemptSpec,
-    artifacts: list[ArtifactMeta],
-) -> None:
-    """Register method artifacts and append successful-attempt ledger events."""
-    data_dir = Path(state.get("data_dir", "data"))
-    ledger = Ledger(data_dir)
-    artifact_payloads = [artifact.model_dump(mode="json") for artifact in artifacts]
-    ledger.record_attempt_succeeded(
-        attempt.session_id, attempt, artifacts=artifact_payloads
-    )
-    record_registered_artifacts(
-        data_dir,
-        attempt.session_id,
-        artifact_payloads,
-        attempt_id=attempt.attempt_id,
-    )

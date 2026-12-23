@@ -49,15 +49,16 @@ from app.stages.assembly_review.method_application.support import (
     verified_review_candidate,
 )
 from app.stages.assembly_review.state import AssemblyReviewCursor
-from app.stages.base import absolute_data_dir, ordered_unique, stage_work_dir
+from app.stages.base import (
+    absolute_data_dir,
+    ordered_unique,
+    record_attempt_success,
+    stage_work_dir,
+)
 from app.stages.quast import read_quast_table
 from app.stages.resource_resolution import resolve_stage_resource
 from app.stages.resource_specs import QUAST_REFERENCE_SPEC
-from app.storage.artifacts import (
-    publish_or_recover_work_artifact,
-    record_registered_artifacts,
-)
-from app.storage.ledger import Ledger
+from app.storage.artifacts import publish_or_recover_work_artifact
 from app.storage.paths import DataLayoutError
 
 QUAST_METHOD = "assembly_review.eval.quast"
@@ -349,7 +350,6 @@ def collect_quast_artifacts(state: TopLevelState) -> StateUpdate:
     data_dir = Path(state.get("data_dir", "data"))
     session_id = state["session_id"]
     artifact_refs = list(output.get("artifact_refs") or [])
-    ledger = Ledger(data_dir)
     for execution in executions:
         attempt = execution.attempt
         result = execution.evidence
@@ -462,14 +462,7 @@ def collect_quast_artifacts(state: TopLevelState) -> StateUpdate:
                 )
             )
             metric_refs.append(str(summary_path))
-            payloads = [artifact.model_dump(mode="json") for artifact in artifacts]
-            ledger.record_attempt_succeeded(session_id, attempt, artifacts=payloads)
-            record_registered_artifacts(
-                data_dir,
-                session_id,
-                payloads,
-                attempt_id=attempt.attempt_id,
-            )
+            record_attempt_success(state, attempt, artifacts)
             artifact_refs.extend(str(artifact.file_path) for artifact in artifacts)
             metadata.update(
                 {"metrics": metrics, "quast_summary_ref": str(summary_path)}

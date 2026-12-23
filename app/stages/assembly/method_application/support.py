@@ -71,11 +71,11 @@ from app.stages.assembly.state import (
 from app.stages.base import (
     absolute_data_dir,
     ordered_unique,
+    record_attempt_success,
 )
 from app.storage.artifacts import (
     publish_artifact_record,
     publish_or_recover_work_artifact,
-    record_registered_artifacts,
     register_artifact_records,
 )
 from app.storage.assembly_candidates import (
@@ -83,7 +83,6 @@ from app.storage.assembly_candidates import (
     load_executed_candidate_bundle,
     load_planned_candidate_bundle,
 )
-from app.storage.ledger import Ledger
 from app.storage.parameter_evidence import (
     ApprovedParameterBundleV3,
     ParameterEvidenceError,
@@ -766,17 +765,7 @@ def collect_method_artifacts(
             f"{lifecycle.name} published candidate primary output ref drifted"
         )
     artifacts.append(bundle_artifact)
-    ledger = Ledger(state.get("data_dir", "data"))
-    artifact_payloads = [artifact.model_dump(mode="json") for artifact in artifacts]
-    ledger.record_attempt_succeeded(
-        attempt.session_id, attempt, artifacts=artifact_payloads
-    )
-    record_registered_artifacts(
-        state.get("data_dir", "data"),
-        attempt.session_id,
-        artifact_payloads,
-        attempt_id=attempt.attempt_id,
-    )
+    record_attempt_success(state, attempt, artifacts)
 
     substeps = dict(output.get("substeps") or {})
     substeps[substep_name] = {

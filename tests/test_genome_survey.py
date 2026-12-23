@@ -727,7 +727,20 @@ class GenomeSurveyStageTests(unittest.TestCase):
             event_types = [event["event_type"] for event in ledger_events]
             self.assertEqual(event_types.count("attempt_started"), 2)
             self.assertEqual(event_types.count("attempt_succeeded"), 2)
-            self.assertIn("artifact_registered", event_types)
+            for success in ledger_events:
+                if success["event_type"] != "attempt_succeeded":
+                    continue
+                registrations = [
+                    event
+                    for event in ledger_events
+                    if event["event_type"] == "artifact_registered"
+                    and event["summary"].get("attempt_id") == success["subject_id"]
+                ]
+                self.assertTrue(registrations)
+                self.assertLess(success["sequence"], registrations[0]["sequence"])
+                self.assertEqual(
+                    success["refs"], [event["refs"][0] for event in registrations]
+                )
             dispositions = {
                 event["summary"]["method_name"]: event["summary"]["disposition"]
                 for event in ledger_events

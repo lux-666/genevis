@@ -6,7 +6,7 @@ import json
 from collections.abc import Mapping
 from hashlib import sha256
 from pathlib import Path
-from typing import Any, TypeVar, cast
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 from uuid import uuid4
 
 from pydantic import TypeAdapter
@@ -21,9 +21,17 @@ from app.schemas.state import (
     stage_output,
     update_stage_output,
 )
-from app.storage.artifacts import PublishedArtifact, publish_artifact_record
+from app.storage.artifacts import (
+    PublishedArtifact,
+    publish_artifact_record,
+    record_registered_artifacts,
+)
 from app.storage.asset_registry import load_asset_records
+from app.storage.ledger import Ledger
 from app.storage.paths import SessionPaths
+
+if TYPE_CHECKING:
+    from app.schemas.descriptors import FrozenAttemptSpec
 
 
 def ordered_unique(values: list[str]) -> list[str]:
@@ -69,6 +77,25 @@ def stage_work_dir(state: TopLevelState, stage: str, *parts: str) -> Path:
 
     step_id = current_workflow_step_id(state, expected_stage=stage)
     return session_paths(state).workflow_step_work_path(step_id, stage, *parts)
+
+
+def record_attempt_success(
+    state: TopLevelState,
+    attempt: "FrozenAttemptSpec",
+    artifacts: list[ArtifactMeta],
+) -> None:
+    """Persist one successful attempt and its exact published artifact batch."""
+    data_dir = absolute_data_dir(state)
+    payloads = [artifact.model_dump(mode="json") for artifact in artifacts]
+    Ledger(data_dir).record_attempt_succeeded(
+        attempt.session_id, attempt, artifacts=payloads
+    )
+    record_registered_artifacts(
+        data_dir,
+        attempt.session_id,
+        payloads,
+        attempt_id=attempt.attempt_id,
+    )
 
 
 def publish_stage_json(

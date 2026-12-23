@@ -37,7 +37,7 @@ from app.schemas.assets import ReadSetManifest, ReadSetMember
 from app.schemas.descriptors import FrozenAttemptSpec
 from app.schemas.execution import MethodExecutionAttempt
 from app.schemas.state import StateUpdate, TopLevelState
-from app.stages.base import absolute_data_dir, stage_work_dir
+from app.stages.base import absolute_data_dir, record_attempt_success, stage_work_dir
 from app.stages.read_qc.constants import (
     HIC_READS_FASTP_METHOD_NAME,
     SHORT_READS_FASTP_METHOD_NAME,
@@ -48,12 +48,7 @@ from app.stages.read_qc.method_application.support import (
     update_read_qc_output,
 )
 from app.stages.read_qc.pairs import resolve_qc_pairs
-from app.storage.artifacts import (
-    publish_or_recover_work_artifact,
-    record_registered_artifacts,
-    resolve_artifact_ref,
-)
-from app.storage.ledger import Ledger
+from app.storage.artifacts import publish_or_recover_work_artifact, resolve_artifact_ref
 from app.storage.paths import DataLayoutError
 from app.workflow import is_terminal_failure
 
@@ -391,17 +386,7 @@ def collect_fastp_artifacts(
         )
     )
     summary = _summarize_reports(published_reports)
-    Ledger(state.get("data_dir", "data")).record_attempt_succeeded(
-        attempt.session_id,
-        attempt,
-        artifacts=[artifact.model_dump(mode="json") for artifact in artifacts],
-    )
-    record_registered_artifacts(
-        state.get("data_dir", "data"),
-        attempt.session_id,
-        [artifact.model_dump(mode="json") for artifact in artifacts],
-        attempt_id=attempt.attempt_id,
-    )
+    record_attempt_success(state, attempt, artifacts)
     return update_read_qc_output(
         state,
         {

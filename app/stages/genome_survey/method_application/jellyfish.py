@@ -33,10 +33,9 @@ from app.schemas.artifacts import (
 )
 from app.schemas.execution import ArtifactInputDependency, AssetInputDependency
 from app.schemas.state import StateUpdate, TopLevelState
-from app.stages.base import absolute_data_dir, stage_work_dir
+from app.stages.base import absolute_data_dir, record_attempt_success, stage_work_dir
 from app.stages.genome_survey.method_application.support import (
     attempt_artifacts,
-    record_attempt_success,
     survey_output,
     update_survey_output,
 )

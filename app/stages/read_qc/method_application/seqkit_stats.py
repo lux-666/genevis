@@ -27,7 +27,7 @@ from app.schemas.artifacts import (
     ArtifactMeta,
 )
 from app.schemas.state import StateUpdate, TopLevelState
-from app.stages.base import absolute_data_dir, stage_work_dir
+from app.stages.base import absolute_data_dir, record_attempt_success, stage_work_dir
 from app.stages.read_qc.constants import METHOD_NAME
 from app.stages.read_qc.method_application.support import (
     collect_legacy_seqkit_stats,
@@ -41,11 +41,7 @@ from app.stages.read_qc.method_application.support import (
     seqkit_aggregate_length_commands,
     update_read_qc_output,
 )
-from app.storage.artifacts import (
-    publish_or_recover_work_artifact,
-    record_registered_artifacts,
-)
-from app.storage.ledger import Ledger
+from app.storage.artifacts import publish_or_recover_work_artifact
 from app.workflow import is_terminal_failure
 
 
@@ -260,15 +256,7 @@ def collect_seqkit_artifacts(state: TopLevelState) -> StateUpdate:
             metadata=summary_metadata,
         ),
     ]
-    ledger = Ledger(state.get("data_dir", "data"))
-    payloads = [artifact.model_dump(mode="json") for artifact in artifacts]
-    ledger.record_attempt_succeeded(attempt.session_id, attempt, artifacts=payloads)
-    record_registered_artifacts(
-        state.get("data_dir", "data"),
-        attempt.session_id,
-        payloads,
-        attempt_id=attempt.attempt_id,
-    )
+    record_attempt_success(state, attempt, artifacts)
     return update_read_qc_output(
         state,
         {

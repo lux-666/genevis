@@ -32,7 +32,7 @@ from app.schemas.artifacts import (
 )
 from app.schemas.assets import ReadSetManifest, ReadSetMember
 from app.schemas.state import StateUpdate, TopLevelState
-from app.stages.base import absolute_data_dir, stage_work_dir
+from app.stages.base import absolute_data_dir, record_attempt_success, stage_work_dir
 from app.stages.read_qc.constants import (
     LENGTH_FILTER_DECISIONS,
     LENGTH_FILTER_METHOD_NAME,
@@ -50,11 +50,7 @@ from app.stages.read_qc.method_application.support import (
     update_read_qc_output,
 )
 from app.stages.read_qc.state import LengthThresholdsJson, ReadQCSubstepJson
-from app.storage.artifacts import (
-    publish_or_recover_work_artifact,
-    record_registered_artifacts,
-)
-from app.storage.ledger import Ledger
+from app.storage.artifacts import publish_or_recover_work_artifact
 from app.workflow import is_terminal_failure
 
 
@@ -429,16 +425,7 @@ def collect_length_filter_artifacts(state: TopLevelState) -> StateUpdate:
             metadata=read_set_metadata,
         ),
     ]
-    data_dir = state.get("data_dir", "data")
-    ledger = Ledger(data_dir)
-    payloads = [artifact.model_dump(mode="json") for artifact in artifacts]
-    ledger.record_attempt_succeeded(attempt.session_id, attempt, artifacts=payloads)
-    record_registered_artifacts(
-        state.get("data_dir", "data"),
-        attempt.session_id,
-        payloads,
-        attempt_id=attempt.attempt_id,
-    )
+    record_attempt_success(state, attempt, artifacts)
     substeps = dict(output.get("substeps") or {})
     previous = substeps.get("length_filter")
     length_filter_step: ReadQCSubstepJson = (
