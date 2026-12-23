@@ -415,15 +415,17 @@ def test_fasta_quality_none_reaches_real_parameter_model_boundary(
     assert update["stage_outputs"]["assembly"]["status"] == "blocked_human"
 
 
+@pytest.mark.parametrize("params", [{"purge_level": 1}, {"purge_level": None}, {}])
 def test_approval_creates_compact_attempt_but_rejection_does_not(
-    tmp_path: Path,
+    tmp_path: Path, params: dict,
 ) -> None:
     state = _state(tmp_path)
     with patch(
         "app.llm.parameters.assembly.recommender.build_chat_model",
-        return_value=_Model(_response(purge_level=1)),
+        return_value=_Model(_response(**params)),
     ):
         update = recommend_assembly_parameters(state)
+    assert update["stage_outputs"]["assembly"]["status"] == "blocked_human"
     blocked = _blocked_state(state, update)
 
     approved, _application = _apply_review_application(
@@ -446,7 +448,7 @@ def test_approval_creates_compact_attempt_but_rejection_does_not(
     second_state = _state(tmp_path / "reject")
     with patch(
         "app.llm.parameters.assembly.recommender.build_chat_model",
-        return_value=_Model(_response(purge_level=1)),
+        return_value=_Model(_response(**params)),
     ):
         second_update = recommend_assembly_parameters(second_state)
     second_blocked = _blocked_state(second_state, second_update)

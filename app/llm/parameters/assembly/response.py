@@ -112,7 +112,5 @@ def parse_parameter_submission(
     unavailable = sorted(parameters.keys() - request["adjustable_parameters"].keys())
     if unavailable:
         raise ValueError(f"parameters unavailable for current inputs: {unavailable}")
-    if not sparse:
-        raise ValueError("no_candidate: no explicit L2 change submitted")
     result["parameters"] = sparse
     return result

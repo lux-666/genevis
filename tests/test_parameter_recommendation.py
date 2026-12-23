@@ -147,8 +147,6 @@ def test_strict_schema_tracks_the_visible_catalog(method):
         ({"minimizer_window": True}, "cannot be rendered"),
         ({"purge_level": 5}, "allowed_values"),
         ({"read_length_cutoff": 1000}, "unavailable"),
-        ({"purge_level": None}, "no_candidate"),
-        ({}, "no_candidate"),
     ],
 )
 def test_invalid_function_submissions_never_reach_approval(values, reason):
