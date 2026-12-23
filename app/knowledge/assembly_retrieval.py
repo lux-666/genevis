@@ -229,12 +229,23 @@ def _matches(
 ) -> dict[int, dict[str, Any]]:
     result = {}
     for index, q in enumerate(query):
-        values = [
-            o.value
+        comparable = [
+            o
             for o in observed
-            if (o.name, o.unit, o.platform, o.state)
-            == (q.name, q.unit, q.platform, q.state)
+            if (o.name, o.unit, o.platform) == (q.name, q.unit, q.platform)
         ]
+        case_state = q.state
+        values = [o.value for o in comparable if o.state == case_state]
+        # Papers often omit preprocessing status. Only direct read statistics
+        # can use this weaker evidence; never bridge two known, different states.
+        if (
+            not values
+            and q.platform in {"hifi", "ont"}
+            and q.name in {"total_bases", "read_n50", "mean_read_length"}
+            and q.state in {"raw", "filtered"}
+        ):
+            case_state = "unknown"
+            values = [o.value for o in comparable if o.state == case_state]
         # Conflicting measurements do not become a best-of arbitrary choice.
         if len(set(values)) != 1:
             continue
@@ -254,6 +265,8 @@ def _matches(
             "platform": q.platform,
             "state": q.state,
         }
+        if case_state != q.state:
+            result[index].update(case_state=case_state, state_weight=0.5)
     return result
 
 
@@ -295,7 +308,10 @@ def retrieve_assembly_cases(
                 continue
             matches = _matches(observations, case.observations)
             material = (
-                sum(m["similarity"] * weights[i] for i, m in matches.items())
+                sum(
+                    m["similarity"] * weights[i] * m.get("state_weight", 1.0)
+                    for i, m in matches.items()
+                )
                 / len(observations)
                 if observations
                 else 0.0

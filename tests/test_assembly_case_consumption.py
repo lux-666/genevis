@@ -157,6 +157,58 @@ def test_comparisons_keep_each_query_observation_identity():
     assert result["trace"][0]["material"] == 0.25
 
 
+@pytest.mark.parametrize("platform", ["hifi", "ont"])
+@pytest.mark.parametrize("state", ["raw", "filtered"])
+@pytest.mark.parametrize("name", ["total_bases", "mean_read_length", "read_n50"])
+def test_read_state_fallback_is_discounted_and_visible(platform, state, name):
+    obs = Observation(
+        name=name,
+        unit="bp",
+        value=100,
+        object_id="reads",
+        platform=platform,
+        basis="reported",
+    )
+    papers = []
+    for pid, observations in {
+        "uncertain": (obs,),
+        "exact": (obs, obs.model_copy(update={"state": state, "value": 90})),
+        "mismatch": (
+            obs.model_copy(update={"state": "filtered" if state == "raw" else "raw"}),
+        ),
+        "wrong_platform": (
+            obs.model_copy(
+                update={"platform": "ont" if platform == "hifi" else "hifi"}
+            ),
+        ),
+        "wrong_unit": (obs.model_copy(update={"unit": "Mb"}),),
+        "ambiguous": (obs, obs.model_copy(update={"value": 85})),
+        "conflict": (
+            obs,
+            *(obs.model_copy(update={"state": state, "value": v}) for v in (85, 90)),
+        ),
+    }.items():
+        source = paper(pid, "hifiasm", 0, settings=("-l 2",))
+        case = source.cases[0].model_copy(
+            update={"observations": observations, "input_platforms": (platform,)}
+        )
+        papers.append(source.model_copy(update={"cases": (case,)}))
+    result = retrieve_assembly_cases(
+        snapshot().model_copy(update={"papers": tuple(papers)}),
+        {"observations": [{**obs.model_dump(), "state": state}]},
+        purpose="parameters",
+        selected_method=TARGET,
+    )
+    assert [r["material"] for r in result["trace"]] == [0.9, 0.5]
+    exact, uncertain = project_assembly_evidence(result["evidence"])["cases"]
+    assert exact["match"]["comparisons"][0]["case_value"] == 90
+    comparison = uncertain["match"]["comparisons"][0]
+    assert comparison["state"] == state
+    assert comparison["case_state"] == "unknown"
+    assert comparison["similarity"] == 1
+    assert comparison["state_weight"] == 0.5
+
+
 def test_partial_numeric_similarity_is_kept_without_unknown_read_wildcards():
     current = {"observations": [observation(400e6).model_dump()], "text": ""}
     case = retrieve_assembly_cases(snapshot(), current, purpose="method_choice")[
