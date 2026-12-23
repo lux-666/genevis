@@ -130,3 +130,74 @@ def test_cli_rejects_removed_pair_options(removed_option):
         main([removed_option, "--model-request", "request.json", "--output-dir", "out"])
 
     assert exc_info.value.code == 2
+
+
+@pytest.mark.parametrize("conflict", [False, True])
+def test_offline_smoke_reparses_both_saved_fields_without_credentials(
+    tmp_path, monkeypatch, conflict
+):
+    from types import SimpleNamespace
+
+    from app.diagnostics.parameter_recommendation_smoke import main
+
+    class Mirrored(_Model):
+        def invoke(self, messages):
+            call = super().invoke(messages).tool_calls[0]
+            legacy = (
+                {**call["args"], "summary": "changed"} if conflict else call["args"]
+            )
+            return SimpleNamespace(
+                content="",
+                tool_calls=[call],
+                additional_kwargs={
+                    "headers": {"Authorization": "Bearer private-key"},
+                    "tool_calls": [
+                        {
+                            "id": call["id"],
+                            "function": {
+                                "name": call["name"],
+                                "arguments": json.dumps(legacy),
+                            },
+                        }
+                    ],
+                },
+            )
+
+    state = _state(tmp_path)
+    payload = {
+        "parameters": {"minimizer_window": 41, "purge_level": None},
+        "summary": "Fixture",
+    }
+    with patch(
+        "app.llm.parameters.assembly.recommender.build_chat_model",
+        return_value=Mirrored(payload),
+    ):
+        update = recommend_assembly_parameters(state)
+    out = update["stage_outputs"]["assembly"]
+    assert out["status"] == (
+        "parameter_response_invalid" if conflict else "blocked_human"
+    )
+    (path,) = Path(state["data_dir"]).rglob("model_request.json")
+    response = json.loads(path.with_name("model_response.json").read_text())
+    assert "private-key" not in json.dumps(response)
+    assert response["raw_message"]["tool_calls"]
+    assert response["raw_message"]["additional_kwargs"]["tool_calls"]
+    if conflict:
+        assert "conflicting" in response["error"]
+        # Distinguish real re-parsing from copying a saved failure.
+        response["error"] = "historical result"
+        path.with_name("model_response.json").write_text(json.dumps(response))
+
+    monkeypatch.delenv("GENE_AGENT_LLM_API_KEY", raising=False)
+    with patch("app.llm.parameters.assembly.recommender.build_chat_model") as factory:
+        code = main(
+            ["--offline", "--model-request", str(path), "--output-dir", str(tmp_path)]
+        )
+        factory.assert_not_called()
+    result = json.loads((tmp_path / "summary.json").read_text())
+    assert code == int(conflict)
+    assert result["offline"]
+    if conflict:
+        assert "conflicting" in result["decision"]["error"]
+    else:
+        assert result["decision"]["parsed"]["parameters"] == {"minimizer_window": 41}

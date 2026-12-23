@@ -1,4 +1,4 @@
-"""Replay one persisted Assembly parameter request through the live LLM boundary.
+"""Replay one persisted Assembly parameter request offline or with one LLM call.
 
 The probe deliberately stops before human approval and execution.  It exists
 to test the integration boundary that cannot be exercised by unit fixtures:
@@ -14,18 +14,24 @@ import sys
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
-from app.domains.parameter_recommendation.resolution import resolve_parameters
+from app.domains.assembly.constants import FLYE_METHOD, NEXTDENOVO_METHOD
+from app.domains.assembly.selection import method_read_type
 from app.entrypoints.environment import load_dotenv_without_override
 from app.llm.config import load_llm_profile
 from app.llm.parameters.assembly.recommender import (
     AssemblyParameterDecision,
     recommend_assembly_parameters,
+    restore_assembly_parameter_decision,
 )
 from app.llm.parameters.assembly.request import AssemblyParameterRequestDTO
+from app.llm.parameters.assembly.response import parse_parameter_submission
+from app.llm.recommender import recommendation_arguments
 from app.schemas.artifacts import ASSEMBLY_PARAMETER_MODEL_REQUEST
+from app.schemas.parameter_catalog import MethodParameterCatalog
 from app.schemas.parameter_recommendation import (
     RecommendationInputSnapshotV3,
 )
+from app.stages.assembly.command_builder import resolve_assembly_parameters
 from app.stages.assembly.parameters.catalog import load_parameter_catalog
 from app.storage.parameter_evidence import read_parameter_json
 from app.storage.paths import SessionPaths
@@ -71,9 +77,9 @@ def evaluate_parameter_request(
     request_dto: dict[str, Any],
     *,
     input_snapshot: RecommendationInputSnapshotV3,
-    decision_maker: Callable[
-        [dict[str, Any]], AssemblyParameterDecision
-    ] = recommend_assembly_parameters,
+    decision_maker: Callable[[dict[str, Any]], AssemblyParameterDecision] | None = None,
+    catalog: MethodParameterCatalog | None = None,
+    response_record: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Run one exact request through parsing, membership, and value checks."""
 
@@ -88,96 +94,72 @@ def evaluate_parameter_request(
         or input_snapshot.stage_context != request.assembly_context
     ):
         raise ValueError("model request does not match its input snapshot")
-    catalog = load_parameter_catalog(method_id)
+    catalog = catalog or load_parameter_catalog(method_id)
+    if catalog.method_id != method_id:
+        raise ValueError("parameter catalog does not match request")
 
-    decision = decision_maker(request_dto)
-    validation: dict[str, Any]
-    if not decision.valid:
-        validation = {
-            "valid": False,
-            "method_id": catalog.method_id,
-            "violations": [
-                {
-                    "parameter": None,
-                    "value": None,
-                    "reason": decision.error or "model response was invalid",
-                }
-            ],
-            "warnings": [],
-        }
-    else:
-        parameters = dict((decision.parsed or {}).get("parameters") or {})
-        try:
+    if response_record is not None:
+        decision = restore_assembly_parameter_decision(
+            response_record, request_dto, catalog=catalog
+        )
+        # Normal recovery preserves the original failure. Diagnostics instead
+        # exercise today's parser on the saved client fields, without a model.
+        if not decision.valid and decision.raw_message:
             try:
-                resolved = resolve_parameters(
-                    catalog,
-                    l0_executor_values={
-                        "assembly_output_prefix": "diagnostic_replay",
-                        "assembly_input_reads": ["/tmp/diagnostic_replay/reads.fastq"],
-                    },
-                    snapshot=input_snapshot,
-                    approved_l2=parameters,
+                decision.raw_response = recommendation_arguments(decision.raw_message)
+                decision.parsed = parse_parameter_submission(
+                    json.loads(decision.raw_response), request_dto, catalog
                 )
+                decision.valid, decision.error = True, None
             except ValueError as exc:
-                validation = {
-                    "valid": False,
-                    "method_id": catalog.method_id,
-                    "violations": [
-                        {
-                            "parameter": None,
-                            "value": None,
-                            "reason": f"{type(exc).__name__}: {exc}",
-                        }
-                    ],
-                    "warnings": [],
-                    "execution_readiness_note": (
-                        "L0 executor values are not part of the persisted model "
-                        "request; supply them in a full workflow execution."
-                    ),
-                }
-                return {
-                    "schema_version": 1,
-                    "method_id": catalog.method_id,
-                    "task": request_dto.get("task"),
-                    "decision": decision.model_dump(mode="json"),
-                    "validation": validation,
-                    "passed": False,
-                }
-            validation = {
-                "valid": True,
-                "method_id": catalog.method_id,
-                "violations": [],
-                "warnings": [],
-                "effective_parameters": resolved.effective_parameters,
-                "effective_sources": resolved.effective_source_by_parameter,
-            }
-        except ValueError as exc:
-            validation = {
-                "valid": False,
-                "method_id": catalog.method_id,
-                "violations": [
-                    {
-                        "parameter": None,
-                        "value": None,
-                        "reason": f"{type(exc).__name__}: {exc}",
-                    }
-                ],
-                "warnings": [],
-            }
+                decision.error = f"{type(exc).__name__}: {exc}"
+    elif decision_maker is not None:
+        decision = decision_maker(request_dto)
+    else:
+        decision = recommend_assembly_parameters(request_dto, catalog=catalog)
+
+    validation: dict[str, Any] = {
+        "valid": False,
+        "method_id": method_id,
+        "violations": [],
+        "warnings": [],
+    }
+    error = None
+    if not decision.valid:
+        error = decision.error or "model response was invalid"
+    else:
+        # Match the method's declared L0 bindings. These paths are placeholders
+        # for resolution only; this probe never constructs or executes a job.
+        bindings: dict[str, Any] = {
+            "assembly_input_reads": ["/tmp/diagnostic_replay/reads.fastq"],
+        }
+        if method_id in {FLYE_METHOD, NEXTDENOVO_METHOD}:
+            bindings["assembly_method_read_type"] = method_read_type(
+                method_id, request.assembly_context.read_type
+            )
+            bindings["assembly_output_dir"] = "/tmp/diagnostic_replay/out"
+            if method_id == NEXTDENOVO_METHOD:
+                bindings["assembly_input_reads"] = "/tmp/diagnostic_replay/reads.fofn"
         else:
-            if resolved is None:
-                validation = {
-                    "valid": False,
-                    "method_id": catalog.method_id,
-                    "violations": [
-                        {
-                            "parameter": None,
-                            "value": None,
-                            "reason": "resolution missing",
-                        }
-                    ],
-                    "warnings": [],
-                }
+            bindings["assembly_output_prefix"] = "diagnostic_replay"
+        try:
+            resolved = resolve_assembly_parameters(
+                catalog=catalog,
+                l0_executor_values=bindings,
+                snapshot=input_snapshot,
+                approved_l2=dict((decision.parsed or {}).get("parameters") or {}),
+            )
+            validation.update(
+                valid=True,
+                effective_parameters=resolved.effective_parameters,
+                effective_sources=resolved.effective_source_by_parameter,
+            )
+        except ValueError as exc:
+            error = f"{type(exc).__name__}: {exc}"
+    if error:
+        validation["violations"].append(
+            {"parameter": None, "value": None, "reason": error}
+        )
 
     return {
         "schema_version": 1,
@@ -193,8 +175,9 @@ def run_probe(
     *,
     model_request_ref: str | Path,
     output_dir: str | Path,
+    offline: bool = False,
 ) -> tuple[dict[str, Any], Path]:
-    """Run one live attempt and persist the full replay result."""
+    """Replay saved evidence offline or send one request and save the result."""
 
     request_path = Path(model_request_ref).expanduser().resolve(strict=True)
     destination = Path(output_dir).expanduser().resolve()
@@ -203,7 +186,25 @@ def run_probe(
     input_snapshot = RecommendationInputSnapshotV3.model_validate_json(
         request_path.with_name("input_snapshot.json").read_text(encoding="utf-8")
     )
-    result = evaluate_parameter_request(request_dto, input_snapshot=input_snapshot)
+    response = None
+    catalog = None
+    if offline:
+        response = json.loads(
+            request_path.with_name("model_response.json").read_text(encoding="utf-8")
+        )
+        if not isinstance(response, dict):
+            raise ValueError("invalid offline response record")
+        basis = json.loads(
+            request_path.with_name("basis_snapshot.json").read_text(encoding="utf-8")
+        )
+        catalog = MethodParameterCatalog.model_validate(basis["catalog_snapshot"])
+    result = evaluate_parameter_request(
+        request_dto,
+        input_snapshot=input_snapshot,
+        catalog=catalog,
+        response_record=response,
+    )
+    result["offline"] = offline
     result["source_model_request"] = str(request_path)
     summary_path = destination / "summary.json"
     summary_path.write_text(
@@ -222,21 +223,28 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--model-request", required=True)
     parser.add_argument("--output-dir", required=True)
+    parser.add_argument(
+        "--offline",
+        action="store_true",
+        help="Reparse model_response.json and its frozen catalog without a model.",
+    )
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
-        dotenv_ref = load_dotenv_without_override()
-        llm_profile = load_llm_profile()
-        if not llm_profile.api_key:
-            raise ValueError(
-                "GENE_AGENT_LLM_API_KEY was neither exported nor found in .env"
-            )
+        if not args.offline:
+            dotenv_ref = load_dotenv_without_override()
+            llm_profile = load_llm_profile()
+            if not llm_profile.api_key:
+                raise ValueError(
+                    "GENE_AGENT_LLM_API_KEY was neither exported nor found in .env"
+                )
         summary, summary_ref = run_probe(
             model_request_ref=args.model_request,
             output_dir=args.output_dir,
+            offline=args.offline,
         )
     except Exception as exc:
         print(
@@ -246,9 +254,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
 
     print(f"method_id: {summary['method_id']}")
-    print(f"llm_model: {llm_profile.model}")
-    print(f"llm_base_url_configured: {bool(llm_profile.base_url)}")
-    print(f"dotenv_ref: {dotenv_ref or 'none (exported environment only)'}")
+    if not args.offline:
+        print(f"llm_model: {llm_profile.model}")
+        print(f"llm_base_url_configured: {bool(llm_profile.base_url)}")
+        print(f"dotenv_ref: {dotenv_ref or 'none (exported environment only)'}")
+    print(f"offline: {args.offline}")
+    print(f"output_method: {summary['decision']['model_call']['output_method']}")
     print(f"passed: {summary['passed']}")
     print(f"summary_ref: {summary_ref}")
     if not summary["passed"]:
