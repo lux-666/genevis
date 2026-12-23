@@ -506,6 +506,7 @@ class ReadQCSeqKitStageTests(unittest.TestCase):
                 },
             )
             state["resource_refs"] = {"hic_reads": raw_resource.to_dict()}
+            raw = resolve_hic_pairs(state)
             state["workflow_steps"][1]["selected_method_names"] = [
                 "read_qc.hic_reads.fastp"
             ]
@@ -528,6 +529,12 @@ class ReadQCSeqKitStageTests(unittest.TestCase):
             )
             resolved = resolve_hic_pairs(result, selection_anchor=raw_path)
             self.assertEqual(len(resolved), 2)
+            for before, after in zip(raw, resolved, strict=True):
+                for source, clean in ((before.r1, after.r1), (before.r2, after.r2)):
+                    self.assertEqual(
+                        (source.member_id, source.pair_index, source.mate),
+                        (clean.source_asset_id, clean.pair_index, clean.mate),
+                    )
             self.assertTrue(resolved[0].r1.read_artifact_ref)
             self.assertNotEqual(resolved[0].r1.path, raw_path)
             self.assertEqual(

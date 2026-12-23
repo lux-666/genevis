@@ -182,7 +182,8 @@ mate、重复 lane 或 pair-index gap 都是输入错误，不是可静默丢弃
 
 fastp 的资源 `paths` 和 paired members 指向发布后的 clean artifact；原始资产
 只作为 `source_asset_id` 谱系锚点。Hi-C/Assembly 消费者通过
-`resolve_hic_pairs` 读取 paired members，因此即使 `selection_anchor` 指向原始
+`resolve_hic_pairs` 读取 paired members。原始输入和过滤后输入各自校验来源，再由
+`_finish_hic_pairs` 统一检查每组 R1/R2 是否完整、lane 编号是否连续。即使 `selection_anchor` 指向原始
 资产路径，也只选择对应 pair group，返回的 R1/R2 仍是 clean 后代及其
 `ArtifactRef`。这保证 AutoHiC/Hifiasm 不会因 registry 回查而重新使用 raw reads。
 

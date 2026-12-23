@@ -79,23 +79,7 @@ def _resolve_read_members(
         records = list(resolution.asset_records)
         if not records:
             raise ValueError("registry-backed read resource has no typed asset records")
-        members = [
-            RuntimeReadMember(
-                member_id=record.asset_id,
-                path=str(record.path),
-                platform=str(record.platform or "unknown"),
-                format=str(record.format or "unknown"),
-                compression=cast(
-                    Compression, str(record.metadata.get("compression") or "unknown")
-                ),
-                source_asset_id=record.asset_id,
-                manifest_entry_ordinal=_metadata_int(
-                    record.metadata, "manifest_entry_ordinal"
-                ),
-                path_ordinal=_metadata_int(record.metadata, "path_ordinal"),
-            )
-            for record in records
-        ]
+        members = [_runtime_member_from_asset(record) for record in records]
     return _apply_registered_override(state, members, override_paths)
 
 
@@ -124,20 +108,7 @@ def resolve_trio_parent_members(
         },
     )
     members = [
-        RuntimeReadMember(
-            member_id=record.asset_id,
-            path=str(record.path),
-            platform=str(record.platform or "unknown"),
-            format=str(record.format or "unknown"),
-            compression=cast(
-                Compression, str(record.metadata.get("compression") or "unknown")
-            ),
-            source_asset_id=record.asset_id,
-            manifest_entry_ordinal=_metadata_int(
-                record.metadata, "manifest_entry_ordinal"
-            ),
-            path_ordinal=_metadata_int(record.metadata, "path_ordinal"),
-        )
+        _runtime_member_from_asset(record)
         for record in records
         if record.metadata.get("intake_role")
         in {"trio_maternal_reads", "trio_paternal_reads"}
@@ -216,45 +187,12 @@ def resolve_hic_pairs(
         roles = grouped.setdefault(key, {})
         if mate in roles:
             raise ValueError(f"duplicate Hi-C {mate} for pair key {key}")
-        roles[mate] = RuntimeReadMember(
-            member_id=record.asset_id,
-            path=str(record.path),
-            platform=str(record.platform or "unknown"),
-            format=str(record.format or "unknown"),
-            compression=cast(
-                Compression, str(record.metadata.get("compression") or "unknown")
-            ),
-            source_asset_id=record.asset_id,
-            manifest_entry_ordinal=entry,
-            path_ordinal=_metadata_int(record.metadata, "path_ordinal"),
-        )
+        roles[mate] = _runtime_member_from_asset(record)
     if canonical_anchor is not None and selected_entry is None:
         raise ValueError(
             "assembly.hic_reads_ref is not a member of a registered Hi-C pair group"
         )
-    pairs: list[RuntimeHiCPair] = []
-    expected_by_entry: dict[int, int] = {}
-    for (entry, pair_index), roles in sorted(grouped.items()):
-        if selected_entry is not None and entry != selected_entry:
-            continue
-        expected = expected_by_entry.setdefault(entry, 0)
-        if pair_index != expected:
-            raise ValueError(
-                f"Hi-C pair_index gap for manifest entry {entry}: "
-                f"expected {expected}, got {pair_index}"
-            )
-        expected_by_entry[entry] = expected + 1
-        if set(roles) != {"R1", "R2"}:
-            raise ValueError(f"incomplete Hi-C pair for key {(entry, pair_index)}")
-        pairs.append(
-            RuntimeHiCPair(
-                manifest_entry_ordinal=entry,
-                pair_index=pair_index,
-                r1=roles["R1"],
-                r2=roles["R2"],
-            )
-        )
-    return pairs
+    return _finish_hic_pairs(grouped, selected_entry)
 
 
 def _resolve_hic_pairs_from_read_set(
@@ -308,13 +246,7 @@ def _resolve_hic_pairs_from_read_set(
             if selected_entry is not None and selected_entry != entry:
                 raise ValueError("hic_reads_ref matches more than one pair group")
             selected_entry = entry
-        grouped[key][mate] = RuntimeReadMember(
-            **verified_member.model_dump(
-                exclude={"manifest_entry_ordinal", "path_ordinal"}
-            ),
-            manifest_entry_ordinal=entry,
-            path_ordinal=None,
-        )
+        grouped[key][mate] = verified_member
         expected_declarations.append(
             {
                 "manifest_entry_ordinal": entry,
@@ -534,6 +466,24 @@ def _apply_registered_override(
             raise ValueError(f"duplicate long-read override: {raw_path}")
         selected.append(member)
     return selected
+
+
+def _runtime_member_from_asset(record: AssetRecord) -> RuntimeReadMember:
+    """Project one registry asset into the shared runtime read identity."""
+
+    metadata = record.metadata
+    return RuntimeReadMember(
+        member_id=record.asset_id,
+        path=str(record.path),
+        platform=str(record.platform or "unknown"),
+        format=str(record.format or "unknown"),
+        compression=cast(Compression, str(metadata.get("compression") or "unknown")),
+        source_asset_id=record.asset_id,
+        manifest_entry_ordinal=_metadata_int(metadata, "manifest_entry_ordinal"),
+        pair_index=_metadata_int(metadata, "pair_index"),
+        mate=(str(metadata["mate"]) if metadata.get("mate") is not None else None),
+        path_ordinal=_metadata_int(metadata, "path_ordinal"),
+    )
 
 
 def _metadata_int(metadata: Mapping[str, object], key: str) -> int | None:
