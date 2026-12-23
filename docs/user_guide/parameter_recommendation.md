@@ -24,7 +24,16 @@ Assembly、AutoHiC 在执行方法确定后可请求稀疏参数，先持久化�
 - 数值是否适合目标读段、物种、基因组目标、资源和重试上下文。
 - 省略值应保持为已提供事实、执行器默认还是工具默认。
 
-Assembly/AutoHiC 稀疏提案可为空；省略键不会自动继承前次尝试。Finishing 的 run 提案必须包含该阶段完整参数形状，accept 指定已完成 attempt_N，keep_source/human_review 不带参数。应用不会背着操作者修正异常值；命令构造仍可拒绝无法安全表达的值。
+Assembly 通过一次强制函数调用提交探索候选和依据。若记录 `no_candidate`，表示没有提交明确的参数改动，流程不会自动执行默认配置。AutoHiC 仍允许空提案。两者省略的键都不会自动继承前次尝试。
+
+要离线复查 Assembly 参数调用，请保留同目录的请求、响应、输入快照和依据快照。以下命令使用冻结目录重放解析，无需密钥，不执行组装。省略 `--offline` 会调用已配置的模型。
+
+```bash
+python -m app.diagnostics.parameter_recommendation_smoke --offline \
+  --model-request /path/to/model_request.json --output-dir ./probe
+```
+
+Finishing 的 run 提案必须包含该阶段完整参数形状，accept 指定已完成 attempt_N，keep_source/human_review 不带参数。应用不会背着操作者修正异常值；命令构造仍可拒绝无法安全表达的值。
 
 <a id="approve-or-reject"></a>
 

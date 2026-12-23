@@ -103,14 +103,14 @@ Assembly/AutoHiC 的 `advisor` 使用以下流程：
   -> 严格阶段专属请求 DTO
   -> 持久化精确渲染消息
   -> 将同一消息对象发送给模型
-  -> 持久化原始响应
-  -> 响应结构解析器
+  -> 捕获客户端响应并解析
+  -> 持久化响应和解析诊断
   -> 持久化精确稀疏参数
   -> 不可变哈希绑定参数审批门
   -> 已批准参数交给冻结/命令构建
 ```
 
-映射只属于本次尝试，可为空，只包含模型推荐显式设置的参数。解析与不可变审批门之间没有缺键列表、推荐补丁合并、代理默认值、目录值验证器、硬规则验证器或自动生物学审批。未知名称和异常值只要符合声明 JSON 结构就保留；认领门禁的操作者看到精确解析映射。
+Assembly 的参数推荐统一探索一套有依据的候选配置。首次只参考工具构建对应的默认值和运行前证据，独立 Baseline 的结果不进入请求。已有尝试时，使用上下文中的实际配置和已提供的观测指标。模型解释证据、预期收益、不确定性与风险。是否重跑、如何评估及是否批准由上层处理。没有新增质量评审触发的自动重试。
 
 前台时序、默认值、阶段继承与倒计时触发由[评审契约](data-contract.md#12-review-contract)拥有。参数门注册的超时 resolver 为同一持久映射、请求和推荐哈希提交 `approve_parameters`，然后沿类型化意图/应用事务执行。它不得编辑映射、调用推荐器、选择后备，或绕过请求、occurrence、manifest、前驱和尝试链校验。
 
@@ -132,7 +132,7 @@ Assembly `AssemblyParameterRequestDTO` 包含：
 - `adjustable_parameters` 按当前模式和已绑定材料展示 L2 描述、类型、原生选项或配置键。已有版本依据时，`defaults_by_build` 给出对应构建的参考默认值。它不预设运行版本，也不向命令填值。
 - `knowledge_evidence`：任务专属紧凑案例、原生设置、`source_method.setting_explanations`；完整选定证据留在 basis。
 - `material_context` 保留读段范围，材料绑定只在 `assembly_context` 展示一次。`method_decision.fixed_options` 预览已确定的非路径 L0/L1 选项，不包含待绑定的执行资源。
-- `method_guidance` 仅展示参数、机制与限制。依赖组装评审指标的卡片仅在评审失败重试时发送。允许空参数映射，此时提示词要求在 `summary` 说明评估过的默认设置和缺失证据。
+- `method_guidance` 仅展示参数、机制与限制。依赖组装评审指标的卡片仅在评审失败重试时发送。
 
 AutoHiC `AutoHiCParameterRequest` 包含：
 
@@ -150,18 +150,20 @@ T2T 默认 advisor 使用 finishing 任务契约；只有该 advisor 路径可�
 
 ## 响应契约
 
-Assembly/AutoHiC advisor 的初始和重试响应结构一致：
+Assembly 与 AutoHiC 的初始和重试提案都归一化为以下结构。
 
 ```json
 {
   "parameters": {"parameter_name": "explicit_value"},
-  "summary": "可选的评审说明。"
+  "summary": "推荐依据、预期收益与风险。"
 }
 ```
 
-`parameters: {}` 合法。模型不返回审批决策、重试处置、停止指令、专家评审路由、缺键列表或映射补丁；这些转换由哈希绑定审批门与操作者重试策略控制。
+Assembly 强制调用一次 `submit_recommendation`，启用 strict，禁用并行工具。根据本次 `adjustable_parameters` 生成闭合 Schema，所有字段必填，未选参数填 `null`。解析后仅删除空值，保留 `false` 和 `0`。必须有非空 `summary`。没有可辩护的候选时返回全空值并说明原因，记录 `no_candidate`，沿用 `response_invalid` 分支，不提交审批。新提案在审批前复用 L2 目录类型、范围和枚举校验，同时限制到当前输入允许的键。工具不支持或响应不合法时不切换协议。
 
-契约精确：`params`、`recommended_params`、`parameter_patch`、顶层直接参数键、丰富逐参数包装对象等别名均拒绝。解析器只检查响应结构和继续工作流所需少数字段，不检查生物学正确性或目录范围。
+AutoHiC 和历史 Assembly JSON 仍允许 `parameters: {}`。模型不返回审批决策、重试处置、停止指令、专家评审路由、缺键列表或映射补丁；这些转换由哈希绑定审批门与操作者重试策略控制。
+
+契约精确：`params`、`recommended_params`、`parameter_patch`、顶层直接参数键、丰富逐参数包装对象等别名均拒绝。通过结构与目录检查不能证明实际质量收益。
 
 各阶段 `parameters` 都是当前尝试显式 L2 映射，不是补丁，也不要求列举全部 L2 参数。省略键按冻结命令契约继续使用已提供事实、执行器默认或隐式工具默认。重试独立声明下一映射；应用不继承前次省略参数，也不要求任一键改变。
 
@@ -172,6 +174,8 @@ Assembly/AutoHiC advisor 的初始和重试响应结构一致：
 `input_snapshot.json` 是严格 `RecommendationInputSnapshotV3`，含 `CanonicalRecommendationFacts`、一个带判别字段的阶段上下文及不可变依赖引用。`basis_snapshot.json` 冻结选定目录与阶段知识依据。`recommendation_manifest.json` 是严格 `ParameterRecommendationManifestV3` 根，将记录绑定到方法、任务、推荐 ID 和前驱身份。
 
 Assembly/AutoHiC 的 `model_request.json` 拥有精确紧凑 JSON 消息和提示词身份；advisor 的 `model_response.json` 保存原始提供方响应，baseline 的同名记录保存显式策略响应而不调用模型。`recommendation.json` 保存解析推荐，`response_parse.json` 保存结构解析结果。
+
+Assembly 在解析前捕获脱敏的客户端字段，将 `tool_calls`、`additional_kwargs.tool_calls` 和 `invalid_tool_calls` 保存在 schema-2 响应的可选 `raw_message` 中。两种调用表示同时存在时按名称、参数和已有调用 ID 核对，冲突或多次调用均拒绝。正常恢复保留原失败结论，旧 JSON 无需补写字段。诊断命令可在不调用模型的情况下重新解析失败响应。
 
 T2T baseline 使用 `policy_request.json`（schema-3 的 `policy`、`method_id`、`task`、`input_snapshot_sha256`、`basis_sha256`）和 `policy_response.json`（schema-2 的 `policy`、`model_invoked=false`、`parameters={}`、`summary`）；共用 manifest 的 `model_request_ref`/`model_response_ref` 指向这两个策略记录，不包含 LLM messages 或 `raw_response`，不渲染阈值 prompt。
 
@@ -197,7 +201,7 @@ Assembly 输入存在性信号来自资产注册表，快照进类型化 `Assemb
 - 会话身份和存储定位符不进入模型消息。
 - 持久消息与实际发送消息一致。
 - 只接受声明的响应结构。
-- 未知参数名和值原样通过解析并到达审批门。
+- 新 Assembly 函数提案的未知键、固定项覆盖、类型错误、越界值在审批前被拒绝。
 - 别名、补丁、丰富包装、未声明顶层字段失败。
 - schema-3 快照/manifest 拒绝 v3 前引用名与混合身份。
 - 模型失败产生 `response_invalid`，不编造默认值。
@@ -206,7 +210,7 @@ Assembly 输入存在性信号来自资产注册表，快照进类型化 `Assemb
 - 超时决策记录请求理由、配置和实际经过的前台倒计时审计事实。
 - 正数倒计时的自动事务失败时，只有意图未提交且同一阻塞请求仍通过校验，才可返回人工评审。零等待遵循[前台评审契约](data-contract.md#review-wait-policy)。
 - 批准参数不变地成为命令构建 L2 输入。
-- 空稀疏映射仍到达审批。
+- Assembly 全空函数提案不进入审批，确定性基线仍使用空 L2。
 - 重试映射绝不与前驱合并。
 - 每次重试提示词包含全部早先尝试的有序证据。
 - 冻结证据中已提供事实、执行器/工具默认值与 LLM 推荐可区分。
