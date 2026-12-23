@@ -197,10 +197,7 @@ def _inventory_layer(
                 raise DataLayoutError(
                     f"symlink is not allowed inside a v2 run: {candidate}"
                 )
-            if paths.session_id in candidate.relative_to(paths.run_dir).parts[1:]:
-                raise DataLayoutError(
-                    f"session_id is repeated below the run root: {candidate}"
-                )
+            paths.require_no_nested_run(candidate)
         directory_names.sort()
         for name in sorted(file_names):
             candidate = directory_path / name
@@ -212,10 +209,6 @@ def _inventory_layer(
             if not candidate.is_file():
                 raise DataLayoutError(f"non-regular entry inside a v2 run: {candidate}")
             path_ref = paths.to_ref(candidate)
-            if paths.session_id in Path(path_ref).parts[1:]:
-                raise DataLayoutError(
-                    f"session_id is repeated below the run root: {candidate}"
-                )
             digest = sha256_file(candidate)
             stat_after = candidate.stat()
             identity_before = (

@@ -9,7 +9,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, Iterable, Mapping, TextIO
+from typing import Any, Iterable, Literal, Mapping, TextIO
 from uuid import NAMESPACE_URL, uuid5
 
 from app.integrity import sha256_file
@@ -249,7 +249,8 @@ def recover_published_artifact(
 
     paths = _session_paths(data_dir, session_id)
     ensure_run_layout(paths)
-    destination_path = _artifact_destination_path(paths, destination)
+    destination_path = Path(destination).expanduser().resolve(strict=False)
+    _workflow_step_id(paths, destination_path, "artifacts")
     if destination_path.is_file():
         artifact = ArtifactMeta.from_file(
             destination_path,
@@ -483,12 +484,7 @@ def _registration_for(paths: SessionPaths, artifact: ArtifactMeta) -> dict[str, 
         or artifact_relative.parts[0] == "index.jsonl"
     ):
         raise DataLayoutError("the artifact index cannot register itself")
-    if paths.session_id in artifact_relative.parts:
-        raise DataLayoutError(
-            f"session_id must not be repeated below the run root: {artifact_path}"
-        )
-
-    workflow_step_id = _workflow_step_id_from_artifact_path(paths, artifact_path)
+    workflow_step_id = _workflow_step_id(paths, artifact_path, "artifacts")
     metadata = dict(artifact.metadata or {})
     supplied_step_id = metadata.get("workflow_step_id")
     if supplied_step_id is not None and supplied_step_id != workflow_step_id:
@@ -543,7 +539,7 @@ def _publish_work_backed_artifact(paths: SessionPaths, artifact: ArtifactMeta) -
 def _work_artifact_destination(paths: SessionPaths, source: Path, stage: str) -> Path:
     """Return the one durable output path for a declared stage-work file."""
 
-    workflow_step_id = _workflow_step_id_from_work_path(paths, source)
+    workflow_step_id = _workflow_step_id(paths, source, "work")
     stage_work_dir = paths.workflow_step_work_dir(workflow_step_id, stage)
     try:
         relative = source.relative_to(stage_work_dir)
@@ -552,8 +548,6 @@ def _work_artifact_destination(paths: SessionPaths, source: Path, stage: str) ->
             f"work artifact is outside the declared stage workspace {stage_work_dir}: "
             f"{source}"
         ) from exc
-    if paths.session_id in relative.parts:
-        raise DataLayoutError(f"session_id must not be repeated below work/: {source}")
     return paths.workflow_step_artifact_path(
         workflow_step_id, stage, "outputs", *relative.parts
     )
@@ -565,9 +559,9 @@ def _publish_to_destination(
     destination: Path | str,
 ) -> Path:
     source = Path(artifact.file_path).expanduser().resolve(strict=False)
-    source_step_id = _require_work_source(paths, source)
-    destination_path = _artifact_destination_path(paths, destination)
-    destination_step_id = _workflow_step_id_from_artifact_path(paths, destination_path)
+    source_step_id = _workflow_step_id(paths, source, "work")
+    destination_path = Path(destination).expanduser().resolve(strict=False)
+    destination_step_id = _workflow_step_id(paths, destination_path, "artifacts")
     if source_step_id != destination_step_id:
         raise DataLayoutError(
             "publication source and destination must belong to the same workflow step"
@@ -575,62 +569,20 @@ def _publish_to_destination(
     return publish_file(source, destination_path)
 
 
-def _require_work_source(paths: SessionPaths, source: Path) -> str:
+def _workflow_step_id(
+    paths: SessionPaths, path: Path, layer: Literal["work", "artifacts"]
+) -> str:
+    """Require a normalized path under the specified run layer and step."""
+    root = paths.work_dir if layer == "work" else paths.artifacts_dir
     try:
-        relative = source.relative_to(paths.work_dir)
+        relative = path.relative_to(root)
     except ValueError as exc:
-        raise DataLayoutError(
-            f"publication source must be below {paths.work_dir}: {source}"
-        ) from exc
-    if paths.session_id in relative.parts:
-        raise DataLayoutError(f"session_id must not be repeated below work/: {source}")
-    return _workflow_step_id_from_work_path(paths, source)
-
-
-def _artifact_destination_path(
-    paths: SessionPaths,
-    destination: Path | str,
-) -> Path:
-    destination_path = Path(destination).expanduser().resolve(strict=False)
-    try:
-        relative = destination_path.relative_to(paths.artifacts_dir)
-    except ValueError as exc:
-        raise DataLayoutError(
-            f"artifact destination must be below {paths.artifacts_dir}: "
-            f"{destination_path}"
-        ) from exc
-    if not relative.parts or relative.parts[0] == "index.jsonl":
-        raise DataLayoutError("the artifact index cannot be a publication destination")
-    if paths.session_id in relative.parts:
-        raise DataLayoutError(
-            f"session_id must not be repeated below the run root: {destination_path}"
-        )
-    return destination_path
-
-
-def _workflow_step_id_from_work_path(paths: SessionPaths, path: Path) -> str:
-    try:
-        relative = path.relative_to(paths.work_dir)
-    except ValueError as exc:
-        raise DataLayoutError(f"work path is outside {paths.work_dir}: {path}") from exc
+        raise DataLayoutError(f"{layer} path is outside {root}: {path}") from exc
     if len(relative.parts) < 3 or relative.parts[0] != "steps":
         raise DataLayoutError(
-            "workflow-owned work paths must be below work/steps/<workflow_step_id>/"
+            f"workflow-owned paths must be below {layer}/steps/<workflow_step_id>/"
         )
-    return validate_path_component(relative.parts[1], "workflow_step_id")
-
-
-def _workflow_step_id_from_artifact_path(paths: SessionPaths, path: Path) -> str:
-    try:
-        relative = path.relative_to(paths.artifacts_dir)
-    except ValueError as exc:
-        raise DataLayoutError(
-            f"artifact path is outside {paths.artifacts_dir}: {path}"
-        ) from exc
-    if len(relative.parts) < 3 or relative.parts[0] != "steps":
-        raise DataLayoutError(
-            "workflow-owned artifacts must be below artifacts/steps/<workflow_step_id>/"
-        )
+    paths.require_no_nested_run(path)
     return validate_path_component(relative.parts[1], "workflow_step_id")
 
 
@@ -716,16 +668,12 @@ def _validate_record(record: Any, paths: SessionPaths, line_number: int) -> None
         raise DataLayoutError(f"artifact index row {line_number} has invalid path_ref")
     if resolved == paths.artifact_index_path:
         raise DataLayoutError("the artifact index cannot register itself")
-    if paths.session_id in relative.parts[1:]:
-        raise DataLayoutError(
-            f"artifact index row {line_number} repeats session_id below the run root"
-        )
     workflow_step_id = record.get("workflow_step_id")
     if not isinstance(workflow_step_id, str) or not workflow_step_id:
         raise DataLayoutError(
             f"artifact index row {line_number} has no workflow_step_id"
         )
-    path_step_id = _workflow_step_id_from_artifact_path(paths, resolved)
+    path_step_id = _workflow_step_id(paths, resolved, "artifacts")
     if path_step_id != workflow_step_id:
         raise DataLayoutError(
             f"artifact index row {line_number} workflow_step_id does not match path"

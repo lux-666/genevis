@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 from dataclasses import dataclass
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -93,6 +94,17 @@ class SessionPaths:
         if validate_session_id(session_id) != self.session_id:
             raise DataLayoutError(
                 f"session_id {session_id!r} does not match run root {self.session_id!r}"
+            )
+
+    def require_no_nested_run(self, path: Path) -> None:
+        """Check an in-run path without treating step output names as run IDs."""
+        parts = path.relative_to(self.run_dir).parts
+        step_tree = parts[:2] in {("work", "steps"), ("artifacts", "steps")}
+        if ("runs", self.session_id) in pairwise(parts) or (
+            not step_tree and self.session_id in parts[1:]
+        ):
+            raise DataLayoutError(
+                f"nested session directory below the run root: {path}"
             )
 
     @property

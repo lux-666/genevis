@@ -676,6 +676,27 @@ class ArtifactIndexV2Tests(unittest.TestCase):
             with self.assertRaises(DataLayoutError):
                 publish_artifact_records(paths.run_dir, "s1", [repeated_meta])
 
+    def test_nested_run_rejected_before_publication_and_during_audit(self):
+        from app.storage.audit import audit_run_storage
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            paths = self._paths(tmpdir, "figures")
+            source = paths.workflow_step_work_path(
+                "step-001", "assembly_review", "runs", "figures", "plot.png"
+            )
+            source.parent.mkdir(parents=True)
+            source.write_bytes(b"test")
+            artifact = ArtifactMeta.from_file(
+                source,
+                stage="assembly_review",
+                method_name="test",
+                artifact_type="test",
+            )
+            with self.assertRaisesRegex(DataLayoutError, "nested session"):
+                publish_artifact_records(paths.run_dir, paths.session_id, [artifact])
+            with self.assertRaisesRegex(DataLayoutError, "nested session"):
+                audit_run_storage(paths.run_dir)
+
     def test_flat_root_and_mismatched_session_are_rejected(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             with self.assertRaises(DataLayoutError):
