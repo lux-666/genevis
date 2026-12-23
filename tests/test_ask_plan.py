@@ -467,7 +467,7 @@ class BuildInitialPlanDraftTests(unittest.TestCase):
                 draft.selected_methods["genome_survey"],
                 [
                     "genome_survey.kmer_count.jellyfish",
-                    "genome_survey.model.genomescope2",
+                    "genome_survey.model.genomescope",
                 ],
             )
             self.assertNotIn("assembly", draft.selected_methods or {})
@@ -494,9 +494,7 @@ class BuildInitialPlanDraftTests(unittest.TestCase):
                 "1G",
             )
             self.assertEqual(
-                draft.method_parameters["genome_survey.model.genomescope2"][
-                    "kmer_size"
-                ],
+                draft.method_parameters["genome_survey.model.genomescope"]["kmer_size"],
                 21,
             )
             self.assertNotIn("assembly.candidate.flye", draft.method_parameters or {})
@@ -650,7 +648,7 @@ class AskPlannerMethodSelectionTests(unittest.TestCase):
                 selected_methods={
                     "genome_survey": [
                         "genome_survey.kmer_count.jellyfish",
-                        "genome_survey.model.genomescope2",
+                        "genome_survey.model.genomescope",
                     ],
                     "assembly": "assembly.candidate.flye",
                 },
@@ -686,7 +684,7 @@ class AskPlannerMethodSelectionTests(unittest.TestCase):
                 selected_methods={
                     "genome_survey": [
                         "genome_survey.kmer_count.jellyfish",
-                        "genome_survey.model.genomescope2",
+                        "genome_survey.model.genomescope",
                     ],
                     "assembly": "assembly.candidate.flye",
                 },
@@ -717,7 +715,7 @@ class AskPlannerMethodSelectionTests(unittest.TestCase):
                 selected_methods={
                     "genome_survey": [
                         "genome_survey.kmer_count.jellyfish",
-                        "genome_survey.model.genomescope2",
+                        "genome_survey.model.genomescope",
                     ],
                     "assembly": "assembly.candidate.flye",
                 },
@@ -729,6 +727,31 @@ class AskPlannerMethodSelectionTests(unittest.TestCase):
             any("estimated_genome_size" in field for field in result.required_fields)
         )
         self.assertEqual(result.kind, "confirm")
+
+    def test_non_diploid_assembly_cannot_defer_size_to_genomescope(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest = Path(tmp) / "manifest.yaml"
+            manifest.write_text(
+                "session_id: s1\nassets:\n"
+                "  - asset_type: raw_long_reads\n"
+                "    paths: [reads.fq]\n"
+                "    format: fastq\n    platform: ont\n"
+            )
+            plan = _base_plan(
+                manifest_ref=str(manifest),
+                stage_names=["genome_survey", "assembly"],
+                selected_methods={
+                    "genome_survey": [
+                        "genome_survey.kmer_count.jellyfish",
+                        "genome_survey.model.genomescope",
+                    ]
+                },
+                shared_parameters={"species_facts": {"ploidy": 4}},
+            )
+            with self.assertRaisesRegex(
+                ValueError, "GenomeScope 1.*genome_size_estimate"
+            ):
+                build_run_config_payload(plan)
 
     def test_unexecuted_survey_fails_run_config_validation(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -801,7 +824,7 @@ class AskPlannerMethodSelectionTests(unittest.TestCase):
                 selected_methods={
                     "genome_survey": [
                         "genome_survey.kmer_count.jellyfish",
-                        "genome_survey.model.genomescope2",
+                        "genome_survey.model.genomescope",
                     ],
                     "assembly": "assembly.candidate.flye",
                 },
@@ -929,7 +952,7 @@ class AskPlannerMethodSelectionTests(unittest.TestCase):
                 "read_qc": _read_qc_default_methods(),
                 "genome_survey": [
                     "genome_survey.kmer_count.jellyfish",
-                    "genome_survey.model.genomescope2",
+                    "genome_survey.model.genomescope",
                 ],
             },
         )
@@ -1325,7 +1348,7 @@ class AskPlannerRunConfigTests(unittest.TestCase):
                 "read_qc": _read_qc_default_methods(),
                 "genome_survey": [
                     "genome_survey.kmer_count.jellyfish",
-                    "genome_survey.model.genomescope2",
+                    "genome_survey.model.genomescope",
                 ],
             },
             method_parameters={

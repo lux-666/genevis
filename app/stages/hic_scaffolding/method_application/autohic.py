@@ -680,14 +680,15 @@ def _parameters(
     error_max_epoch = config_parameters["error_max_epoch"]
     error_min_len = config_parameters["error_min_len"]
     error_max_len = config_parameters["error_max_len"]
-    if error_max_len < error_min_len:
+    # AutoHiC filters integer interval lengths strictly between these bounds.
+    if error_max_len <= error_min_len + 1:
         return (
             {},
             None,
             _parameter_block(
                 "error_max_len",
                 error_max_len,
-                "must be >= error_min_len",
+                "must leave at least one integer bp length above error_min_len",
             ),
         )
 

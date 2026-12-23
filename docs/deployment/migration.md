@@ -69,7 +69,7 @@ conda create -n env_geno_exec \
   --strict-channel-priority \
   seqkit \
   kmer-jellyfish \
-  genomescope2 \
+  r-base \
   flye \
   nextdenovo \
   hifiasm \
@@ -80,6 +80,8 @@ conda create -n env_geno_exec \
   busco \
   -y
 ```
+
+Survey 使用 [GenomeScope 1.0 的上游脚本](https://github.com/schatzlab/genomescope/blob/b72debd8505f208813187c7e6664a3bad55f7b9f/genomescope.R)。将该版本的 `genomescope.R` 作为可执行文件放在模型环境的 `bin/` 目录。主机映射改为 `genome_survey.model.genomescope`，声明 `Rscript` 和 `genomescope.R`。Jellyfish 环境另需 `seqkit`，在缺少匹配的 QC 统计时用于获取实际读长。已有冻结任务沿用原版本代码和依赖快照，新任务使用新映射。
 
 该命令是安装便利，不是需求权威。`scripts/server_check.sh` 从 `docs/examples/contig_run_config.template.json` 导出固定阶段方法闭包，经活动映射解析并检查每项命令/软件包需求。尤其 `purge_dups` 必须暴露全部辅助命令，安装包本身不证明就绪。
 

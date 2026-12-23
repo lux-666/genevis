@@ -1,7 +1,7 @@
 catalog_id: nextdenovo
 method_id: assembly.candidate.nextdenovo
 tool: nextDenovo
-description: "NextDenovo long-read assembly catalog for Phase11 typed parameter attempts."
+description: "NextDenovo correction and assembly with raw input reads and FASTA output."
 
 parameters:
   read_type:
@@ -69,6 +69,11 @@ parameters:
     description: "Number of CPU threads."
 
   read_cutoff:
+    version_evidence:
+      "2.5.2":
+        behavior: read_length_filter
+        default: 1000
+        source: "https://github.com/Nextomics/NextDenovo/blob/v2.5.2/lib/config_parser.py#L84"
     value_type: int
     application:
       kind: config_key
@@ -78,7 +83,8 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Minimum read length cutoff written to run.cfg."
+    description: "Minimum read length cutoff (bp) for input reads entering correction and assembly. Reads at the cutoff are retained."
+    notes: "This filters the input pool. seed_cutoff separately selects seed reads. The 100000 bp ceiling is a project limit."
 
   nextgraph_a:
     value_type: int

@@ -27,8 +27,18 @@ from app.stages.base import (
     resolve_run_ref,
     stage_artifacts_dir,
 )
-from app.stages.genome_survey.expert import read_model_parameters, review_survey
-from app.stages.genome_survey.inputs import survey_members, survey_role
+from app.stages.genome_survey.constants import (
+    GENOMESCOPE_METHOD,
+    JELLYFISH_METHOD,
+    SURVEY_METHODS,
+)
+from app.stages.genome_survey.expert import review_survey
+from app.stages.genome_survey.inputs import survey_members
+from app.stages.genome_survey.profiles import (
+    needs_assembly_profiles,
+    primary_profiles,
+    read_fit,
+)
 from app.stages.genome_survey.state import (
     EstimateSource,
     EstimateValue,
@@ -40,7 +50,6 @@ from app.stages.genome_survey.state import (
     genome_survey_output,
     update_genome_survey_output,
 )
-from app.stages.genome_survey.summary import assess_summary, parse_genomescope_summary
 from app.stages.read_resolution import (
     RuntimeReadMember,
     resolve_long_read_members,
@@ -50,14 +59,7 @@ from app.stages.resource_resolution import ResourceResolution, resolve_stage_res
 from app.stages.resource_specs import LONG_READS_SPEC, SHORT_READS_SPEC
 from app.storage.artifacts import record_registered_artifacts
 
-FULL_SURVEY_METHODS = [
-    "genome_survey.kmer_count.jellyfish",
-    "genome_survey.model.genomescope2",
-]
-EXECUTED_FULL_SURVEY_METHODS = [
-    "genome_survey.kmer_count.jellyfish",
-    "genome_survey.model.genomescope2",
-]
+FULL_SURVEY_METHODS = list(SURVEY_METHODS)
 GENOME_SURVEY_METHOD = "genome_survey.contract"
 GENOME_SIZE_UNAVAILABLE = "GENOME_SIZE_UNAVAILABLE"
 EstimateMap = dict[str, EstimateValue]
@@ -73,14 +75,16 @@ COMMITTED_CURSOR_KEYS = frozenset(
         "estimates",
         "survey_assessment",
         "expert_review_ref",
-        "genomescope2_model_ref",
+        "genomescope_model_ref",
         "executed_methods",
-        "genomescope2_summary_ref",
+        "genomescope_summary_ref",
         "genome_size_prior",
         "genome_size_source",
         "genome_size_source_path",
         "kmer_db_artifact_ref",
         "kmer_hist_artifact_ref",
+        "kmer_stats_ref",
+        "long_read_profiles",
         "method_name",
         "missing_tools",
         "mode",
@@ -250,6 +254,7 @@ def _runtime_read_assets(
     for member in members:
         asset: SurveyAssetCursor = {
             "asset_id": member.source_asset_id,
+            "member_id": member.member_id,
             "asset_type": resource_type,
             "path": member.path,
             "platform": member.platform,
@@ -329,7 +334,7 @@ def plan_full_kmer_survey(state: TopLevelState) -> StateUpdate:
     if survey_out.get("selected_mode") != "full":
         return {}
 
-    descriptor_error = _validate_methods(EXECUTED_FULL_SURVEY_METHODS)
+    descriptor_error = _validate_methods(FULL_SURVEY_METHODS)
     if descriptor_error:
         return _fail_update(state, descriptor_error)
 
@@ -338,7 +343,9 @@ def plan_full_kmer_survey(state: TopLevelState) -> StateUpdate:
     input_refs = survey_out.get("survey_input_refs") or _asset_ids(
         _survey_input_assets(assets)
     )
-    if survey_out.get("execution_mode") == "local":
+    local = survey_out.get("execution_mode") == "local"
+    diploid = survey_out.get("survey_parameters", {}).get("ploidy", 2) == 2
+    if local and diploid:
         params, error = _survey_parameters(survey_out)
         if error:
             return _fail_update(state, error)
@@ -346,12 +353,12 @@ def plan_full_kmer_survey(state: TopLevelState) -> StateUpdate:
         substeps["kmer_count"] = {
             "name": "kmer_count",
             "status": "planned",
-            "method_name": "genome_survey.kmer_count.jellyfish",
+            "method_name": JELLYFISH_METHOD,
         }
         substeps["genome_model"] = {
             "name": "genome_model",
             "status": "planned",
-            "method_name": "genome_survey.model.genomescope2",
+            "method_name": GENOMESCOPE_METHOD,
         }
         return _update_genome_survey_output(
             state,
@@ -360,7 +367,7 @@ def plan_full_kmer_survey(state: TopLevelState) -> StateUpdate:
                 "mode": "full",
                 "confidence": "none",
                 "candidate_methods": FULL_SURVEY_METHODS,
-                "executed_methods": EXECUTED_FULL_SURVEY_METHODS,
+                "executed_methods": FULL_SURVEY_METHODS,
                 "survey_parameters": params,
                 "survey_input_family": input_family,
                 "survey_input_refs": input_refs,
@@ -380,9 +387,12 @@ def plan_full_kmer_survey(state: TopLevelState) -> StateUpdate:
             measured_estimates,
         )
     )
+    skip_reason = (
+        "genomescope_requires_diploid_input" if local else "local_execution_not_enabled"
+    )
     prior_update = _genome_size_prior_update(
         estimates,
-        "local_execution_not_enabled",
+        skip_reason,
         estimate_sources=estimate_sources,
         estimate_source_paths=estimate_source_paths,
     )
@@ -390,7 +400,7 @@ def plan_full_kmer_survey(state: TopLevelState) -> StateUpdate:
         return _update_genome_survey_output(state, prior_update)
     notes = [
         "provided_only_result_uses_explicit_genome_size",
-        "local_execution_not_enabled",
+        skip_reason,
     ]
     if provided_overrides:
         notes.append("provided_values_override_corresponding_survey_estimates")
@@ -431,12 +441,14 @@ def plan_full_kmer_survey(state: TopLevelState) -> StateUpdate:
                 "kmer_count": {
                     "name": "kmer_count",
                     "status": "skipped",
-                    "method_name": "genome_survey.kmer_count.jellyfish",
+                    "skip_reason": skip_reason,
+                    "method_name": JELLYFISH_METHOD,
                 },
                 "genome_model": {
                     "name": "genome_model",
                     "status": "skipped",
-                    "method_name": "genome_survey.model.genomescope2",
+                    "skip_reason": skip_reason,
+                    "method_name": GENOMESCOPE_METHOD,
                 },
             },
             "estimates": result.estimates,
@@ -454,29 +466,32 @@ def plan_full_kmer_survey(state: TopLevelState) -> StateUpdate:
 def write_full_survey_result(state: TopLevelState) -> StateUpdate:
     """Write completed full survey result after local execution."""
     survey_out = _genome_survey_output(state)
-    if survey_out.get("status") != "genomescope2_collected":
+    if survey_out.get("status") != "genomescope_collected":
         return {}
 
-    parsed = parse_genomescope_summary(Path(survey_out["genomescope2_summary_ref"]))
-    fit_parameters = read_model_parameters(state, survey_out, parsed)
     explicit = resolve_explicit_genome_size(state)
-    assessment, selected = assess_summary(
-        parsed,
-        survey_out.get("input_warnings", []),
-        provided=explicit["value_bp"] if explicit else None,
+    fit = read_fit(
+        state, survey_out, provided=explicit["value_bp"] if explicit else None
     )
+    parsed, fit_parameters, audit = fit.summary, fit.parameters, fit.audit
+    assessment, selected = fit.assessment, fit.selected
     input_family = survey_out.get("survey_input_family")
-    if input_family:
-        assessment["input_family"] = input_family
-    assessment["sample_roles"] = sorted(
-        {survey_role(m.get("sample_role")) for m in survey_out.get("input_members", [])}
+    stats_ref = survey_out.get("kmer_stats_ref")
+    totals = survey_out.get("survey_read_counts")
+    review = review_survey(
+        state,
+        survey_out,
+        parsed,
+        assessment,
+        fit_parameters,
+        audit=audit,
+        peaks=fit.peaks,
     )
-    parameters = survey_out.get("survey_parameters", {})
-    if "kmer_size" in parameters:
-        assessment["kmer_size"] = parameters["kmer_size"]
-    if "ploidy" in parameters:
-        assessment["model_ploidy"] = parameters["ploidy"]
-    review = review_survey(state, survey_out, parsed, assessment, fit_parameters)
+    profiles = (
+        primary_profiles(survey_out, fit)
+        if needs_assembly_profiles(state, survey_out)
+        else {}
+    )
     review_refs = {"expert_review_ref": review["ref"]} if "ref" in review else {}
     candidate = dict(parsed.estimates)
     candidate["genome_size"] = (
@@ -497,7 +512,7 @@ def write_full_survey_result(state: TopLevelState) -> StateUpdate:
     else:
         prior_update = _genome_size_prior_update(
             estimates,
-            "genomescope2_genome_size_unavailable",
+            "genomescope_genome_size_unavailable",
             estimate_sources=estimate_sources,
             estimate_source_paths=estimate_source_paths,
         )
@@ -506,7 +521,7 @@ def write_full_survey_result(state: TopLevelState) -> StateUpdate:
     )
     notes = [
         "full_mode_uses_available_short_or_long_genomic_reads",
-        "executed_jellyfish_and_genomescope2",
+        "executed_jellyfish_and_genomescope",
         *assessment["warnings"],
     ]
     if input_family == "long_reads":
@@ -536,11 +551,15 @@ def write_full_survey_result(state: TopLevelState) -> StateUpdate:
             "input_members": survey_out.get("input_members", []),
             "expert_review": review,
             "model_parameters": fit_parameters,
-            "genomescope2_model_ref": survey_out.get("genomescope2_model_ref"),
+            "long_read_profiles": profiles,
+            "kmer_stats_ref": stats_ref,
+            "count_audit": audit,
+            "read_counts": totals,
+            "genomescope_model_ref": survey_out.get("genomescope_model_ref"),
             "survey_parameters": survey_out.get("survey_parameters", {}),
-            "executed_methods": EXECUTED_FULL_SURVEY_METHODS,
+            "executed_methods": FULL_SURVEY_METHODS,
             "kmer_hist_ref": survey_out.get("kmer_hist_artifact_ref"),
-            "genomescope2_summary_ref": survey_out.get("genomescope2_summary_ref"),
+            "genomescope_summary_ref": survey_out.get("genomescope_summary_ref"),
         },
     )
     if prior_update.get("status") == "failed":
@@ -569,7 +588,8 @@ def write_full_survey_result(state: TopLevelState) -> StateUpdate:
             **review_refs,
             "skip_reason": None,
             "candidate_methods": result.candidate_methods,
-            "executed_methods": EXECUTED_FULL_SURVEY_METHODS,
+            "executed_methods": FULL_SURVEY_METHODS,
+            "long_read_profiles": profiles,
             "survey_assessment": assessment,
             "estimates": result.estimates,
             "measured_estimates": result.measured_estimates,
@@ -692,6 +712,22 @@ def _record_result(
     preserve_artifact_refs: bool = False,
 ) -> StateUpdate:
     data_dir = Path(state.get("data_dir", "data"))
+    # Expose the actual decision in inspect's existing artifact list, separate
+    # from the configured expert flag. Keep model prose in the result file.
+    assessment = result.survey_assessment
+    provenance = {
+        "genome_size_source": result.genome_size_source,
+        "expert_status": result.metadata.get("expert_review", {}).get(
+            "status", "skipped"
+        ),
+    }
+    if assessment:
+        provenance.update(
+            producer=assessment["producer"],
+            validation=assessment["validation"],
+            decision_reason=assessment["decision_reason"],
+            expert_verdict=assessment.get("expert_verdict"),
+        )
     published = publish_stage_json(
         state,
         "genome_survey",
@@ -703,6 +739,7 @@ def _record_result(
             "mode": result.mode,
             "confidence": result.confidence,
             "skip_reason": result.skip_reason,
+            "provenance": provenance,
         },
     )
     record_registered_artifacts(data_dir, state["session_id"], [published.ref])

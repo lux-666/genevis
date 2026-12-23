@@ -11,7 +11,12 @@ from typing_extensions import TypeAliasType, TypedDict
 from app.schemas.artifacts import ArtifactRefJson
 from app.schemas.manifest import Compression
 from app.schemas.state import StateUpdate, TopLevelState
-from app.schemas.survey import SurveyAssessment
+from app.schemas.survey import (
+    BoundLongReadProfile,
+    SurveyAssessment,
+    SurveyInterval,
+    SurveyPlatform,
+)
 from app.stages.base import (
     update_validated_stage_output,
     validated_stage_output,
@@ -51,6 +56,7 @@ class SurveyAssetCursor(TypedDict, total=False):
     """Compact input asset retained while the survey method runs."""
 
     asset_id: str
+    member_id: str
     asset_type: str
     path: str
     platform: str | None
@@ -63,6 +69,12 @@ class SurveyAssetCursor(TypedDict, total=False):
 class ResolvedSurveyAssetsCursor(TypedDict, total=False):
     short_reads: list[SurveyAssetCursor]
     long_reads: list[SurveyAssetCursor]
+
+
+class SurveyReadCounts(TypedDict):
+    bases: int
+    reads: int
+    source: Literal["read_qc", "seqkit"]
 
 
 class SurveyParametersCursor(TypedDict, total=False):
@@ -79,10 +91,11 @@ class SurveySubstepCursor(TypedDict, total=False):
     kmer_db_ref: ArtifactRefJson
     kmer_hist_ref: ArtifactRefJson
     summary_ref: str
+    skip_reason: str
 
 
 @with_config(ConfigDict(extra="forbid"))
-class GenomeSurveyCursor(TypedDict, total=False):
+class SurveyRunCursor(TypedDict, total=False):
     """All JSON-only keys owned by ``stage_outputs.genome_survey``."""
 
     status: str
@@ -115,14 +128,16 @@ class GenomeSurveyCursor(TypedDict, total=False):
     substeps: dict[str, SurveySubstepCursor]
     skip_reason: str | None
 
+    kmer_stats_ref: ArtifactRefJson
+    survey_read_counts: SurveyReadCounts
     kmer_db_path: str
     kmer_hist_path: str
     kmer_db_artifact_ref: ArtifactRefJson
     kmer_hist_artifact_ref: ArtifactRefJson
-    genomescope2_summary_path: str
-    genomescope2_summary_ref: str
-    genomescope2_model_ref: ArtifactRefJson
-    genomescope2_output_dir: str
+    genomescope_summary_path: str
+    genomescope_summary_ref: str
+    genomescope_model_ref: ArtifactRefJson
+    genomescope_output_dir: str
 
     estimates: dict[str, EstimateValue]
     measured_estimates: dict[str, EstimateValue]
@@ -136,6 +151,17 @@ class GenomeSurveyCursor(TypedDict, total=False):
 
     result_artifact_ref: str
     artifact_refs: list[str]
+    long_read_profiles: dict[SurveyPlatform, BoundLongReadProfile]
+    # Transient evidence only. Never commit supplementary sizes to Assembly.
+    expert_size_intervals: dict[SurveyPlatform, SurveyInterval]
+
+
+@with_config(ConfigDict(extra="forbid"))
+class GenomeSurveyCursor(SurveyRunCursor, total=False):
+    """Keep the primary fit isolated while profiling another read set."""
+
+    primary_run: SurveyRunCursor
+    profile_platform: SurveyPlatform
 
 
 GENOME_SURVEY_CURSOR_ADAPTER = TypeAdapter(GenomeSurveyCursor)

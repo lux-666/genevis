@@ -108,7 +108,7 @@ def parse_genomescope_summary(path: Path) -> GenomeScopeSummary:
             if key in result.estimates or point is not None:
                 result.estimates[key] = point
         except ValueError:
-            result.notes.append(f"genomescope2_{key}_unparsed")
+            result.notes.append(f"genomescope_{key}_unparsed")
     size = result.estimates["genome_size"]
     repeat = result.estimates.get("repeat_length")
     if (
@@ -124,7 +124,7 @@ def parse_genomescope_summary(path: Path) -> GenomeScopeSummary:
     if not result.intervals and not any(
         v is not None for v in result.estimates.values()
     ):
-        result.notes.append("genomescope2_estimates_unparsed")
+        result.notes.append("genomescope_estimates_unparsed")
     return result
 
 
@@ -155,6 +155,14 @@ def assess_summary(
         "heterozygosity_uninformative",
         "homozygosity_uninformative",
         "poor_model_fit",
+        "ambiguous_genomescope_peaks",
+        "histogram_mass_loss",
+        "histogram_exceeds_database",
+        "invalid_jellyfish_stats",
+        "invalid_kmer_histogram",
+        "qc_kmer_count_discrepancy",
+        "model_kcov_unstable",
+        "model_kcov_unparsed",
         "model_r1_unstable",
         "model_length_unstable",
         "model_kmercov_unstable",
@@ -162,13 +170,13 @@ def assess_summary(
         "model_length_unparsed",
         "model_kmercov_unparsed",
         "genome_size_range_too_wide",
-        "genomescope2_model_fit_unparsed",
+        "genomescope_model_fit_unparsed",
         "repeat_length_exceeds_genome_size",
     }
     if interval and not summary.model_fit:
         blockers.add("model_fit_missing")
     assessment: SurveyAssessment = {
-        "producer": "genomescope2",
+        "producer": "genomescope1",
         "intervals": summary.intervals,
         "model_fit": summary.model_fit,
         "warnings": warnings,

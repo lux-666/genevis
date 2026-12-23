@@ -19,6 +19,8 @@ from app.llm.parameters.assembly.request import (
 )
 from app.llm.parameters.assembly.response import (
     PARAMETER_RECOMMENDATION_CONTRACT,
+    parameter_schema,
+    parse_parameter_submission,
 )
 from app.schemas.parameter_recommendation import (
     AssemblyMaterialContext,
@@ -125,18 +127,18 @@ def _context(
     )
 
 
-def _initial_request() -> tuple[dict, dict]:
-    catalog = load_parameter_catalog(HIFIASM_METHOD)
+def _initial_request(method_id: str = HIFIASM_METHOD) -> tuple[dict, dict]:
+    catalog = load_parameter_catalog(method_id)
     facts = _facts()
     context = _context()
     basis = build_parameter_basis_snapshot(
-        method_id=HIFIASM_METHOD,
+        method_id=method_id,
         catalog=catalog,
         facts=facts,
         context=context,
     )
     request = build_parameter_request_dto(
-        method_id=HIFIASM_METHOD,
+        method_id=method_id,
         catalog=catalog,
         facts=facts,
         context=context,
@@ -211,6 +213,8 @@ def test_initial_builder_returns_only_the_strict_model_dto() -> None:
                 "allowed_values",
                 "min",
                 "max",
+                "exclusive_min",
+                "exclusive_max",
                 "description",
                 "notes",
                 "flag",
@@ -400,6 +404,18 @@ def test_initial_request_is_mode_specific_bounded_and_shows_fixed_options(method
     params = request["adjustable_parameters"]
     assert not any(k.startswith(("trio_", "hic_", "ul_")) for k in params)
     assert {"hg_size", "n_hap", "threads", "seed", "skip_triobin"}.isdisjoint(params)
+    assert {
+        "unskew",
+        "integer_correct",
+        "kpt_rate",
+        "path_max_drop_ratio",
+        "path_min_drop_ratio",
+        "exact_list",
+        "exact_iterations",
+    }.isdisjoint(params)
+    assert params["minimizer_window"]["max"] == 255
+    assert params["fast_mode"]["defaults_by_build"] == {"0.25.0-r726": False}
+    assert "ploidy" in params["somatic_coverage"]["notes"]
     assert ("read_length_cutoff" in params) == ont
     assert ("score_cutoff" in params) == ont
     assert params["bloom_filter_bits"]["flag"] == "-f"
@@ -420,6 +436,10 @@ def test_initial_request_is_mode_specific_bounded_and_shows_fixed_options(method
     assert "fixed_options" not in basis["method_decision"]
     assert "hic_weight_rounds" in basis["catalog_snapshot"]["parameters"]
     guidance = request["method_guidance"]
+    seed_card = next(c for c in guidance if "fast_mode" in c["parameters"])
+    assert "minimizer_window" in seed_card["parameters"]
+    assert "fewer seeds" in seed_card["guidance"]
+    assert "0.25.0-r726" in str(seed_card["caveats"])
     assert all(set(c["parameters"]) <= params.keys() for c in guidance)
     assert any("score_cutoff" in c["parameters"] for c in guidance) == ont
     assert any("correction_rounds" in c["parameters"] for c in guidance) != ont
@@ -454,6 +474,32 @@ def test_joint_inputs_expose_only_bound_parameter_groups(phase):
     )
     params = request["adjustable_parameters"]
     assert "ul_cut" in params and "score_cutoff" not in params
+    assert {
+        "integer_correct",
+        "path_min_drop_ratio",
+        "path_max_drop_ratio",
+    } <= params.keys()
+    assert ("unskew" in params) == (phase == "hic")
+    assert ("kpt_rate" in params) == (phase == "trio")
+    fields = parameter_schema(request)["properties"]["parameters"]["properties"]
+    levels = [0, 1] if phase == "trio" else [0, 1, 2, 3]
+    assert fields["purge_level"]["anyOf"][0]["enum"] == levels
+    if phase == "trio":
+        assert "unconfirmed" in params["kpt_rate"]["notes"]
+        assert (
+            args["catalog"]
+            .parameters["kpt_rate"]
+            .version_evidence["0.25.0-r726"]
+            .behavior
+            == "implementation_uncertain"
+        )
+        with pytest.raises(ValueError, match="allowed_values for current inputs"):
+            parse_parameter_submission(
+                {"parameters": {"purge_level": 2}, "summary": "invalid for trio"},
+                request,
+                args["catalog"],
+            )
+        assert args["catalog"].parameters["purge_level"].allowed_values == [0, 1, 2, 3]
     assert ("hic_weight_rounds" in params) == (phase == "hic")
     assert ("trio_dual" in params) == (phase == "trio")
     assert ("skip_triobin" in params) == (phase == "trio")

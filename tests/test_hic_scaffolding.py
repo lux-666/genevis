@@ -16,6 +16,7 @@ from pydantic import ValidationError
 from app.control.errors import ResumeValidationError
 from app.execution.evidence import load_frozen_attempt
 from app.execution.lifecycle import load_method_executions, run_method_attempts
+from app.llm.parameters.hic.request import build_autohic_parameter_request
 from app.review.application import (
     ReviewApplicationIdentity,
     ReviewApplicationIntegrityError,
@@ -41,11 +42,16 @@ from app.schemas.artifacts import (
     ParameterRecommendationCursor,
 )
 from app.schemas.descriptors import DescriptorRegistry
+from app.schemas.parameter_recommendation import (
+    AutoHiCRecommendationContext,
+    CanonicalRecommendationFacts,
+)
 from app.schemas.resource_ref import ResourceRef
 from app.schemas.state import initial_state
 from app.stages.hic_scaffolding.builder import build_stage
 from app.stages.hic_scaffolding.method_application.autohic import (
     LIFECYCLE,
+    _parameters,
     collect_autohic_artifacts,
     freeze_autohic_attempt,
 )
@@ -94,6 +100,27 @@ class _FakeModel:
 
 
 class HiCScaffoldingDescriptorTests(unittest.TestCase):
+    def test_autohic_request_explains_editing_and_preserves_false_defaults(self):
+        catalog = load_autohic_parameter_catalog()
+        request = build_autohic_parameter_request(
+            facts=CanonicalRecommendationFacts(),
+            context=AutoHiCRecommendationContext(
+                stage="hic_scaffolding", library_protocols=("in_situ_hic",)
+            ),
+            catalog=catalog,
+        )
+        options = request.adjustable_parameters
+        self.assertEqual(len(options), 10)
+        for key, view in options.items():
+            self.assertEqual(view["description"], catalog.parameters[key].description)
+            self.assertTrue(view["notes"])
+        self.assertNotIn("executor_default", options["restriction_enzyme"])
+        self.assertIs(options["debris_adjust"]["executor_default"], False)
+        self.assertEqual(options["error_max_epoch"]["executor_default"], 5)
+        self.assertIn("3D-DNA", options["number_of_edit_rounds"]["description"])
+        self.assertIn("correction", options["error_max_epoch"]["description"])
+        self.assertIn("0.9", options["error_filter_score"]["notes"])
+
     def test_registry_and_catalog_expose_only_autohic(self):
         registry = DescriptorRegistry.load(Path("descriptors/registry.yaml"))
 
@@ -760,6 +787,26 @@ class HiCScaffoldingStageTests(unittest.TestCase):
             )
             self.assertNotIn("params", recommendation)
             self.assertNotIn("confidence", json.dumps(recommendation))
+
+    def test_error_interval_requires_a_retainable_integer_length(self):
+        for maximum in (15000, 15001, 15002):
+            with self.subTest(maximum=maximum), tempfile.TemporaryDirectory() as tmpdir:
+                assembly, reads, _, _ = self._inputs(tmpdir)
+                gate = self._run_to_parameter_gate(
+                    self._configured_state(tmpdir, assembly, reads),
+                    parameters={"restriction_enzyme": "MboI", "error_max_len": maximum},
+                )
+                approved = self._approve_parameters(gate)
+                values, _, block = _parameters(
+                    approved, approved["stage_outputs"]["hic_scaffolding"], assembly
+                )
+                if maximum == 15002:
+                    self.assertIsNone(block)
+                    self.assertEqual(values["error_min_len"], 15000)
+                else:
+                    self.assertEqual(
+                        block["invalid_params"][0]["param"], "error_max_len"
+                    )
 
     def test_unknown_enzyme_string_still_reaches_human_approval(self):
         with tempfile.TemporaryDirectory() as tmpdir:

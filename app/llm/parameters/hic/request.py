@@ -13,7 +13,10 @@ from app.llm.parameters.base import (
     build_adjustable_parameters,
 )
 from app.schemas.artifacts import ParameterAttemptTask
-from app.schemas.parameter_catalog import MethodParameterCatalog
+from app.schemas.parameter_catalog import (
+    MaterializedDefaultExecutorSource,
+    MethodParameterCatalog,
+)
 from app.schemas.parameter_recommendation import (
     AutoHiCRecommendationContext,
     CanonicalRecommendationFacts,
@@ -77,6 +80,10 @@ def build_autohic_parameter_request(
     adjustable = build_adjustable_parameters(catalog)
     if not adjustable:
         raise ValueError("AutoHiC model request requires at least one L2 parameter")
+    for name, view in adjustable.items():
+        source = catalog.parameters[name].layers.l0
+        if isinstance(source, MaterializedDefaultExecutorSource):
+            view["executor_default"] = source.value
     return AutoHiCParameterRequest(
         schema_version=3,
         task=task,

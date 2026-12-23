@@ -24,12 +24,14 @@ from app.schemas.manifest import InputManifest
 from app.schemas.run_config import (
     DEFAULT_REVIEW_MAX_BLOCKED_SECONDS,
     AutoHiCRunParameters,
+    GenomeSurveyRunConfig,
     RequestableStage,
     RunConfig,
 )
 from app.schemas.shared_parameters import SharedParameters
+from app.schemas.survey import NON_DIPLOID_SIZE_REQUIRED, survey_ploidy
 from app.schemas.warnings import PlanWarning as PlanWarning
-from app.stages.genome_survey.constants import GENOME_SURVEY_EXECUTABLE_METHODS
+from app.stages.genome_survey.constants import JELLYFISH_METHOD, SURVEY_METHODS
 from app.workflow import (
     MANUAL_ONLY_STAGES,
     STAGE_ORDER,
@@ -132,10 +134,7 @@ def _default_methods_for_stage(stage: str) -> str | list[str] | None:
     if stage == "hic_scaffolding":
         return ["hic_scaffolding.candidate.autohic"]
     if stage == "genome_survey":
-        return [
-            "genome_survey.kmer_count.jellyfish",
-            "genome_survey.model.genomescope2",
-        ]
+        return list(SURVEY_METHODS)
     if stage == "assembly_dedup":
         return ["assembly_dedup.purge_dups"]
     if stage == "assembly_review":
@@ -223,12 +222,17 @@ def merge_clarification_response(
     if response.kind == "stage_selection":
         occurrences = list(response.selected_stage_occurrences or [])
         pipeline_methods = _auto_fill_pipeline_methods(occurrences)
+        retained = {
+            item.stage: plan.stage_parameters[item.stage]
+            for item in occurrences
+            if plan.stage_parameters and item.stage in plan.stage_parameters
+        }
         return plan.model_copy(
             update={
                 "selected_stage_occurrences": occurrences,
                 "selected_methods": pipeline_methods or None,
                 "method_parameters": None,
-                "stage_parameters": None,
+                "stage_parameters": retained or None,
                 "confirmed": False,
             }
         )
@@ -423,6 +427,10 @@ def _require_assembly_genome_size_source(plan: AskPlanState) -> None:
         plan
     ):
         return
+    if survey_ploidy(plan.shared_parameters) != 2 and "genome_survey" in (
+        plan.selected_stage_names or []
+    ):
+        raise ValueError(NON_DIPLOID_SIZE_REQUIRED)
     raise ValueError(
         "deferred Assembly requires input_manifest.genome_size_estimate or a "
         "prior locally executed Genome Survey occurrence"
@@ -573,13 +581,20 @@ def build_run_plan_summary(plan: AskPlanState) -> dict[str, Any]:
     if stage_details:
         summary["stage_plan_details"] = stage_details
     warnings = [*param_warnings, *_plan_validation_warnings(plan)]
-    if warnings:
-        summary["warnings"] = warnings
     try:
         summary["run_config_preview"] = build_run_config_payload(plan)
+        if (plan.stage_parameters or {}).get("genome_survey", {}).get("expert_review"):
+            preview = RunConfig.model_validate(summary["run_config_preview"])
+            if not preview.survey_expert_enabled():
+                warnings.append(
+                    "genome_survey.expert_review will be skipped. It requires a local "
+                    "diploid Survey and is disabled by the Assembly parameter baseline."
+                )
     except (ValueError, ValidationError) as exc:
         summary["run_config_preview"] = None
         summary["run_config_preview_error"] = str(exc)
+    if warnings:
+        summary["warnings"] = warnings
     return summary
 
 
@@ -1002,17 +1017,21 @@ def _read_qc_length_filter_config(plan: AskPlanState) -> dict[str, Any]:
 
 
 def _build_genome_survey_config(plan: AskPlanState) -> dict[str, Any] | None:
-    params = dict(
-        (plan.method_parameters or {}).get("genome_survey.kmer_count.jellyfish") or {}
-    )
+    params = dict((plan.method_parameters or {}).get(JELLYFISH_METHOD) or {})
     if not params:
-        cap = _get_method_descriptor("genome_survey.kmer_count.jellyfish") or {}
+        cap = _get_method_descriptor(JELLYFISH_METHOD) or {}
         params = dict(cap.get("parameter_defaults") or {})
     survey_params: dict[str, Any] = {}
     for key in ("kmer_size", "hash_size", "threads"):
         if key in params:
             survey_params[key] = params[key]
-    return {"survey_parameters": survey_params} if survey_params else None
+    # Review is a stage policy, never a Jellyfish or GenomeScope argument.
+    config = dict((plan.stage_parameters or {}).get("genome_survey") or {})
+    if "survey_parameters" in config:
+        raise ValueError("Set k-mer parameters on the Jellyfish method")
+    if survey_params:
+        config["survey_parameters"] = survey_params
+    return config or None
 
 
 def _build_t2t_config(plan: AskPlanState) -> dict[str, Any]:
@@ -1078,6 +1097,10 @@ def _missing_parameters_and_defaults(
     missing_fields: list[str] = []
     defaults: dict[str, dict[str, Any]] = {}
     stage_defaults: dict[str, dict[str, Any]] = {}
+    if "genome_survey" in (plan.selected_stage_names or []):
+        stage_defaults["genome_survey"] = {
+            "expert_review": GenomeSurveyRunConfig().expert_review
+        }
     warnings: list[str] = []
     if manifest is None:
         manifest = _load_manifest(plan.manifest_ref)
@@ -1203,6 +1226,8 @@ def _has_local_deferred_assembly(plan: AskPlanState) -> bool:
 def _can_defer_genome_size_to_survey(plan: AskPlanState) -> bool:
     """Defer only when every local Assembly has a prior local Survey."""
 
+    if survey_ploidy(plan.shared_parameters) != 2:
+        return False
     occurrences = list(plan.selected_stage_occurrences or [])
     local_assembly_indexes = [
         index
@@ -1216,7 +1241,7 @@ def _can_defer_genome_size_to_survey(plan: AskPlanState) -> bool:
         selected if isinstance(selected, list) else [selected] if selected else []
     )
     executable = set(method_list)
-    if executable != GENOME_SURVEY_EXECUTABLE_METHODS:
+    if executable != set(SURVEY_METHODS):
         return False
     every_assembly_has_prior_survey = all(
         any(

@@ -138,21 +138,35 @@ SeqKit 统计始终描述选定长读段资源。只有冻结阶段请求已有�
 注册方法：
 
 - `genome_survey.kmer_count.jellyfish`。
-- `genome_survey.model.genomescope2`。
+- `genome_survey.model.genomescope`。
 
-发布不可变 Survey 证据和紧凑标量观测，不创建跨阶段路径资源。缺少可解析的长度且没有明确先验时，Survey 以 `GENOME_SIZE_UNAVAILABLE` 失败。测得长度但需复核时保留证据，允许后续选择不依赖大小的方法。Checkpoint 的 `survey_input_family`、`resolved_assets` 只暴露 short/long 逻辑族。各读段保留注册表冻结 `compression`。Jellyfish 直接消费 `none`/`unknown`，`gzip` 通过 `gzip -cd` 流式读取，无需操作者先解压。其他声明编解码在拥有明确执行契约前拒绝 manifest。GenomeScope2 使用冻结 `shared_parameters.species_facts.ploidy`，缺失则二倍体 `2`。Survey 分开记录工具测量、采信条件和实际采用值，不能仅根据平台承诺高置信。Jellyfish 发布类型化 k-mer `ArtifactRef`，GenomeScope2 直接消费，无路径字符串转换。
+发布不可变 Survey 证据和紧凑标量观测，不创建跨阶段路径资源。缺少可解析的长度且没有明确先验时，Survey 以 `GENOME_SIZE_UNAVAILABLE` 失败。测得长度但需复核时保留证据，允许后续选择不依赖大小的方法。Checkpoint 的 `survey_input_family`、`resolved_assets` 只暴露 short/long 逻辑族。各读段保留注册表冻结 `compression`。Jellyfish 直接消费 `none`/`unknown`，`gzip` 通过 `gzip -cd` 流式读取，无需操作者先解压。其他声明编解码在拥有明确执行契约前拒绝 manifest。GenomeScope 1.0 仅拟合二倍体。沿用冻结的 `shared_parameters.species_facts.ploidy`，未指定时按二倍体处理。已知非二倍体有显式大小时沿用该值并跳过两项测量，无显式大小时在提交前提示补充 `input_manifest.genome_size_estimate`。直接调用阶段仍有 `genomescope_requires_diploid_input` 保护。Survey 分开记录工具测量、采信条件和实际采用值，不能仅根据平台承诺高置信。Jellyfish 发布类型化 k-mer `ArtifactRef`，GenomeScope 直接消费，无路径字符串转换。
 
 Survey 按实际选中的源资产 ID 回查 Inventory，包括 QC 后的读集。不同生物学来源分别声明 manifest asset，在 `metadata.sample_role` 标明 `target`、`maternal`、`paternal`、`offspring`（或 `F1`）、`mixed` 或 `unknown`，在 `metadata.individual_id` 标明个体。技术分片与同个体多批次共享个体标识。`sample_id` 只辅助发现冲突。未知信息显式告警，禁止从文件名猜测角色。保留统计成员和来源，混合、亲本参与目标 Survey、个体冲突或多个独立声明无法证明同一来源时，测量仅供复核。已登记的 Trio 专用父母读段仍由资源层排除。
 
 GenomeScope 的单值和相等端点保留点值，双列区间单独记录，百分数归一化为比例。完整杂合度范围 0–1 表示未知。Model Fit 两列分别记录 all 和 full 得分。只在重复长度和单倍体长度都有点值时派生重复比例。模型请求携带结构化范围、拟合分数、校验状态和原因，并注明实际参与 Survey 的读段类型、规范化样本角色、k 值与拟合所用倍性。拟合所用倍性是模型输入，不能当作样本的独立测量。原始 summary、成员 ID 和路径保留在 Survey 侧。
 
-gzip 输入的冻结脚本调用两个命令，因此所选机器方法映射必须在探测闭包声明 `jellyfish` 和 `gzip`。活动映射经[整次运行就绪](execution-lifecycle.md#whole-run-readiness-boundary)冻结，`envs.yaml.example` 只是种子。
+GenomeScope 1.0 使用位置参数。平均读长取所选读段总碱基数除以总条数，四舍五入到整数。优先复用路径完全匹配的 Read QC 统计，缺失时在 Jellyfish 作业中用 SeqKit 统计同一批输入。短读长按单条 read 计算，不能把双端长度相加。原始直方图保持不变。模型输入转为空格分隔、剔除深度 0，并在末尾补一个空桶，避免 [上游脚本](https://github.com/schatzlab/genomescope/blob/b72debd8505f208813187c7e6664a3bad55f7b9f/genomescope.R) 删除真实末行。
 
-结果明确：有可用读段且授权本地执行时，两方法均须完成；有读段但未授权本地时，明确大小可生成完成的 `provided_only`，两个方法为 `skipped`，否则失败；无读段但有大小时使用定义的 `stage_skipped` 路线。持久 `GenomeSurveyResult.status` 必须与 occurrence 结果一致，结算后不能停在 `planned`。
+查看 `genome_survey_result.json` 的 `metadata.read_counts` 和 `metadata.count_audit` 可核对读量、Jellyfish Total、直方图加权总数和模型有效计数。Jellyfish 的直方图上限为 1,000,000。差额折合的 bp 只表示可能的影响量，不直接补进基因组长度。以下阈值用于工程筛查，触发后保留原始测量并标记 `review_required`，显式先验仍然优先。
+
+- 理论窗口数约为 `bases - reads × (k - 1)`。实际计数偏差超过 5% 时检查短于 k 的读段、含 N 的序列与输入是否一致。
+- 直方图加权总数超过数据库总数，或少计至少 1% 时复核。较小的正差额只记录告警。
+- 主峰一半深度附近存在有相邻频点和峰谷支持的次峰，且峰高达到主峰的 5% 时，检查模型的 `kcov` 与 `2 × kcov` 能否在 10% 容差内分别匹配两峰。未取得拟合深度或峰位冲突时复核。
+
+[Jellyfish 和 GenomeScope 环境映射](../../examples/envs.yaml.example)分别声明 `jellyfish`、`gzip`、`seqkit` 和 `Rscript`、`genomescope.R`。二倍体请求授权本地执行时通过原有方法图运行。未授权时，显式大小可生成 `provided_only`，无读段但有大小时使用 `stage_skipped` 路线。
+
+### 提供给 Assembly 参数推荐的长读段证据
+
+主模型完成后，只有在下一个 Survey 之前有获准本地执行的 Assembly、`assembly.parameter_advisor` 为 `advisor`（默认），并且存在适用的 HiFi 或 ONT 读段时，才进入 `next_long_read_profile` 节点。单独运行 Survey、仅启用方法顾问或采用固定参数时跳过。此分支沿用原有 Survey 的本地执行授权和倍性限制，无需新增运行配置。
+
+已经测量过同一批单平台长读段时直接复用。其余情况按平台各自调用既有 Jellyfish 和 GenomeScope 方法图，使用独立目录与尝试 ID。指定组装路线时只处理该路线需要的读段。自动路线未确定时，HiFi 和 ONT 都可能参与，各最多增加一次计数和拟合。显式的 HiFi、超长 ONT 子集按注册身份解析到当前 QC 产物。补充拟合失败记录为不可用，输入完整性或执行证据异常仍会阻止继续。补充结果不改变主 Survey 的估计、复核结论和下游采用的基因组大小。
+
+`genome_survey_result.json` 的 `metadata.long_read_profiles` 记录各平台成员和模型摘要。Assembly 确认组装路线后，按平台和全体成员 ID 核对 `primary`、`ultralong` 两种角色。只有精确匹配的摘要进入参数请求 `assembly_context.long_read_profiles`，不发送文件路径、成员 ID 或原始直方图。可用时提供 k、模型拟合度、模型 k-mer 深度、可识别的双峰、读段错误率、杂合度及重复比例或其区间。拟合需复核或不可用时只保留诊断。k-mer 深度不能直接用作读段覆盖度或执行参数。重试沿用首次推荐快照。
 
 ### Survey Expert Review
 
-在运行配置的 `genome_survey` 中设置 `"expert_review": true` 即可启用。默认关闭。完整 Survey 在 GenomeScope2 完成后、发布采用值前请求一次既有模型。使用 `assembly.parameter_advisor = deterministic_baseline` 的运行跳过复核。只运行 Survey 时也可以启用，预检会检查已配置的模型服务。复核不提供搜索、网页访问或执行工具。模型服务是否在本机由原有模型配置决定。
+在运行配置的 `genome_survey` 中设置 `"expert_review": true` 即可启用。默认关闭。完整 Survey 在 GenomeScope 完成后、发布采用值前请求一次既有模型。使用 `assembly.parameter_advisor = deterministic_baseline` 的运行跳过复核。只运行 Survey 时也可以启用，预检会检查已配置的模型服务。复核不提供搜索、网页访问或执行工具。模型服务是否在本机由原有模型配置决定。
 
 复核只读结构化的物种信息、样本角色、测量、拟合参数及标准误、k-mer 峰和可选本地记录。未提供物种或独立测量时仍可复核。可在 `genome_survey.size_evidence` 填入本地整理的独立测量列表。每条包含 `scientific_name`、`source`（文献出处）、`method`（`flow_cytometry` 或 `densitometry`）、`lower_bp`、`upper_bp`。端点为正整数，按单倍体等效 bp 填写，点测量填相同端点。仅匹配 `shared_parameters.species_facts.scientific_name` 的记录进入候选。程序校验格式和物种，不核验文献真伪。不要把组装长度当作细胞术测量。
 

@@ -121,6 +121,7 @@ def test_prompt_is_one_system_user_pair_without_response_example(
     assert "explicit L2 parameters" in messages[0]["content"]
     assert "submit_recommendation once" in messages[0]["content"]
     assert "exploratory configuration" in messages[0]["content"]
+    assert "Use all nulls if no override is justified" in messages[0]["content"]
     assert "Return JSON only" not in messages[0]["content"]
     assert "Do not return observation IDs" in messages[0]["content"]
     assert "cross-method cases" in messages[0]["content"]

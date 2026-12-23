@@ -245,7 +245,8 @@ def _render_draft_stage_summary(
         for item in attention:
             print(f"     - {item}")
     if nested:
-        print("   edit: l local execution / b back")
+        extra = "e expert review / " if stage == "genome_survey" else ""
+        print(f"   edit: l local execution / {extra}b back")
     else:
         print(f"   edit: {idx}")
 
@@ -499,6 +500,8 @@ def _edit_draft_stage(plan: AskPlanState, occurrence_index: int) -> AskPlanState
         )
         print("\nActions:")
         print("  l      change local execution authorization")
+        if stage == "genome_survey":
+            print("  e      toggle GenomeScope 1 expert review for local diploid runs")
         print("  b      back to plan")
         raw = input(f"{stage}> ").strip().lower()
         if raw in ("", "b", "back"):
@@ -506,8 +509,20 @@ def _edit_draft_stage(plan: AskPlanState, occurrence_index: int) -> AskPlanState
         if raw in ("l", "local", "local-execution"):
             current = _edit_occurrence_local_execution(current, occurrence_index)
             continue
+        if stage == "genome_survey" and raw in ("e", "expert"):
+            options = (current.stage_parameters or {}).get(stage) or {}
+            current = merge_clarification_response(
+                current,
+                AskClarificationResponse(
+                    kind="parameter_values",
+                    stage_parameters={
+                        stage: {"expert_review": not options.get("expert_review")}
+                    },
+                ),
+            )
+            continue
         invalid_attempts += 1
-        allowed = "l or b"
+        allowed = "l, e or b" if stage == "genome_survey" else "l or b"
         print(f"Unknown action. Use {allowed}.")
         if invalid_attempts >= _MAX_INVALID_PROMPT_ATTEMPTS:
             print("Too many invalid actions; returning to the plan.")

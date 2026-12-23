@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 import shlex
 from pathlib import Path
 from typing import cast
@@ -29,11 +30,15 @@ from app.execution.method_runner import build_frozen_attempt
 from app.schemas.artifacts import (
     GENOME_SURVEY_KMER_DB,
     GENOME_SURVEY_KMER_HIST,
+    GENOME_SURVEY_KMER_STATS,
+    GENOME_SURVEY_READ_STATS,
     ArtifactRefJson,
 )
 from app.schemas.execution import ArtifactInputDependency, AssetInputDependency
 from app.schemas.state import StateUpdate, TopLevelState
 from app.stages.base import absolute_data_dir, record_attempt_success, stage_work_dir
+from app.stages.genome_survey.constants import JELLYFISH_METHOD
+from app.stages.genome_survey.inputs import matching_read_counts
 from app.stages.genome_survey.method_application.support import (
     attempt_artifacts,
     survey_output,
@@ -47,7 +52,7 @@ from app.stages.genome_survey.state import (
 from app.storage.artifacts import artifact_ref_for_path
 from app.workflow import is_terminal_failure
 
-METHOD_NAME = "genome_survey.kmer_count.jellyfish"
+METHOD_NAME = JELLYFISH_METHOD
 FROZEN_STATUS = "jellyfish_frozen"
 RAN_STATUS = "jellyfish_ran"
 COLLECTED_STATUS = "jellyfish_collected"
@@ -59,6 +64,8 @@ def jellyfish_outcome(state: TopLevelState) -> MethodOutcome | None:
     if not method_is_selected(state, METHOD_NAME):
         return None
     output = survey_output(state)
+    if output.get("profile_platform"):
+        return None  # The primary run owns the method disposition.
     substep = (output.get("substeps") or {}).get("kmer_count") or {}
     if substep.get("status") == "executed":
         return MethodOutcome(METHOD_NAME, "completed")
@@ -155,10 +162,13 @@ def freeze_jellyfish_attempt(state: TopLevelState) -> StateUpdate:
     if blocked is not None:
         return update_survey_output(state, blocked)
 
-    working_dir = stage_work_dir(state, "genome_survey", "jellyfish")
+    platform = output.get("profile_platform")
+    run_name = f"jellyfish_{platform}" if platform else "jellyfish"
+    working_dir = stage_work_dir(state, "genome_survey", run_name)
     working_dir.mkdir(parents=True, exist_ok=True)
 
     kmer_db = working_dir / "jellyfish_kmers.jf"
+    stats = working_dir / "jellyfish_stats.txt"
     kmer_hist = working_dir / "kmer_hist.tsv"
     script_path = working_dir / "run_jellyfish.sh"
     try:
@@ -171,12 +181,24 @@ def freeze_jellyfish_attempt(state: TopLevelState) -> StateUpdate:
             state,
             {"status": "failed", "reason": f"jellyfish input compression error: {exc}"},
         )
+    expected = [kmer_db, kmer_hist, stats]
+    counts = matching_read_counts(state, output)
+    measure = ""
+    if not counts:
+        read_stats = working_dir / "read_stats.tsv"
+        expected.append(read_stats)
+        measure = (
+            f"seqkit stats -T -j {int(params['threads'])} {shlex.join(read_paths)} "
+            f"> {shlex.quote(str(read_stats))}\n"
+        )
     script_path.write_text(
-        "set -e\n"
+        f"set -e\n{measure}"
         f"jellyfish count -C -m {int(params['kmer_size'])} "
         f"-s {shlex.quote(str(params['hash_size']))} "
         f"-t {int(params['threads'])} {reads_arg} -o {shlex.quote(str(kmer_db))}\n"
-        f"jellyfish histo -t {int(params['threads'])} "
+        f"jellyfish stats {shlex.quote(str(kmer_db))} > {shlex.quote(str(stats))}\n"
+        # Bound per-thread histogram allocation even for extreme repeats.
+        f"jellyfish histo -h 1000000 -t {int(params['threads'])} "
         f"{shlex.quote(str(kmer_db))} > {shlex.quote(str(kmer_hist))}\n",
         encoding="utf-8",
     )
@@ -200,19 +222,20 @@ def freeze_jellyfish_attempt(state: TopLevelState) -> StateUpdate:
             {"status": "failed", "reason": f"jellyfish input dependency error: {exc}"},
         )
     attempt = build_frozen_attempt(
-        attempt_id=f"{session_id}:genome_survey:jellyfish",
+        attempt_id=f"{session_id}:genome_survey:{run_name}",
         session_id=session_id,
         stage="genome_survey",
         method_name=METHOD_NAME,
         script_path=script_path,
         working_dir=working_dir,
-        expected_outputs=[kmer_db, kmer_hist],
+        expected_outputs=expected,
         env=output.get("env"),
         env_spec=env_spec,
         input_dependencies=input_dependencies,
         metadata={
             "input_asset_refs": output.get("survey_input_refs", []),
             "input_family": input_family,
+            "read_counts": counts,
             "kmer_size": params["kmer_size"],
             "kmer_db_path": str(kmer_db),
             "kmer_hist_path": str(kmer_hist),
@@ -243,13 +266,31 @@ def collect_jellyfish_artifacts(state: TopLevelState) -> StateUpdate:
         state,
         attempt,
         {
+            str(attempt.working_dir / "jellyfish_stats.txt"): GENOME_SURVEY_KMER_STATS,
+            str(attempt.working_dir / "read_stats.tsv"): GENOME_SURVEY_READ_STATS,
             str(Path(output["kmer_db_path"])): GENOME_SURVEY_KMER_DB,
             str(Path(output["kmer_hist_path"])): GENOME_SURVEY_KMER_HIST,
         },
     )
+    paths = {artifact.artifact_type: artifact.file_path for artifact in artifacts}
+    counts = attempt.metadata.get("read_counts")
+    if read_stats := paths.get(GENOME_SURVEY_READ_STATS):
+        with Path(read_stats).open(encoding="utf-8") as stream:
+            rows = list(csv.DictReader(stream, delimiter="\t"))
+        if not rows or any(
+            not (row.get(key) or "").isdigit()
+            for row in rows
+            for key in ("sum_len", "num_seqs")
+        ):
+            raise OSError("SeqKit returned invalid GenomeScope read totals")
+        counts = {
+            "bases": sum(int(row["sum_len"]) for row in rows),
+            "reads": sum(int(row["num_seqs"]) for row in rows),
+            "source": "seqkit",
+        }
     record_attempt_success(state, attempt, artifacts)
-    kmer_db_path = str(artifacts[0].file_path)
-    kmer_hist_path = str(artifacts[1].file_path)
+    kmer_db_path = str(paths[GENOME_SURVEY_KMER_DB])
+    kmer_hist_path = str(paths[GENOME_SURVEY_KMER_HIST])
     kmer_db_ref = cast(
         ArtifactRefJson,
         artifact_ref_for_path(
@@ -269,6 +310,17 @@ def collect_jellyfish_artifacts(state: TopLevelState) -> StateUpdate:
         ).model_dump(mode="json"),
     )
 
+    # Previously frozen attempts have only a database and histogram.
+    extra: dict[str, object] = {}
+    if counts:
+        extra["survey_read_counts"] = counts
+    if stats := paths.get(GENOME_SURVEY_KMER_STATS):
+        extra["kmer_stats_ref"] = artifact_ref_for_path(
+            absolute_data_dir(state),
+            state["session_id"],
+            stats,
+            expected_type=GENOME_SURVEY_KMER_STATS,
+        ).model_dump(mode="json")
     substeps = dict(output.get("substeps") or {})
     kmer_count = substeps.get("kmer_count") or {}
     substeps["kmer_count"] = {
@@ -283,6 +335,7 @@ def collect_jellyfish_artifacts(state: TopLevelState) -> StateUpdate:
         state,
         {
             "status": COLLECTED_STATUS,
+            **extra,
             "kmer_db_path": kmer_db_path,
             "kmer_hist_path": kmer_hist_path,
             "kmer_db_artifact_ref": kmer_db_ref,

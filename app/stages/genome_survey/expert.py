@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from app.control.stage_seeds import assembly_parameter_policy
 from app.llm.json_response import (
     ModelResponseRecord,
     model_response_record,
@@ -20,13 +21,11 @@ from app.schemas.artifacts import (
 from app.schemas.state import TopLevelState
 from app.schemas.survey import SurveyAssessment, SurveySizeEvidence
 from app.stages.base import absolute_data_dir, publish_stage_json, stage_artifacts_dir
-from app.stages.genome_survey.diagnostics import histogram_peaks, model_parameters
 from app.stages.genome_survey.state import GenomeSurveyCursor
 from app.stages.genome_survey.summary import GenomeScopeSummary
 from app.storage.artifacts import (
     record_registered_artifacts,
     recover_published_artifact,
-    resolve_artifact_ref,
 )
 
 _STAGE = "genome_survey"
@@ -91,18 +90,34 @@ def _review_once(
     return ref, expert.parse_opinion(parse_json_object(response["raw_response"]))
 
 
-def read_model_parameters(
-    state: TopLevelState, survey: GenomeSurveyCursor, summary: GenomeScopeSummary
-) -> dict[str, dict[str, float]]:
-    ref = survey.get("genomescope2_model_ref")
-    if not ref:
-        return {}
-    path = resolve_artifact_ref(
-        absolute_data_dir(state), state["session_id"], dict(ref)
-    )
-    values, warnings = model_parameters(path)
-    summary.notes.extend(warnings)
-    return values
+def _long_read_comparisons(survey: GenomeSurveyCursor) -> dict[str, Any]:
+    """Only expose successful supplementary fits, without read IDs or verdicts."""
+    comparisons: dict[str, Any] = {}
+    for platform, size in survey.get("expert_size_intervals", {}).items():
+        bound = survey.get("long_read_profiles", {}).get(platform)
+        if not bound or bound["profile"]["validation"] != "usable":
+            continue
+        comparisons[platform] = {
+            key: value
+            for key, value in bound["profile"].items()
+            if key
+            in {
+                "kmer_size",
+                "model_fit",
+                "intervals",
+                "read_error_rate",
+                "heterozygosity",
+                "repeat_fraction",
+                "model_kcov",
+                "lower_peak",
+                "dominant_peak",
+            }
+        }
+        comparisons[platform]["genome_size_interval"] = size
+        comparisons[platform]["overlaps_primary"] = (
+            survey.get("survey_input_family") == "long_reads"
+        )
+    return comparisons
 
 
 def review_survey(
@@ -111,10 +126,12 @@ def review_survey(
     summary: GenomeScopeSummary,
     assessment: SurveyAssessment,
     parameters: dict[str, dict[str, float]],
+    *,
+    audit: dict[str, int | float] | None = None,
+    peaks: list[dict[str, int]] | None = None,
 ) -> dict[str, Any]:
     """A review can withhold a measurement but cannot promote a candidate."""
-    assembly = (state.get("stage_seeds") or {}).get("assembly", {})
-    if assembly.get("parameter_advisor") == "deterministic_baseline":
+    if assembly_parameter_policy(state) == "deterministic_baseline":
         return {"status": "deterministic_baseline"}
     if not survey.get("expert_review"):
         return {"status": "disabled"}
@@ -123,13 +140,6 @@ def review_survey(
         shared = shared.model_dump(mode="json")
     species = shared.get("species_facts") or {}
     name = str(species.get("scientific_name") or "").strip()
-    peaks = []
-    hist = survey.get("kmer_hist_artifact_ref")
-    if hist:
-        path = resolve_artifact_ref(
-            absolute_data_dir(state), state["session_id"], dict(hist)
-        )
-        peaks = histogram_peaks(path)
     candidates: dict[str, Any] = {}
     for raw in survey.get("size_evidence", []):
         item = SurveySizeEvidence.model_validate(raw)
@@ -138,11 +148,12 @@ def review_survey(
                 "basis": "local_haploid_measurement",
                 **item.model_dump(mode="json"),
             }
-    for peak in peaks:
+    for peak in peaks or []:
         candidates[f"peak_{peak['multiplicity']}"] = {
             "basis": "unverified_peak_hypothesis",
             **peak,
         }
+    counts = survey.get("survey_read_counts")
     evidence = {
         "species": {
             k: species[k]
@@ -168,6 +179,9 @@ def review_survey(
         },
         "input_warnings": survey.get("input_warnings", []),
         "model_parameters": parameters,
+        "count_audit": audit,
+        "read_counts_source": counts["source"] if counts else None,
+        "long_read_comparisons": _long_read_comparisons(survey),
         "candidates": candidates,
     }
     ref, opinion = _review_once(state, SurveyExpert(evidence))

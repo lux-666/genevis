@@ -197,6 +197,50 @@ def test_resolver_accepts_valid_boundaries_without_coercion() -> None:
         assert resolved.effective_parameters["value"] is value
 
 
+@pytest.mark.parametrize("method", ["hifiasm", "hifiasm_ont"])
+def test_frozen_hifiasm_catalog_checks_explicit_pairs_at_execution(method):
+    catalog = load_parameter_catalog(f"assembly.candidate.{method}")
+    frozen = MethodParameterCatalog.model_validate_json(catalog.model_dump_json())
+
+    def resolve(**overrides):
+        return resolve_parameters(
+            frozen,
+            l0_executor_values={
+                "assembly_input_reads": ["reads.fastq.gz"],
+                "assembly_output_prefix": "work/asm",
+                "assembly_threads": 4,
+            },
+            snapshot=_assembly_snapshot(frozen.method_id),
+            approved_l2=overrides,
+        )
+
+    with pytest.raises(ValueError, match="min_overlap_drop_ratio < max_overlap"):
+        resolve(min_overlap_drop_ratio=0.4, max_overlap_drop_ratio=0.3)
+    with pytest.raises(ValueError, match="max_overlap_diff_final <="):
+        resolve(max_overlap_diff_final=0.06, max_overlap_diff_ec=0.04)
+    with pytest.raises(ValueError, match="must be < 1"):
+        resolve(min_overlap_drop_ratio=1)
+    equal = resolve(max_overlap_diff_final=0.04, max_overlap_diff_ec=0.04)
+    assert equal.l2_approved == {
+        "max_overlap_diff_final": 0.04,
+        "max_overlap_diff_ec": 0.04,
+    }
+    partial = resolve(max_overlap_drop_ratio=0.8)
+    assert "min_overlap_drop_ratio" not in partial.effective_parameters
+
+
+def test_catalog_rejects_inconsistent_numeric_rules():
+    data = _l2_catalog("float", maximum=1).model_dump()
+    spec = data["parameters"]["value"]
+    spec["exclusive_max"] = 1
+    with pytest.raises(ValueError, match="invalid exclusive_max"):
+        MethodParameterCatalog.model_validate(data)
+    del spec["exclusive_max"]
+    data["l2_comparisons"] = [{"left": "value", "op": "<", "right": "typo"}]
+    with pytest.raises(ValueError, match="invalid numeric L2 comparison"):
+        MethodParameterCatalog.model_validate(data)
+
+
 def test_resolver_preserves_sparse_optional_l2_omission() -> None:
     resolved = resolve_parameters(
         _l2_catalog("int", minimum=1),

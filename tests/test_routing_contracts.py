@@ -17,7 +17,7 @@ from app.stages.assembly_review.routing import (
 )
 from app.stages.genome_survey.routing import (
     route_after_full_plan,
-    route_after_genomescope2,
+    route_after_genomescope,
     route_after_jellyfish,
     route_after_plan,
 )
@@ -145,7 +145,7 @@ class RoutingFailureContractTests(unittest.TestCase):
             route_after_survey_select,
             route_after_full_plan,
             route_after_jellyfish,
-            route_after_genomescope2,
+            route_after_genomescope,
             route_after_plan,
         )
         for status in BASE_FAILURES:

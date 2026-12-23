@@ -390,7 +390,7 @@ class PlanPreviewRenderTests(unittest.TestCase):
             "selected_methods": {
                 "genome_survey": [
                     "genome_survey.kmer_count.jellyfish",
-                    "genome_survey.model.genomescope2",
+                    "genome_survey.model.genomescope",
                 ],
                 "hic_scaffolding": ["hic_scaffolding.candidate.autohic"],
             },
@@ -401,7 +401,7 @@ class PlanPreviewRenderTests(unittest.TestCase):
                     "hash_size": "1G",
                     "threads": 4,
                 },
-                "genome_survey.model.genomescope2": {"kmer_size": 21},
+                "genome_survey.model.genomescope": {"kmer_size": 21},
                 "hic_scaffolding.candidate.autohic": {
                     "threads": 10,
                     "number_of_edit_rounds": 2,

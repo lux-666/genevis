@@ -1,7 +1,7 @@
 catalog_id: flye
 method_id: assembly.candidate.flye
 tool: flye
-description: "Flye long-read assembly catalog for Phase11 typed parameter attempts."
+description: "Flye long-read assembly with a fixed input mode and optional disjointig and overlap settings."
 
 parameters:
   read_type:
@@ -88,7 +88,8 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Optional subset coverage for very high-coverage datasets."
+    description: "Target depth (x) of the longest reads used for initial disjointig assembly."
+    notes: "Omit to skip downsampling. Requires --genome-size. Flye 2.9.6 subsamples only below estimated input depth. The 200x ceiling is a project limit."
 
   min_overlap:
     value_type: int
@@ -96,9 +97,10 @@ parameters:
       kind: cli_option
       flag: "--min-overlap"
       order: 201
-    min: 100
-    max: 50000
+    min: 1000
+    max: 10000
     layers:
       l2:
         adjustable: true
-    description: "Minimum overlap between reads."
+    description: "Minimum shared length (bp) for two reads to be considered overlapping."
+    notes: "Omit for automatic selection from read N90 and the read mode. Flye 2.9.6 requires at least one read longer than the selected minimum."

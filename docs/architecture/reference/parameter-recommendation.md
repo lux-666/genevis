@@ -132,7 +132,11 @@ Assembly `AssemblyParameterRequestDTO` 包含：
 - `adjustable_parameters` 按当前模式和已绑定材料展示 L2 描述、类型、原生选项或配置键。已有版本依据时，`defaults_by_build` 给出对应构建的参考默认值。它不预设运行版本，也不向命令填值。
 - `knowledge_evidence`：任务专属紧凑案例、原生设置、`source_method.setting_explanations`；完整选定证据留在 basis。
 - `material_context` 保留读段范围，材料绑定只在 `assembly_context` 展示一次。`method_decision.fixed_options` 预览已确定的非路径 L0/L1 选项，不包含待绑定的执行资源。
-- `method_guidance` 仅展示参数、机制与限制。依赖组装评审指标的卡片仅在评审失败重试时发送。
+- `method_guidance` 复用方法知识卡，说明机制、适用条件、调参方向和风险。依赖组装评审指标的卡片仅在评审失败重试时发送。
+
+hifiasm 组装推荐按实际输入筛选。Hi-C 分相才展示 `unskew`，trio 才展示 `kpt_rate` 并将 `purge_level` 限制为 0 或 1。[0.25.0 的 trio 分支](https://github.com/chhylp123/hifiasm/blob/0.25.0/Overlaps.cpp#L39627-L39639)已注释调用 `kpt_rate` 所在的旧函数，因此在该版本标记为效果未确认，建议保留 `null`。只有绑定超长 ONT 辅助读段时才展示 `integer_correct` 和两个路径剪枝比例。缓存提取参数 `--ex-list`、`--ex-iter` 不进入组装推荐。完整目录仍保存在 basis 中。
+
+当前边界依据 [hifiasm 0.25.0 的参数检查](https://github.com/chhylp123/hifiasm/blob/0.25.0/CommandLines.cpp#L506-L620) 和 [sketch 窗口断言](https://github.com/chhylp123/hifiasm/blob/0.25.0/sketch.cpp#L451-L465)。例如 `-w` 的整数范围为 1 到 255，剪枝比例满足 `0 <= -y < -x < 1`。内部默认值可能在可推荐范围之外，如 `--somatic-cov` 的 -1。保留自动行为应填 `null`。
 
 AutoHiC `AutoHiCParameterRequest` 包含：
 
@@ -140,7 +144,7 @@ AutoHiC `AutoHiCParameterRequest` 包含：
 - 当前任务和固定方法 ID。
 - 规范物种事实。
 - 类型化 `autohic_context`：文库协议、明确提供的限制性内切酶、重试时有界时间顺序历史。
-- 可调整 AutoHiC 目录：限制性内切酶、编辑轮次、校正开关、错误检测阈值。
+- 可调整目录包含限制性内切酶、3D-DNA 初始编辑轮数、AutoHiC 后续校正、校正开关和错误检测阈值。有执行器默认值的参数通过 `executor_default` 展示该值，限制性内切酶保留文库事实来源。AutoHiC v1.3.3 对预测错误区间的长度使用严格上下界，执行前检查二者之间至少存在一个整数 bp 值。
 
 T2T 默认 advisor 使用 finishing 任务契约；只有该 advisor 路径可在缺少规范提供基序时调用基序解析，并将已验证基序绑定到 finishing 设置与每轮 `frozen.json`。`deterministic_baseline` 要求 `species_facts.telomere_motif` 已提供，缺失时失败且不调用任何模型；其 schema-3 策略请求与批准记录固定空 L2，manifest 标记 `policy=deterministic_baseline`、`model_invoked=false`，并冻结目录 L0。当前 schema 之外的 motif/config checkpoint 字段拒绝；所有扫描/补丁消费者只使用相应已批准证据。
 
@@ -159,7 +163,7 @@ Assembly 与 AutoHiC 的初始和重试提案都归一化为以下结构。
 }
 ```
 
-Assembly 强制调用一次 `submit_recommendation`，启用 strict，禁用并行工具。根据本次 `adjustable_parameters` 生成闭合 Schema，所有字段必填，未选参数填 `null`。解析后仅删除空值，保留 `false` 和 `0`。必须有非空 `summary`。归一化后的空映射也走原审批流程。新提案在审批前复用 L2 目录类型、范围和枚举校验，同时限制到当前输入允许的键。工具不支持或响应不合法时不切换协议。
+Assembly 强制调用一次 `submit_recommendation`，启用 strict，禁用并行工具。根据本次 `adjustable_parameters` 逐参数生成闭合 Schema，每个字段有简短说明、独立的非空值类型及可用的 `enum`、`minimum`、`maximum`、`exclusiveMinimum` 或 `exclusiveMaximum`。所有字段必填，未选参数填 `null`。解析后仅删除空值，保留 `false` 和 `0`。必须有非空 `summary`。归一化后的空映射也走原审批流程。新提案在审批前复用 L2 目录类型、范围和枚举校验，同时限制到当前输入允许的键和枚举。审批前和执行解析时都检查冻结目录的 `l2_comparisons`。hifiasm 同时显式提供两项时，要求 `-y < -x` 和 `--max-od-final <= --max-od-ec`。仅提供一项时不推断未知构建的另一项默认值。工具不支持或响应不合法时不切换协议。
 
 AutoHiC 和历史 Assembly JSON 仍允许 `parameters: {}`。模型不返回审批决策、重试处置、停止指令、专家评审路由、缺键列表或映射补丁；这些转换由哈希绑定审批门与操作者重试策略控制。
 

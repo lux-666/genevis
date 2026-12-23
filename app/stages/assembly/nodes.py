@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from app.configuration import load_descriptor_registry
 from app.control.errors import ResumeValidationError
+from app.control.stage_seeds import assembly_parameter_policy
 from app.control.workflow_plan import (
     advance_workflow_step,
     assembly_delivery,
@@ -852,17 +853,6 @@ def _deterministic_method_recommendation(
         "model_response_ref": None,
         "recommendation_ref": None,
     }
-
-
-def assembly_parameter_policy(state: TopLevelState) -> RecommendationMode:
-    """Read the frozen parameter advisory mode from the Assembly seed."""
-
-    seed = (state.get("stage_seeds") or {}).get("assembly") or {}
-    mode = seed.get("parameter_advisor") if isinstance(seed, Mapping) else None
-    return cast(
-        RecommendationMode,
-        mode if mode in {"advisor", "deterministic_baseline"} else "advisor",
-    )
 
 
 def select_route(state: TopLevelState) -> StateUpdate:

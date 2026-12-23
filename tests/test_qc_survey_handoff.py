@@ -36,7 +36,7 @@ def test_fastp_to_survey_preserves_current_paths_compression_and_dependencies(tm
             "allow_local_execution": True,
             "selected_method_names": [
                 "genome_survey.kmer_count.jellyfish",
-                "genome_survey.model.genomescope2",
+                "genome_survey.model.genomescope",
             ],
         }
     )
@@ -78,3 +78,6 @@ def test_fastp_to_survey_preserves_current_paths_compression_and_dependencies(tm
     script = next(Path(cleaned["data_dir"]).rglob("run_jellyfish.sh")).read_text()
     assert script.count("gzip -cd") == 4
     assert all(path in script for path in clean_paths)
+    assert "seqkit stats" not in script
+    assert "jellyfish stats" in script
+    assert "jellyfish histo -h 1000000" in script

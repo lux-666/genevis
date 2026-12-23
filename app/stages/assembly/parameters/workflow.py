@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Literal, cast
 
 from app.control.errors import ResumeValidationError
+from app.control.stage_seeds import assembly_parameter_policy
 from app.control.workflow_plan import fail_workflow_step
 from app.domains.assembly.selection import validate_assembly_selection
 from app.execution.evidence import (
@@ -100,7 +101,6 @@ from app.schemas.state import JsonValue, StateUpdate, TopLevelState
 from app.stages.assembly.method_application.support import (
     assembly_terminal_method_outcome_policy,
 )
-from app.stages.assembly.nodes import assembly_parameter_policy
 from app.stages.assembly.parameters.basis import build_parameter_basis_snapshot
 from app.stages.assembly.parameters.catalog import load_parameter_catalog
 from app.stages.assembly.parameters.context import build_assembly_recommendation_context

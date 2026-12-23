@@ -251,9 +251,20 @@ class ParameterSpec(BaseModel):
     allowed_values: list[Any] | None = None
     min: int | float | None = None
     max: int | float | None = None
+    exclusive_min: int | float | None = None
+    exclusive_max: int | float | None = None
     description: str | None = None
     notes: str | None = None
     version_evidence: dict[str, VersionEvidence] = Field(default_factory=dict)
+
+
+class L2Comparison(BaseModel):
+    """A relation between two explicit overrides, without inferring tool defaults."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    left: str
+    op: Literal["<", "<="]
+    right: str
 
 
 class MethodParameterCatalog(BaseModel):
@@ -266,6 +277,30 @@ class MethodParameterCatalog(BaseModel):
     tool: str = Field(min_length=1)
     description: str | None = None
     parameters: dict[str, ParameterSpec]
+    l2_comparisons: tuple[L2Comparison, ...] = ()
+
+    @model_validator(mode="after")
+    def validate_numeric_constraints(self) -> "MethodParameterCatalog":
+        for name, spec in self.parameters.items():
+            for bound, inclusive, exclusive in (
+                ("exclusive_min", spec.min, spec.exclusive_min),
+                ("exclusive_max", spec.max, spec.exclusive_max),
+            ):
+                if exclusive is not None and (
+                    inclusive is not None or spec.value_type not in {"int", "float"}
+                ):
+                    raise ValueError(f"invalid {bound} for {name!r}")
+        for rule in self.l2_comparisons:
+            for key in (rule.left, rule.right):
+                target = self.parameters.get(key)
+                if (
+                    target is None
+                    or target.layers.l2 is None
+                    or target.value_type not in {"int", "float"}
+                    or rule.left == rule.right
+                ):
+                    raise ValueError(f"invalid numeric L2 comparison: {rule}")
+        return self
 
     @model_validator(mode="after")
     def validate_render_order_uniqueness(self) -> "MethodParameterCatalog":

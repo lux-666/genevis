@@ -10,8 +10,12 @@ import pytest
 from app.control.inspection import inspect_session
 from app.control.stage_seeds import stage_seeds_from_run_config
 from app.domains.genome_size import resolve_genome_size
+from app.entrypoints.ask_interactive import _edit_draft_stage
+from app.entrypoints.ask_planner import build_run_config_payload, build_run_plan_summary
 from app.entrypoints.draft import draft_summary
+from app.entrypoints.tui import _apply_llm_plan_draft
 from app.execution.run_readiness import required_llm_output_methods
+from app.schemas.ask_plan import AskPlanState
 from app.schemas.run_config import RunConfig
 from app.stages.genome_survey.builder import build_stage
 from app.stages.genome_survey.diagnostics import histogram_peaks, model_parameters
@@ -99,7 +103,7 @@ def test_real_stage_preserves_fit_and_selects_only_a_local_hypothesis(tmp_path):
     bin_dir = helper._fake_survey_bin(str(tmp_path))
     jf = bin_dir / "jellyfish"
     jf.write_text(jf.read_text().replace(r"1\t10\n2\t5\n", HIST))
-    gs = bin_dir / "genomescope2"
+    gs = bin_dir / "genomescope.R"
     with gs.open("a") as script:
         script.write("""cat > "$outdir/summary.txt" <<'EOF'
 Genome Haploid Length 54,813,940 bp 55,060,234 bp
@@ -130,6 +134,14 @@ EOF
     model.invoke.assert_called_once()
     messages = model.invoke.call_args.args[0]
     evidence = json.loads(messages[1]["content"])
+    assert "GenomeScope 1" in messages[0]["content"]
+    assert evidence["survey"]["producer"] == "genomescope1"
+    assert evidence["read_counts_source"] == "seqkit"
+    assert evidence["count_audit"]["mean_read_length_bp"] == 40
+    assert evidence["count_audit"]["model_full_depth"] == 393.2
+    assert evidence["count_audit"]["jellyfish_total"] == 20
+    assert evidence["count_audit"]["expected_windows_approx"] == 20
+    assert evidence["long_read_comparisons"] == {}
     assert "excluded" not in str(messages) and str(tmp_path) not in str(messages)
     assert set(evidence["candidates"]) == {"peak_127", "peak_198", "measurement_1"}
     assert evidence["model_parameters"]["r1"]["std_error"] == 131.6
@@ -156,12 +168,21 @@ EOF
         for r in inspected["latest_relevant_artifacts"]
     }
     assert refs["genome_survey.expert_review"] == review["ref"]["path_ref"]
+    decision = next(
+        r["provenance"]
+        for r in inspected["latest_relevant_artifacts"]
+        if r["artifact_type"] == "genome_survey_result"
+    )
+    assert decision["expert_status"] == "reviewed"
+    assert decision["expert_verdict"] == "questionable"
+    assert decision["decision_reason"] == "withheld"
+    assert decision["validation"] == "review_required"
     assert Path(output["data_dir"]) / refs["genome_survey_result"] == Path(
         survey["result_artifact_ref"]
     )
     assert (
         resolve_artifact_ref(
-            output["data_dir"], "s1", survey["genomescope2_model_ref"]
+            output["data_dir"], "s1", survey["genomescope_model_ref"]
         ).read_text()
         == MODEL
     )
@@ -213,6 +234,55 @@ def test_review_disabled_or_baseline_never_calls_provider(tmp_path):
             == "deterministic_baseline"
         )
     factory.assert_not_called()
+
+
+def test_interactive_review_survives_planning_and_obeys_ploidy(tmp_path):
+    plan = AskPlanState(
+        session_id="s1",
+        data_dir=str(tmp_path),
+        entry_request={},
+        manifest_ref=str(tmp_path / "manifest.yaml"),
+    )
+    payload = {
+        "selected_stage_occurrences": [
+            {"stage": "genome_survey", "allow_local_execution": True}
+        ],
+        "stage_parameters": {"genome_survey": {"expert_review": True}},
+    }
+    enabled = _apply_llm_plan_draft(plan, payload)
+    config = RunConfig.model_validate(build_run_config_payload(enabled))
+    assert config.survey_expert_enabled()
+    assert stage_seeds_from_run_config(config, shared_parameters=None)["genome_survey"][
+        "expert_review"
+    ]
+    with patch("builtins.input", side_effect=["e", "b"]):
+        disabled = _edit_draft_stage(enabled, 0)
+    assert not RunConfig.model_validate(
+        build_run_config_payload(disabled)
+    ).survey_expert_enabled()
+    with patch("builtins.input", side_effect=["e", "b"]):
+        restored = _edit_draft_stage(disabled, 0)
+    assert build_run_config_payload(restored) == build_run_config_payload(enabled)
+    polyploid = _apply_llm_plan_draft(
+        plan, {**payload, "shared_parameters": {"species_facts": {"ploidy": 4}}}
+    )
+    config = RunConfig.model_validate(build_run_config_payload(polyploid))
+    assert not config.survey_expert_enabled()
+    assert required_llm_output_methods(config) == ()
+    assert (
+        "expert_review"
+        not in stage_seeds_from_run_config(config, shared_parameters=None)[
+            "genome_survey"
+        ]
+    )
+    assert "expert_review will be skipped" in str(
+        build_run_plan_summary(polyploid)["warnings"]
+    )
+    for invalid in ({"expert_review": "true"}, {"size_evidence": [MEASUREMENT]}):
+        with pytest.raises(ValueError):
+            _apply_llm_plan_draft(
+                plan, {**payload, "stage_parameters": {"genome_survey": invalid}}
+            )
 
 
 @pytest.mark.parametrize(

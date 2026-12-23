@@ -132,8 +132,11 @@ def test_strict_schema_tracks_the_visible_catalog(method):
     for k, entry in params["properties"].items():
         value, null = entry["anyOf"]
         assert null == {"type": "null"}
+        assert entry["description"] == visible[k]["description"]
         assert value.get("minimum") == visible[k].get("min")
         assert value.get("maximum") == visible[k].get("max")
+        assert value.get("exclusiveMinimum") == visible[k].get("exclusive_min")
+        assert value.get("exclusiveMaximum") == visible[k].get("exclusive_max")
         assert value.get("enum") == visible[k].get("allowed_values")
 
 
@@ -143,7 +146,15 @@ def test_strict_schema_tracks_the_visible_catalog(method):
         ({"threads": 1}, "not cataloged"),
         ({"invented": None}, "unavailable"),
         ({"hg_size": "1m"}, "not cataloged"),
-        ({"minimizer_window": 501}, "above maximum"),
+        ({"minimizer_window": -999}, "below minimum"),
+        ({"minimizer_window": 256}, "above maximum"),
+        ({"max_overlap_drop_ratio": 1}, "must be <"),
+        ({"max_overlap_drop_ratio": 0}, "must be >"),
+        ({"min_overlap_drop_ratio": 0.3, "max_overlap_drop_ratio": 0.3}, "require"),
+        ({"max_overlap_diff_final": 0.05, "max_overlap_diff_ec": 0.04}, "require"),
+        ({"max_overlap_diff_ec": 0.01}, "below minimum"),
+        ({"assembly_cleaning_rounds": 0}, "below minimum"),
+        ({"correction_rounds": 0}, "below minimum"),
         ({"minimizer_window": True}, "cannot be rendered"),
         ({"purge_level": 5}, "allowed_values"),
         ({"read_length_cutoff": 1000}, "unavailable"),

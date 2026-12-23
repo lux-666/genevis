@@ -4,42 +4,43 @@ guidance:
     parameters: [asm_coverage]
     relevant_metrics: [read_qc.raw_coverage, read_qc.read_n50]
     guidance: >-
-      asm_coverage selects a subset of the longest reads for initial disjointig
-      assembly to reduce memory use; it is not a final assembly coverage target.
-      Consider it only with a supported genome-size estimate and enough effective
-      coverage. Omission keeps the tool default rather than inheriting a prior retry.
+      At high depth, reducing asm_coverage can save memory during initial
+      disjointig assembly but can remove support in unevenly covered regions.
+      A higher target retains more reads and costs more memory. Check the size
+      estimate before converting depth to a base budget. Later stages use all reads.
     caveats:
       - Nominal coverage does not establish uniform coverage or read quality.
-      - Subsampling limited coverage can remove support for genuine sequence.
-      - "Source: https://github.com/fenderglass/Flye/blob/flye/docs/USAGE.md#parameter-descriptions ; historical version equivalence is not established."
+      - Low estimated depth or uncertain genome size weakens the case for downsampling.
+      - "Flye 2.9.6 https://github.com/mikolmogorov/Flye/blob/2.9.6/flye/config/configurator.py#L84-L101"
 
   - guidance_id: flye.overlaps.connectivity.v1
     methods: [assembly.candidate.flye]
     parameters: [min_overlap]
     relevant_metrics: [read_qc.read_n50, read_qc.raw_coverage, genome_survey.repeat_fraction]
     guidance: >-
-      Flye normally chooses minimum overlap from the read-length distribution.
-      Raising it can simplify repeat-graph connectivity but can also introduce
-      assembly gaps. Diagnose read length, effective coverage and fragmentation
-      before overriding the default; a global repeat fraction does not locate repeats.
+      Raising min_overlap can simplify the repeat graph but may create gaps.
+      Lowering it admits shorter overlaps and can increase ambiguous connections.
+      Consider an override only when read lengths and depth support it. Check
+      whether asm_coverage already limits support for the initial assembly.
     caveats:
       - The selected nano-raw, nano-hq, pacbio-raw or pacbio-hifi mode is frozen input identity, not an adjustable recommendation.
-      - Short or low-quality reads may not support the proposed overlap length.
-      - "Source: https://github.com/fenderglass/Flye/blob/flye/docs/USAGE.md#parameter-descriptions ; historical version equivalence is not established."
+      - N50 alone cannot reconstruct the N90 used for automatic selection.
+      - "Flye 2.9.6 https://github.com/mikolmogorov/Flye/blob/2.9.6/docs/USAGE.md#minimum-overlap-length"
 
   - guidance_id: nextdenovo.reads.cutoff.v1
     methods: [assembly.candidate.nextdenovo]
     parameters: [read_cutoff]
     relevant_metrics: [read_qc.read_n50, read_qc.raw_coverage]
     guidance: >-
-      read_cutoff excludes shorter reads before NextDenovo assembly. Increasing
-      it changes retained coverage as well as read length; justify a cutoff using
-      the observed length distribution and remaining support. The adapter fixes
+      Raising read_cutoff removes short reads and may reduce correction support.
+      Lowering it retains more reads and increases overlap work. Estimate retained
+      bases from a length distribution before changing it. The adapter fixes
       task=all and input_type=raw. In NextDenovo v2.5.2 this executes correction
       for ONT, CLR and HiFi, including HiFi self-correction; read_type=hifi does
       not skip the correction workflow.
     caveats:
       - Read N50 alone cannot quantify coverage remaining after a cutoff.
+      - A cutoff at or below the shortest bound input read removes no reads.
       - The executor freezes read_type and input FOFN; recommendations cannot change either.
       - Corrected input is not supported by this adapter; behavior in other allowed tool versions requires verification.
       - "Source: https://github.com/Nextomics/NextDenovo/blob/v2.5.2/nextDenovo ; https://github.com/Nextomics/NextDenovo/blob/v2.5.2/doc/OPTION.rst ; version equivalence is not established."
@@ -49,9 +50,9 @@ guidance:
     parameters: [bloom_filter_bits, kmer_length, minimizer_window, correction_rounds]
     relevant_metrics: [read_qc.total_bases, read_qc.read_n50, genome_survey.genome_size]
     guidance: >-
-      For small HiFi inputs compare Bloom allocation with retaining singleton
-      k-mers. Distinguish memory savings from assembly quality. Check read
-      quality and repeat evidence before changing seed density or correction.
+      Check read quality before adding correction rounds. For small HiFi inputs
+      compare Bloom allocation with retaining singleton k-mers. Memory savings
+      alone do not imply better assembly.
     caveats:
       - Size alone does not establish the memory budget or number of distinct k-mers.
       - "Source: https://hifiasm.readthedocs.io/en/latest/parameter-reference.html"
@@ -78,10 +79,12 @@ guidance:
       - read_qc.raw_coverage
       - read_qc.read_n50
     guidance: >-
-      At low depth, weigh useful overlap retention against false connections
-      when changing seed filtering or graph cleaning.
+      Cleaning raises the relative overlap cutoff from -y to -x over -a rounds.
+      Higher cutoffs prune more short alternatives but can fragment low-depth regions.
+      Lower cutoffs may retain ambiguous edges. Check 0 <= -y < -x < 1 including defaults.
     caveats:
-      - Derived depth shares the uncertainty of the size used as its denominator.
+      - Depth depends on size. Check final divergence <= correction divergence.
+      - "hifiasm 0.25.0-r726: CommandLines.cpp, gfa_ut.cpp. https://hifiasm.readthedocs.io/en/latest/parameter-reference.html"
 
   - guidance_id: hifiasm.purging.heterozygosity.v1
     methods: [assembly.candidate.hifiasm, assembly.candidate.hifiasm_ont]
@@ -93,10 +96,11 @@ guidance:
       - genome_survey.heterozygosity
       - genome_survey.repeat_fraction
     guidance: >-
-      Weigh duplicate haplotig removal against loss of true divergence.
-      Check ploidy, phasing and the intended output before adjusting purging.
+      Check ploidy, phasing and target output. Stronger purging can reduce
+      duplicate haplotigs but discard real divergence. Check purge_level before
+      changing similarity or depth cutoffs.
     caveats:
-      - A broad heterozygosity interval does not establish low heterozygosity.
+      - A broad interval cannot establish low heterozygosity.
 
   - guidance_id: hifiasm.repeats.graph_handling.v1
     methods: [assembly.candidate.hifiasm, assembly.candidate.hifiasm_ont]
@@ -105,15 +109,21 @@ guidance:
       - high_freq_kmer_drop
       - max_overlaps_per_read
       - assembly_cleaning_rounds
+      - minimizer_window
+      - fast_mode
+      - dp_error_rate
     relevant_metrics:
       - genome_survey.repeat_fraction
       - read_qc.raw_coverage
       - read_qc.read_n50
     guidance: >-
-      In repeats, retaining more frequent seeds or overlaps can increase
-      resolution, ambiguity and runtime. Consider cleaning together with retention.
+      Larger windows generally sample fewer seeds and can miss weak overlaps.
+      Smaller windows increase work and repetitive hits. Check depth and read quality.
+      Only tune dp_error_rate with fast_mode. Benchmark indexing cost and connectivity
+      before assuming faster or better assembly.
     caveats:
-      - Global repeat fraction cannot reveal repeat lengths.
+      - Repeat fraction does not measure repeat length.
+      - "0.25.0-r726: sketch.cpp (ha_sketch, refine_sketch), htab.cpp (ha_pt_gen_dp)."
 
   - guidance_id: hifiasm.retry.over_purging.v1
     methods: [assembly.candidate.hifiasm, assembly.candidate.hifiasm_ont]

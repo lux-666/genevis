@@ -3,6 +3,10 @@ method_id: assembly.candidate.hifiasm_ont
 tool: hifiasm
 description: "ONT simplex assembly mode using hifiasm >=0.21.0; --ont is fixed by the route."
 
+l2_comparisons:
+  - {left: min_overlap_drop_ratio, op: "<", right: max_overlap_drop_ratio}
+  - {left: max_overlap_diff_final, op: "<=", right: max_overlap_diff_ec}
+
 parameters:
   output_prefix:
     value_type: path
@@ -209,7 +213,7 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Auto-inferred homozygous depth. Total bases / size does not measure it."
+    description: "Override the inferred homozygous read depth. Total bases / size does not measure it."
 
   n_hap:
     value_type: int
@@ -242,7 +246,7 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "K-mer length; hifiasm requires <64."
+    description: "Seed length in bases. Longer exact matches trade error tolerance for specificity."
 
   minimizer_window:
     version_evidence:
@@ -253,11 +257,11 @@ parameters:
       flag: "-w"
       order: 201
     min: 1
-    max: 500
+    max: 255
     layers:
       l2:
         adjustable: true
-    description: "Minimizer window size."
+    description: "Select a minimizer per window of this many consecutive k-mers."
 
   bloom_filter_bits:
     version_evidence:
@@ -272,7 +276,7 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Bloom filter bits. Zero disables the initial filter."
+    description: "Bloom filter size exponent (2^f bits). Zero disables singleton filtering."
 
   high_freq_kmer_drop:
     version_evidence:
@@ -312,7 +316,7 @@ parameters:
       kind: cli_option
       flag: "-r"
       order: 205
-    min: 0
+    min: 1
     max: 20
     layers:
       l2:
@@ -360,7 +364,7 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Ignore k-mer spectrum counts below this value."
+    description: "Minimum histogram count used for k-mer peak detection."
 
   max_overlap_diff_ec:
     version_evidence:
@@ -370,7 +374,7 @@ parameters:
       kind: cli_option
       flag: "--max-od-ec"
       order: 209
-    min: 0
+    min: 0.02
     max: 1
     layers:
       l2:
@@ -390,7 +394,7 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Maximum overlap difference during final overlap filtering."
+    description: "Final overlap divergence limit. Must not exceed the correction limit."
 
   exact_list:
     value_type: path
@@ -401,7 +405,7 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Exact/exception list used by hifiasm internals."
+    description: "Read extraction from cached overlaps can exit before assembly."
 
   exact_iterations:
     value_type: int
@@ -414,7 +418,7 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Iteration count for exact/exception handling."
+    description: "Expansion rounds for read extraction with --ex-list."
 
   skip_triobin:
     value_type: boolean
@@ -425,9 +429,11 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Skip trio binning behavior."
+    description: "Requests skipping trio binning. Effect unverified in 0.25.0-r726."
 
   fast_mode:
+    version_evidence:
+      "0.25.0-r726": {<<: *hifiasm_build, default: false}
     value_type: boolean
     application:
       kind: cli_switch
@@ -436,9 +442,11 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Fast assembly mode."
+    description: "Refine minimizer selection before indexing overlap seeds."
 
   dp_error_rate:
+    version_evidence:
+      "0.25.0-r726": {<<: *hifiasm_build, default: 0.0025}
     value_type: float
     application:
       kind: cli_option
@@ -449,9 +457,11 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Dynamic-programming error-rate parameter."
+    description: "Scale the target seed count by segment length during --fast refinement."
 
   unskew:
+    version_evidence:
+      "0.25.0-r726": {<<: *hifiasm_build, default: false}
     value_type: boolean
     application:
       kind: cli_switch
@@ -460,9 +470,15 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Enable unskew behavior."
+    description: "Pool Hi-C link weights instead of scoring contact classes separately."
+    notes: "Hi-C only. Check phasing evidence before changing weights (hic.cpp, weight_kv_u_trans)."
 
   kpt_rate:
+    version_evidence:
+      "0.25.0-r726":
+        behavior: implementation_uncertain
+        source: "https://github.com/chhylp123/hifiasm/blob/0.25.0/Overlaps.cpp#L39627-L39639"
+        default: -1
     value_type: float
     application:
       kind: cli_option
@@ -473,14 +489,15 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Keep-rate parameter."
+    description: "Flagged-read fraction for the legacy trio .kdp filter."
+    notes: "Effect unconfirmed in 0.25.0-r726. Keep null. The call to output_trio_graph is commented out in Overlaps.cpp."
 
   low_heterozygosity_mode:
     notes: "Build 0.25.0-r726 accepts this flag. Its effect is unconfirmed."
     version_evidence:
       "0.25.0-r726":
         behavior: implementation_uncertain
-        source: "ONT benchmark source inspection, flag accepted but use unconfirmed"
+        source: "https://github.com/chhylp123/hifiasm/blob/0.25.0/gfa_ut.cpp#L15346"
     value_type: boolean
     application:
       kind: cli_switch
@@ -489,9 +506,11 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Enable mode for very low heterozygosity genomes."
+    description: "Request low-heterozygosity handling."
 
   integer_correct:
+    version_evidence:
+      "0.25.0-r726": {<<: *hifiasm_build, default: 0}
     value_type: int
     application:
       kind: cli_option
@@ -502,7 +521,8 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Integer correction mode parameter."
+    description: "Extra rounds of correction on ultra-long read paths."
+    notes: "Zero skips this pass. Check UL support before adding work (gfa_ut.cpp, ul_re_correct)."
 
   assembly_cleaning_rounds:
     version_evidence:
@@ -512,12 +532,12 @@ parameters:
       kind: cli_option
       flag: "-a"
       order: 220
-    min: 0
+    min: 1
     max: 50
     layers:
       l2:
         adjustable: true
-    description: "Rounds of assembly graph cleaning."
+    description: "Graph cleaning rounds over the -y to -x pruning schedule."
 
   contig_bubble_pop_distance:
     value_type: int
@@ -564,12 +584,12 @@ parameters:
       kind: cli_option
       flag: "-x"
       order: 224
-    min: 0
-    max: 1
+    exclusive_min: 0
+    exclusive_max: 1
     layers:
       l2:
         adjustable: true
-    description: "Max overlap drop ratio."
+    description: "Upper cutoff for pruning shorter overlaps relative to the best overlap."
 
   min_overlap_drop_ratio:
     version_evidence:
@@ -580,11 +600,11 @@ parameters:
       flag: "-y"
       order: 225
     min: 0
-    max: 1
+    exclusive_max: 1
     layers:
       l2:
         adjustable: true
-    description: "Min overlap drop ratio."
+    description: "Initial relative overlap cutoff. Must be below max_overlap_drop_ratio."
 
   post_join:
     value_type: int
@@ -596,7 +616,7 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Post-join step switch."
+    description: "Try joining contigs after graph cleaning (1 on, 0 off). Check joins if N50 rises."
 
   primary_coverage_range:
     value_type: string
@@ -607,7 +627,7 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Min,max coverage cutoff for primary contigs."
+    description: "Coverage interval for primary contig selection (min,max)."
 
   low_quality_bed_threshold:
     value_type: int
@@ -708,7 +728,7 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Remove unitigs with unexpected haplotype-specific reads."
+    description: "Threshold of unexpected haplotype-specific reads for removing a unitig."
 
   trio_dual:
     value_type: boolean
@@ -749,7 +769,7 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Similarity threshold for duplicate haplotig purging."
+    description: "Minimum similarity for haplotig purging. Lower admits more divergent matches."
 
   duplicate_overlap_min_reads:
     value_type: int
@@ -786,7 +806,7 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Similarity threshold for homology detection in base-level."
+    description: "Base similarity cutoff when identifying homologous sequence."
 
   hic_weight_rounds:
     value_type: int
@@ -811,7 +831,7 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Rounds of Hi-C perturbation."
+    description: "Number of partition perturbations in Hi-C phasing."
 
   hic_flip_fraction:
     value_type: float
@@ -824,7 +844,7 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Fraction to flip for perturbation."
+    description: "Fraction of assignments flipped per Hi-C partition perturbation."
 
   hic_misjoin_length:
     value_type: int
@@ -875,7 +895,7 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Ultra-long assembly round count."
+    description: "Cleaning rounds for the ultra-long read graph."
 
   ul_cut:
     value_type: int
@@ -890,6 +910,8 @@ parameters:
     description: "Filter out ultra-long reads shorter than INT."
 
   path_max_drop_ratio:
+    version_evidence:
+      "0.25.0-r726": {<<: *hifiasm_build, default: 0.6}
     value_type: float
     application:
       kind: cli_option
@@ -900,9 +922,12 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Maximum path drop ratio."
+    description: "Upper pruning ratio for paths supported by ultra-long reads."
+    notes: "More aggressive pruning can introduce misassemblies."
 
   path_min_drop_ratio:
+    version_evidence:
+      "0.25.0-r726": {<<: *hifiasm_build, default: 0.2}
     value_type: float
     application:
       kind: cli_option
@@ -913,7 +938,7 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Minimum path drop ratio."
+    description: "Initial pruning ratio for paths supported by ultra-long reads."
 
   dual_scaffold:
     value_type: boolean
@@ -924,7 +949,7 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Output self-scaffolding."
+    description: "Emit scaffolds built by the assembler."
 
   scaffold_gap:
     value_type: int
@@ -936,9 +961,11 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Maximum gap size for scaffolding."
+    description: "Largest gap allowed when scaffolding, in bp."
 
   somatic_coverage:
+    version_evidence:
+      "0.25.0-r726": {<<: *hifiasm_build, default: -1}
     value_type: int
     application:
       kind: cli_option
@@ -948,7 +975,8 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Somatic coverage parameter."
+    description: "Override the depth threshold for flattening graph bubbles."
+    notes: "Null keeps automatic depth from homozygous coverage and ploidy (-1 internally). Higher admits more bubbles for flattening. Require graph evidence (Overlaps.cpp, flat_soma_v)."
 
   telomere_motif:
     value_type: string
@@ -971,7 +999,7 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Non-telomeric penalty."
+    description: "Score penalty for non-telomeric sequence in a telomere search."
 
   telomere_drop:
     value_type: int
@@ -983,7 +1011,7 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Telomere max drop."
+    description: "Allowed score drop from the best telomeric match."
 
   telomere_min_score:
     value_type: int
@@ -995,7 +1023,7 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Minimum score for telomere reads."
+    description: "Minimum score for classifying a read as telomeric."
 
   chimeric_support:
     value_type: int
@@ -1007,7 +1035,7 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Chimeric read detection support threshold."
+    description: "Flag possible chimeras with at most this many supporting reads."
 
   chimeric_flank:
     value_type: int
@@ -1019,7 +1047,7 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Chimeric read detection flanking length."
+    description: "Flank length in bp examined for chimeric reads."
 
   read_length_cutoff:
     notes: "Compare against the minimum length of the actual ONT input set."

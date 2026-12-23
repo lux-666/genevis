@@ -19,7 +19,7 @@ from app.schemas.artifacts import (
     ParameterAttemptTask,
 )
 from app.schemas.shared_parameters import DnaMotif
-from app.schemas.survey import SurveyAssessment
+from app.schemas.survey import LongReadProfile, SurveyAssessment
 
 # ---------------------------------------------------------------------------
 # Quantity facts
@@ -332,6 +332,9 @@ class AssemblyRecommendationContext(BaseModel):
     material_inputs: AssemblyMaterialContext = Field(
         default_factory=AssemblyMaterialContext
     )
+    long_read_profiles: (
+        dict[Literal["primary", "ultralong"], LongReadProfile] | None
+    ) = None
     retry: RecommendationRetryContext | None = None
 
 

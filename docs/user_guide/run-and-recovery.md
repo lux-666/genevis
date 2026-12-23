@@ -47,7 +47,7 @@ fastp 参数即可按每个 lane 的 R1/R2 执行，不要求 long reads。Hi-C 
 
 ### 2. 对关键阶段运行小型真实工具冒烟
 
-使用有界且符合工具要求的输入，实际调用适用的 SeqKit、Jellyfish/GenomeScope2、Flye 或所选兼容组装器、purge_dups、QUAST、BUSCO、AutoHiC、TGS-GapCloser、Racon/minimap2。检查冻结命令/输入身份、退出状态、必需原生产物、收集、索引、Ledger 结果、失败/恢复。版本/help 探测不够。记录版本、数据来源/校验和、资源限制；不要求冒烟数据产生优秀生物学组装。
+使用有界且符合工具要求的输入，实际调用适用的 SeqKit、Jellyfish/GenomeScope、Flye 或所选兼容组装器、purge_dups、QUAST、BUSCO、AutoHiC、TGS-GapCloser、Racon/minimap2。检查冻结命令/输入身份、退出状态、必需原生产物、收集、索引、Ledger 结果、失败/恢复。版本/help 探测不够。记录版本、数据来源/校验和、资源限制；不要求冒烟数据产生优秀生物学组装。
 
 已有真实入口包括显式选择 SeqKit、[可选 TGS-GapCloser 冒烟](#hifi-gap-closing-from-an-existing-assembly)、可选 Racon/minimap2 合成 HiFi 切片；ONT 路线沿用同一直接 CLI 和 route 字段：
 

@@ -74,7 +74,7 @@ def _read_qc_workflow_steps(
                 "allow_local_execution": False,
                 "selected_method_names": [
                     "genome_survey.kmer_count.jellyfish",
-                    "genome_survey.model.genomescope2",
+                    "genome_survey.model.genomescope",
                 ],
             }
         )

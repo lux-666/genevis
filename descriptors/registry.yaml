@@ -3,7 +3,7 @@ packages:
   3ddna: 3ddna.yaml
   autohic: autohic.yaml
   flye: flye.yaml
-  genomescope2: genomescope2.yaml
+  genomescope: genomescope.yaml
   hifiasm: hifiasm.yaml
   jellyfish: jellyfish.yaml
   minimap2: minimap2.yaml
@@ -30,7 +30,7 @@ methods:
   assembly_review.eval.quast: assembly_review/quast_eval.yaml
   assembly_review.eval.busco: assembly_review/busco_eval.yaml
   genome_survey.kmer_count.jellyfish: genome_survey/jellyfish_kmer_count.yaml
-  genome_survey.model.genomescope2: genome_survey/genomescope2_model.yaml
+  genome_survey.model.genomescope: genome_survey/genomescope_model.yaml
   hic_scaffolding.candidate.autohic: hic_scaffolding/autohic_candidate.yaml
   t2t.alignment.minimap2: t2t/minimap2_telomere_alignment.yaml
   gapcloser.tgs_gapcloser: gapcloser/tgs_gapcloser.yaml
@@ -50,7 +50,7 @@ by_stage:
     - read_qc.hic_reads.fastp
   genome_survey:
     - genome_survey.kmer_count.jellyfish
-    - genome_survey.model.genomescope2
+    - genome_survey.model.genomescope
   assembly:
     - assembly.candidate.flye
     - assembly.candidate.hifiasm

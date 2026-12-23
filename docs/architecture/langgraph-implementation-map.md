@@ -26,7 +26,7 @@
 |---|---|---|---|
 | Inventory：输入登记 | 自有登记与校验逻辑 | reads、配对 Hi-C、参考及已有 FASTA 登记；输入冻结；从已有组装启动 | 暂无新增阶段设计；当前只维护一个主组装资源 |
 | Read QC：质控 | SeqKit、fastp | 长读段统计和获批长度过滤；短 DNA/Hi-C 配对质控及报告；Hi-C junction 保留 | 暂无新增阶段设计 |
-| Genome Survey：基因组调查 | Jellyfish、GenomeScope2 | k-mer 统计、模型拟合及基因组大小等估计；优先使用短 DNA 读段 | 暂无新增阶段设计；不提供自动染色体计数 |
+| Genome Survey：基因组调查 | Jellyfish、GenomeScope | k-mer 统计、模型拟合及基因组大小等估计；优先使用短 DNA 读段 | 暂无新增阶段设计；不提供自动染色体计数 |
 | Assembly：组装 | hifiasm、Flye、NextDenovo | hifiasm/HiFi、hifiasm/ONT、Flye、NextDenovo 四条方法；方法与参数推荐/审批；执行失败重试；FASTA/GFA 交付；支持的联合材料与分相输入 | [两组端到端对照](reference/conformance.md#assembly-parameter-evaluation)、[内部质量迭代与审批（暂缓）](topics/review-and-resume.md#assembly-quality-retry)；外部参数与工具版本知识解释覆盖仍需补全；当前下游主资源使用一个单倍型，双单倍型并行下游尚未接入 |
 | Assembly Dedup：去冗余 | purge_dups、minimap2；QUAST 比较 | 深度/自比对策略；参数顾问循环；多候选比较；采纳或保留输入 | 暂无新增算法设计；推荐知识覆盖按方法继续补全 |
 | Assembly Review：组装评估 | QUAST、BUSCO | 可重复放置的评估阶段；候选比较与质量诊断；最终源稿/校正稿评估；按评审策略采纳 | 待支持复用匹配的 Assembly 内部 QUAST 报告；独立共识 QV 方法未接入；不提供自动染色体结构认证 |
@@ -99,7 +99,7 @@ v1.0 以现有已接入工具、单主组装资源、冻结阶段顺序和 Hi-C 
 | Read QC 闭合证据包 | SeqKit 直接从读段流发布一份全读段集汇总。汇总包含长度和质量指标，引用真实输入。摘要引用汇总，注册表冻结来源。零保留过滤保留证据但失败，不替换 `long_reads`。 | `app/stages/read_qc/method_application/support.py`、`seqkit_stats.py`、`seqkit_length_filter.py`、`app/stages/read_qc/nodes.py`；`tests/test_read_qc.py`、`tests/test_frozen_inputs.py` | [阶段](reference/stage-contracts.md)、[资源](reference/resource-handoff.md) |
 | 阶段资源解析 | 适配器经 `resource_resolution.py` 查询规范 `ResourceSpec`，无独立规划预检 API 或重复需求表。确认运行前只读检查固定闭包；延迟 Assembly 从冻结快照解析选择，并在构建尝试前阶段预检。 | `app/execution/run_readiness.py`、`app/execution/env_resolver.py`、`app/stages/resource_specs.py`、`app/stages/resource_resolution.py`；`tests/test_run_readiness.py`、`tests/test_project_scaffold.py`、阶段测试 | [资源](reference/resource-handoff.md)、[Bootstrap](topics/bootstrap.md) |
 | Genome Survey 逻辑输入 | 仅暴露 `short_reads`、`long_reads`，优先短读段族；clean/raw 优先级归资源规格。只有明确基因组大小支持文档 skip 路线时可无读段。 | `app/stages/genome_survey/nodes.py`、`state.py`、`app/stages/resource_specs.py`；`tests/test_genome_survey.py`、`tests/test_genome_size.py` | [阶段](reference/stage-contracts.md) |
-| 可执行产物依赖 | Jellyfish/GenomeScope2 以已索引 `ArtifactRefJson` 交接 k-mer 产物，消费者无路径字符串升级分支。 | `app/stages/genome_survey/method_application/jellyfish.py`、`genomescope2.py`；`tests/test_genome_survey.py` | [数据](reference/data-contract.md) |
+| 可执行产物依赖 | Jellyfish/GenomeScope 以已索引 `ArtifactRefJson` 交接 k-mer 产物，消费者无路径字符串升级分支。 | `app/stages/genome_survey/method_application/jellyfish.py`、`genomescope.py`；`tests/test_genome_survey.py` | [数据](reference/data-contract.md) |
 | 描述符加载 | 注册表、包、方法、规划器、IO、条件需求、资源提示 YAML 全部拒绝未声明键；注册表是唯一方法清单，加载类型化记录。 | `app/schemas/descriptors.py`；`tests/test_configuration.py` | [描述符](reference/descriptors.md) |
 | 外部案例消费 | Assembly 在配置 `case_source` 时读取紧凑案例。跨方法证据进入方法选择和参数建议。一次性 v5 转换在开发脚本中维护。 | `app/knowledge/assembly_cases.py`、`assembly_retrieval.py`、`assembly_runtime.py`、`scripts/assembly_case_projection.py`；`tests/test_assembly_case_consumption.py`；[软件覆盖缺口](reference/conformance.md#assembly-software-explanation-coverage) | [案例](reference/casepack.md) |
 | 注册执行类别 | `local` 方法绑定导入的生命周期/图对象；`planner_only` 的真实路线证明无进程。 | `tests/test_registry_executable_invariant.py`、`descriptors/registry.yaml` | [描述符](reference/descriptors.md) |
@@ -124,7 +124,8 @@ v1.0 以现有已接入工具、单主组装资源、冻结阶段顺序和 Hi-C 
 | Read QC `seqkit_stats` | `wired` | `executable` | `tested` | `none` | 直接从输入流计算整组长度统计、N50 和质量指标，并记录输入来源。`app/stages/read_qc/method_application/support.py`、`seqkit_stats.py`；`tests/test_read_qc.py` |
 | Read QC `seqkit_length_filter` 及有意 skip | `wired` | `executable` 与 `implemented-no-process` skip | `tested` | `none` | 过滤发布 read-set manifest 与直接过滤后汇总；零保留无下游交接；规划 skip 为无进程 raw 透传。`app/stages/read_qc/method_application/seqkit_length_filter.py`、`app/stages/read_qc/nodes.py`；`tests/test_read_qc.py` |
 | Genome Survey 输入解析、`select_survey_mode` | `wired` | `implemented-no-process` | `tested` | `none` | 阶段拥有 short/long 解析与明确大小 skip；`app/stages/genome_survey/nodes.py`、`app/stages/resource_specs.py`；`tests/test_genome_survey.py`、`tests/test_genome_size.py` |
-| Genome Survey `jellyfish -> genomescope2` | `wired` | `executable` | `tested` | `none` | 已索引 k-mer `ArtifactRefJson` 交接，无字符串兼容；`app/stages/genome_survey/method_application/`；`tests/test_genome_survey.py` |
+| Genome Survey `jellyfish -> genomescope` | `wired` | `executable` | `tested` | `none` | 已索引 k-mer `ArtifactRefJson` 交接，无字符串兼容；`app/stages/genome_survey/method_application/`；`tests/test_genome_survey.py` |
+| Genome Survey `next_long_read_profile` | `wired` | `implemented-no-process` | `tested` | `none` | 后续 Assembly 启用参数顾问时复用或按需调度已有方法图。按读段成员绑定主读段和超长 ONT 的拟合证据。见 `app/stages/genome_survey/profiles.py`、`app/stages/assembly/parameters/context.py` 和 `tests/test_assembly_long_read_profiles.py`。 |
 | Genome Survey `write_full_survey_result`、明确先验 skip、`commit`、`fail` | `wired` | `implemented-no-process` | `tested` | `none` | provided-only 持久化完成结果；选定方法的类型化持久处置独立于 occurrence 终态。`app/stages/genome_survey/builder.py`、`nodes.py`；`tests/test_genome_survey.py`、`tests/test_genome_size.py` |
 
 <a id="assembly-production-review-and-chromosome-finishing"></a>
@@ -169,7 +170,7 @@ v1.0 以现有已接入工具、单主组装资源、冻结阶段顺序和 Hi-C 
 | `read_qc.short_reads.fastp` | 已注册 | `executable` | 已实现 | `tests/test_read_qc.py` | 按 lane 清洗 paired short-DNA reads，并发布 JSON/HTML 报告 |
 | `read_qc.hic_reads.fastp` | 已注册 | `executable` | 已实现 | `tests/test_read_qc.py` | 按 lane 清洗 paired Hi-C reads，并发布 JSON/HTML 报告 |
 | `genome_survey.kmer_count.jellyfish` | 已注册 | `executable` | 已实现 | `tests/test_genome_survey.py` | 类型化 k-mer 产物发布 |
-| `genome_survey.model.genomescope2` | 已注册 | `executable` | 已实现 | `tests/test_genome_survey.py` | 类型化 k-mer 依赖 |
+| `genome_survey.model.genomescope` | 已注册 | `executable` | 已实现 | `tests/test_genome_survey.py` | 类型化 k-mer 依赖 |
 | `assembly.candidate.flye` | 已注册且有目录 | `executable` | 已实现 | `tests/test_assembly.py`、`tests/test_configuration.py`、`tests/test_assembly_case_consumption.py` | 使用共享实时案例消费者；真实检索覆盖与推荐收益尚需测量 |
 | `assembly.candidate.hifiasm` | 已注册且有目录 | `executable` | 已实现 | `tests/test_assembly.py`、`tests/test_method_guidance.py` | 目录和机制指导已提供；案例数量不代表已测推荐收益 |
 | `assembly.candidate.hifiasm_ont` | 已注册且有目录 | `executable` | 已实现 | `tests/test_assembly.py`、`tests/test_assembly_case_consumption.py` | 共享消费者；需区分输入模式与状态，不能将 HiFi 案例默认视为 ONT 匹配 |

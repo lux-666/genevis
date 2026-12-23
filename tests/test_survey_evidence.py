@@ -98,9 +98,9 @@ def survey_state(
         f"Heterozygous (ab)  {het}\nModel Fit  {fit}\n"
     )
     state["stage_outputs"]["genome_survey"].update(
-        status="genomescope2_collected",
+        status="genomescope_collected",
         expert_review=expert,
-        genomescope2_summary_ref=str(path),
+        genomescope_summary_ref=str(path),
         survey_parameters={"kmer_size": 21, "ploidy": 2},
     )
     state.update(write_full_survey_result(state))

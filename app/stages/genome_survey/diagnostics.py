@@ -6,6 +6,11 @@ import math
 from pathlib import Path
 
 
+def mean_read_length(bases: int, reads: int) -> int:
+    """Round the observed mean to the integer supplied to GenomeScope 1."""
+    return (bases + reads // 2) // reads
+
+
 def model_parameters(path: Path) -> tuple[dict[str, dict[str, float]], list[str]]:
     """Read estimate and standard error from the R parameter table only."""
     parameters: dict[str, dict[str, float]] = {}
@@ -19,10 +24,11 @@ def model_parameters(path: Path) -> tuple[dict[str, dict[str, float]], list[str]
         if (
             not in_table
             or not columns
-            or columns[0] not in {"r1", "length", "kmercov", "kcov", "err", "bias", "d"}
+            or columns[0]
+            not in {"r", "r1", "length", "kmercov", "kcov", "err", "bias", "d"}
         ):
             continue
-        name = columns[0]
+        name = "r1" if columns[0] == "r" else columns[0]
         try:
             value, se = float(columns[1]), float(columns[2])
             if not math.isfinite(value) or not math.isfinite(se) or se < 0:
@@ -34,7 +40,7 @@ def model_parameters(path: Path) -> tuple[dict[str, dict[str, float]], list[str]
         # r1 may legitimately sit at zero. Flag error spanning its entire
         # fraction scale, not every positive error near that boundary.
         if (name == "r1" and se >= 1) or (
-            name in {"length", "kmercov"} and (value <= 0 or se > value)
+            name in {"length", "kmercov", "kcov"} and (value <= 0 or se > value)
         ):
             warnings.append(f"model_{name}_unstable")
     if not parameters:
@@ -42,12 +48,11 @@ def model_parameters(path: Path) -> tuple[dict[str, dict[str, float]], list[str]
     return parameters, warnings
 
 
-def histogram_peaks(path: Path) -> list[dict[str, int]]:
-    """Describe interior modes, without assigning error, copy number or zygosity.
+def fitted_coverage(params: dict[str, dict[str, float]]) -> float | None:
+    return (params.get("kmercov") or params.get("kcov") or {}).get("estimate")
 
-    The terminal Jellyfish bin may be an overflow bucket. Its contribution to
-    the binned mass is approximate. The ratio is a diagnostic hypothesis only.
-    """
+
+def histogram_bins(path: Path) -> dict[int, int]:
     bins: dict[int, int] = {}
     with path.open(encoding="utf-8", errors="replace") as stream:
         for line in stream:
@@ -56,11 +61,21 @@ def histogram_peaks(path: Path) -> list[dict[str, int]]:
             try:
                 depth, count = map(int, line.split())
             except ValueError:
-                return []
+                return {}
             if depth < 0 or count < 0 or depth in bins:
-                return []
+                return {}
             if depth:
                 bins[depth] = count
+    return bins
+
+
+def histogram_peaks(hist: Path | dict[int, int]) -> list[dict[str, int]]:
+    """Describe interior modes, without assigning error, copy number or zygosity.
+
+    The terminal Jellyfish bin may be an overflow bucket. Its contribution to
+    the binned mass is approximate. The ratio is a diagnostic hypothesis only.
+    """
+    bins = histogram_bins(hist) if isinstance(hist, Path) else hist
     if len(bins) < 3:
         return []
     mass = sum(depth * count for depth, count in bins.items())
@@ -90,3 +105,98 @@ def histogram_peaks(path: Path) -> list[dict[str, int]]:
         if len(peaks) == 6:
             break
     return peaks
+
+
+def diploid_peak_pair(
+    bins: dict[int, int], peaks: list[dict[str, int]]
+) -> tuple[int, int] | None:
+    """Screen for a distinct, supported mode near half the dominant depth."""
+    modes = [p for p in peaks if p["multiplicity"] >= 10]
+    if len(modes) < 2:
+        return None
+    main = modes[0]["multiplicity"]
+    for mode in modes[1:]:
+        low = mode["multiplicity"]
+        if abs(2 * low - main) > 0.1 * main or bins[low] < 0.05 * bins[main]:
+            continue
+        # Reject isolated spikes and shallow ripples on a broad peak.
+        if any(
+            min(bins.get(x - 1, 0), bins.get(x + 1, 0)) < 0.25 * bins[x]
+            for x in (low, main)
+        ):
+            continue
+        if min(bins.get(i, 0) for i in range(low + 1, main)) <= 0.9 * bins[low]:
+            return low, main
+    return None
+
+
+def count_audit(
+    hist: Path,
+    stats: Path | None,
+    *,
+    depth: float | None,
+    read_counts: tuple[int, int] | None,
+    k: int,
+    error_rate: float | None,
+    ploidy: int,
+) -> tuple[dict[str, int | float], list[str], list[dict[str, int]]]:
+    """Compare multiplicities, never distinct counts or bases divided by kcov."""
+    bins = histogram_bins(hist)
+    peaks = histogram_peaks(bins)
+    mass = sum(x * n for x, n in bins.items())
+    audit: dict[str, int | float] = {"histogram_total": mass}
+    if read_counts:
+        bases, reads = read_counts
+        audit.update(input_bases=bases, input_reads=reads)
+        if reads > 0:
+            audit["mean_read_length_bp"] = mean_read_length(bases, reads)
+        # Approximate for trimmed reads, short reads and windows containing Ns.
+        windows = bases - reads * (k - 1)
+        if windows > 0:
+            audit["expected_windows_approx"] = windows
+    warnings = []
+    if not mass:
+        warnings.append("invalid_kmer_histogram")
+    if depth and depth > 0:
+        audit["model_full_depth"] = depth
+        audit["histogram_size_ceiling_bp"] = round(mass / depth)
+    if ploidy == 2 and (pair := diploid_peak_pair(bins, peaks)):
+        low, main = pair
+        audit.update(lower_peak=low, dominant_peak=main)
+        if (
+            not depth
+            or abs(depth / 2 - low) > 0.1 * low
+            or abs(depth - main) > 0.1 * main
+        ):
+            warnings.append("ambiguous_genomescope_peaks")
+    if error_rate is not None:
+        audit["model_non_error_kmers"] = round(mass * (1 - error_rate) ** k)
+    if stats is None:
+        return audit, [*warnings, "jellyfish_stats_unavailable"], peaks
+    values = {}
+    for line in stats.read_text(encoding="utf-8").splitlines():
+        name, _, raw = line.partition(":")
+        if raw.strip().isdigit():
+            values[name.strip()] = int(raw)
+    total = values.get("Total", 0)
+    if total <= 0:
+        return audit, [*warnings, "invalid_jellyfish_stats"], peaks
+    if "Max_count" in values:
+        audit["max_count"] = values["Max_count"]
+    gap = total - mass
+    audit.update(jellyfish_total=total, histogram_gap=gap, gap_fraction=gap / total)
+    if gap < 0:
+        warnings.append("histogram_exceeds_database")
+    elif gap:
+        warnings.append(
+            "histogram_mass_loss"
+            if gap / total >= 0.01
+            else "minor_histogram_mass_loss"
+        )
+        if depth and depth > 0:
+            audit["gap_equivalent_bp"] = round(gap / depth)
+    if expected := audit.get("expected_windows_approx"):
+        audit["window_gap"] = expected - total
+        if abs(total - expected) > 0.05 * expected:
+            warnings.append("qc_kmer_count_discrepancy")
+    return audit, warnings, peaks

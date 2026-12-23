@@ -4,9 +4,20 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.schemas.run_config import RunConfig
+from app.schemas.run_config import RecommendationMode, RunConfig
 from app.schemas.shared_parameters import SharedParameters
-from app.schemas.state import StageOutputs, validate_stage_outputs
+from app.schemas.state import StageOutputs, TopLevelState, validate_stage_outputs
+from app.schemas.survey import survey_ploidy
+
+
+def assembly_parameter_policy(state: TopLevelState) -> RecommendationMode:
+    """Shared by Survey evidence planning and the Assembly parameter advisor."""
+    seed = (state.get("stage_seeds") or {}).get("assembly") or {}
+    return (
+        "deterministic_baseline"
+        if seed.get("parameter_advisor") == "deterministic_baseline"
+        else "advisor"
+    )
 
 
 def stage_seeds_from_run_config(
@@ -57,16 +68,7 @@ def stage_seeds_from_run_config(
         survey_parameters = run_config.genome_survey.survey_parameters.model_dump(
             exclude_none=True
         )
-        species_facts = (
-            run_config.shared_parameters.species_facts
-            if run_config.shared_parameters is not None
-            else None
-        )
-        survey_parameters["ploidy"] = (
-            species_facts.ploidy
-            if species_facts is not None and species_facts.ploidy is not None
-            else 2
-        )
+        survey_parameters["ploidy"] = survey_ploidy(run_config.shared_parameters)
         seeds["genome_survey"] = {"survey_parameters": survey_parameters}
         if run_config.survey_expert_enabled():
             seeds["genome_survey"]["expert_review"] = True

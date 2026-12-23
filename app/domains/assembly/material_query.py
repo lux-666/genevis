@@ -41,15 +41,25 @@ def resolved_material_context(assembly: Mapping[str, Any]) -> AssemblyMaterialCo
     )
 
 
+def prior_material_output(
+    state: Mapping[str, Any], stage: str
+) -> Mapping[str, Any] | None:
+    """Bind material evidence only to a completed upstream occurrence."""
+    prior = (state.get("workflow_steps") or [])[: state.get("workflow_step_index", 0)]
+    skipped = state.get("skip_reasons") or {}
+    for step in reversed(prior):
+        if step["stage"] == stage:
+            if step.get("step_id") in skipped:
+                return None
+            return (state.get("stage_outputs") or {}).get(stage)
+    return None
+
+
 def build_material_query(
     state: Mapping[str, Any], assembly: Mapping[str, Any]
 ) -> dict[str, Any]:
-    outputs = state.get("stage_outputs") or {}
-    prior = (state.get("workflow_steps") or [])[: state.get("workflow_step_index", 0)]
-    skipped = state.get("skip_reasons") or {}
-    available = {s["stage"] for s in prior if s.get("step_id") not in skipped}
-    qc = dict(outputs.get("read_qc") or {}) if "read_qc" in available else {}
-    survey = outputs.get("genome_survey") if "genome_survey" in available else None
+    qc = dict(prior_material_output(state, "read_qc") or {})
+    survey = prior_material_output(state, "genome_survey")
     # summary is the published current set; prefer its explicit post-filter form.
     if qc.get("post_filter_summary"):
         qc["summary"] = qc["post_filter_summary"]
@@ -59,7 +69,7 @@ def build_material_query(
     facts = build_canonical_facts(
         shared_parameters=shared,
         read_qc_output=qc or None,
-        genome_survey_result=survey,
+        genome_survey_result=dict(survey) if survey is not None else None,
         asset_flags={
             "has_hifi": bool(assembly.get("hifi_reads_ref")),
             "has_ont": bool(assembly.get("ont_reads_ref")),

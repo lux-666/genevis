@@ -43,7 +43,7 @@ from app.stages.finishing import workflow as finishing_workflow
 from app.stages.gapcloser import builder as gapcloser_builder
 from app.stages.gapcloser import nodes as gapcloser_nodes
 from app.stages.genome_survey import builder as genome_survey_builder
-from app.stages.genome_survey.method_application import genomescope2, jellyfish
+from app.stages.genome_survey.method_application import genomescope, jellyfish
 from app.stages.hic_scaffolding import builder as hic_scaffolding_builder
 from app.stages.hic_scaffolding.method_application import autohic
 from app.stages.read_qc import builder as read_qc_builder
@@ -150,11 +150,11 @@ LOCAL_BINDINGS = (
         "jellyfish",
     ),
     LocalBinding(
-        genomescope2,
-        genomescope2.LIFECYCLE,
-        genomescope2.build_genomescope2_graph,
+        genomescope,
+        genomescope.LIFECYCLE,
+        genomescope.build_genomescope_graph,
         genome_survey_builder.build_stage,
-        "genomescope2",
+        "genomescope",
     ),
     LocalBinding(
         autohic,

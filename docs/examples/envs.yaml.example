@@ -163,11 +163,13 @@ methods:
     # conda-forge 的 `jellyfish` 是无关 Python 字符串匹配库。
     required_tools:
       - jellyfish
+      - seqkit
       - gzip
-  genome_survey.model.genomescope2:
+  genome_survey.model.genomescope:
     conda_env: your_tool_env
     required_tools:
-      - genomescope2
+      - Rscript
+      - genomescope.R
   # Assembly 方法身份在阶段入口选择，不从 RunConfig 复制。
   # 为运行可能选择的每个候选保留非空 required_tools/package_tools 契约；
   # bootstrap 检查该声明目录，所选候选执行前再从

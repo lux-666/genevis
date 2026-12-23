@@ -4,8 +4,14 @@ from __future__ import annotations
 
 from typing import Literal, cast
 
-from app.domains.assembly.material_query import resolved_material_context
+from pydantic import TypeAdapter
+
+from app.domains.assembly.material_query import (
+    prior_material_output,
+    resolved_material_context,
+)
 from app.domains.assembly.selection import (
+    PLATFORMS_BY_SHARED_READ_TYPE,
     ROUTE_TO_READ_TYPE,
     AssemblySelection,
     SelectedAssemblyRoute,
@@ -16,6 +22,7 @@ from app.schemas.parameter_recommendation import (
     RecommendationRetryContext,
 )
 from app.schemas.state import TopLevelState
+from app.schemas.survey import BoundLongReadProfile, LongReadProfile, SurveyPlatform
 from app.stages.assembly.state import AssemblyStageCursor, assembly_stage_output
 
 AssemblyContextRoute = SelectedAssemblyRoute
@@ -48,8 +55,48 @@ def build_assembly_recommendation_context(
         read_type=selection.read_type,
         target_level=target_level,
         material_inputs=resolved_material_context(assembly_out),
+        long_read_profiles=_bound_long_read_profiles(state, assembly_out, selection),
         retry=retry_context,
     )
+
+
+_PROFILES = TypeAdapter(dict[SurveyPlatform, BoundLongReadProfile])
+_ReadRole = Literal["primary", "ultralong"]
+
+
+def _bound_long_read_profiles(
+    state: TopLevelState, assembly: AssemblyStageCursor, selection: AssemblySelection
+) -> dict[_ReadRole, LongReadProfile] | None:
+    """Match exact material identities after route selection, without exposing IDs."""
+    survey = prior_material_output(state, "genome_survey")
+    if (
+        not survey
+        or survey.get("status") != "completed"
+        or not survey.get("long_read_profiles")
+    ):
+        return None
+    profiles = _PROFILES.validate_python(survey["long_read_profiles"])
+    ids = assembly.get("assembly_input_member_ids", {})
+    platforms = assembly.get("assembly_input_member_platforms", {})
+    bound: dict[_ReadRole, LongReadProfile] = {}
+    for platform, record in profiles.items():
+        if platform != record["profile"]["platform"]:
+            raise ValueError("Survey long-read profile platform mismatch")
+        role: _ReadRole
+        if platform in PLATFORMS_BY_SHARED_READ_TYPE[selection.read_type]:
+            role = "primary"
+        elif platform == "ont" and assembly.get("use_ultralong_ont"):
+            role = "ultralong"
+        else:
+            continue
+        members = ids.get(role, [])
+        if (
+            members
+            and sorted(members) == sorted(record["member_ids"])
+            and platforms.get(role) == [platform] * len(members)
+        ):
+            bound[role] = record["profile"]
+    return bound or None
 
 
 def _require_selection(raw: object) -> AssemblySelection:

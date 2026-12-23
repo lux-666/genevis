@@ -1,4 +1,4 @@
-"""GenomeScope2 model method subgraph and implementation."""
+"""GenomeScope model method subgraph and implementation."""
 
 from __future__ import annotations
 
@@ -33,6 +33,8 @@ from app.schemas.artifacts import (
 from app.schemas.execution import ArtifactInputDependency
 from app.schemas.state import StateUpdate, TopLevelState
 from app.stages.base import absolute_data_dir, record_attempt_success, stage_work_dir
+from app.stages.genome_survey.constants import GENOMESCOPE_METHOD
+from app.stages.genome_survey.diagnostics import mean_read_length
 from app.stages.genome_survey.method_application.support import (
     attempt_artifacts,
     survey_output,
@@ -41,18 +43,20 @@ from app.stages.genome_survey.method_application.support import (
 from app.storage.artifacts import publish_or_recover_work_artifact
 from app.workflow import is_terminal_failure
 
-METHOD_NAME = "genome_survey.model.genomescope2"
-FROZEN_STATUS = "genomescope2_frozen"
-RAN_STATUS = "genomescope2_ran"
-COLLECTED_STATUS = "genomescope2_collected"
+METHOD_NAME = GENOMESCOPE_METHOD
+FROZEN_STATUS = "genomescope_frozen"
+RAN_STATUS = "genomescope_ran"
+COLLECTED_STATUS = "genomescope_collected"
 
 
-def genomescope2_outcome(state: TopLevelState) -> MethodOutcome | None:
-    """Return GenomeScope2's disposition without settling a retry path."""
+def genomescope_outcome(state: TopLevelState) -> MethodOutcome | None:
+    """Return GenomeScope's disposition without settling a retry path."""
 
     if not method_is_selected(state, METHOD_NAME):
         return None
     output = survey_output(state)
+    if output.get("profile_platform"):
+        return None  # The primary run owns the method disposition.
     substep = (output.get("substeps") or {}).get("genome_model") or {}
     if substep.get("status") == "executed":
         return MethodOutcome(METHOD_NAME, "completed")
@@ -71,32 +75,32 @@ def genomescope2_outcome(state: TopLevelState) -> MethodOutcome | None:
     return MethodOutcome(
         METHOD_NAME,
         "failed",
-        reason=str(output.get("reason") or "genomescope2_failed"),
+        reason=str(output.get("reason") or "genomescope_failed"),
     )
 
 
 LIFECYCLE = MethodExecutionLifecycle(
     stage="genome_survey",
-    name="genomescope2",
+    name="genomescope",
     method_name=METHOD_NAME,
     frozen_status=FROZEN_STATUS,
     ran_status=RAN_STATUS,
-    outcome_policy=genomescope2_outcome,
+    outcome_policy=genomescope_outcome,
 )
 
 
-def build_genomescope2_graph() -> CompiledStateGraph[
+def build_genomescope_graph() -> CompiledStateGraph[
     TopLevelState, None, TopLevelState, TopLevelState
 ]:
     return build_method_graph(
         LIFECYCLE,
-        freeze_genomescope2_attempt,
-        collect_genomescope2_artifacts,
+        freeze_genomescope_attempt,
+        collect_genomescope_artifacts,
     )
 
 
-def freeze_genomescope2_attempt(state: TopLevelState) -> StateUpdate:
-    """Freeze the GenomeScope2 model attempt."""
+def freeze_genomescope_attempt(state: TopLevelState) -> StateUpdate:
+    """Freeze the GenomeScope model attempt."""
     output = survey_output(state)
     if output.get("status") != "jellyfish_collected":
         return {}
@@ -117,24 +121,48 @@ def freeze_genomescope2_attempt(state: TopLevelState) -> StateUpdate:
     if blocked is not None:
         return update_survey_output(state, blocked)
 
-    working_dir = stage_work_dir(state, "genome_survey", "genomescope2")
+    platform = output.get("profile_platform")
+    run_name = f"genomescope_{platform}" if platform else "genomescope"
+    working_dir = stage_work_dir(state, "genome_survey", run_name)
     working_dir.mkdir(parents=True, exist_ok=True)
 
     params = output["survey_parameters"]
     output_dir = working_dir / "output"
     summary_path = output_dir / "summary.txt"
-    script_path = working_dir / "run_genomescope2.sh"
+    script_path = working_dir / "run_genomescope.sh"
     raw_histogram = shlex.quote(str(Path(output["kmer_hist_path"])))
     model_histogram = shlex.quote(str(working_dir / "kmer_hist.filtered.tsv"))
-    # GenomeScope2 can produce NaN during model scoring for zero-frequency bins.
+    k = int(params["kmer_size"])
+    out = shlex.quote(str(output_dir))
+    if params.get("ploidy", 2) != 2:
+        return update_survey_output(
+            state,
+            {"status": "failed", "reason": "GenomeScope 1 requires diploid input"},
+        )
+    totals = output.get("survey_read_counts")
+    if not totals or totals["reads"] <= 0:
+        return update_survey_output(
+            state, {"status": "failed", "reason": "GenomeScope 1 needs read totals"}
+        )
+    read_length = mean_read_length(totals["bases"], totals["reads"])
+    if read_length <= k:
+        return update_survey_output(
+            state,
+            {
+                "status": "failed",
+                "reason": "GenomeScope 1 requires mean read length > k",
+            },
+        )
+    # v1 reads space-delimited rows and unconditionally drops the final row.
+    # Append an empty end bin so the last real multiplicity is retained.
+    normalize = "awk '$1 > 0 {print $1, $2; last=$1} END {if (last) print last+1, 0}'"
+    command = f"genomescope.R {model_histogram} {k} {read_length} {out} -1"
     script_path.write_text(
         "set -e\n"
-        f"mkdir -p {shlex.quote(str(output_dir))}\n"
-        f"awk '$1 != 0' {raw_histogram} > {model_histogram}\n"
-        f"genomescope2 -i {model_histogram} "
-        f"-o {shlex.quote(str(output_dir))} -k {int(params['kmer_size'])} "
-        f"-p {int(params.get('ploidy', 2))}\n"
-        f"test -f {shlex.quote(str(summary_path))}\n",
+        f"mkdir -p {out}\n"
+        f"{normalize} {raw_histogram} > {model_histogram}\n"
+        f"{command}\n"
+        f"test -s {shlex.quote(str(summary_path))}\n",
         encoding="utf-8",
     )
     script_path.chmod(0o755)
@@ -158,11 +186,11 @@ def freeze_genomescope2_attempt(state: TopLevelState) -> StateUpdate:
             {
                 "status": "failed",
                 "failure_kind": "invalid_input",
-                "reason": f"GenomeScope2 artifact dependency is invalid: {exc}",
+                "reason": f"GenomeScope artifact dependency is invalid: {exc}",
             },
         )
     attempt = build_frozen_attempt(
-        attempt_id=f"{session_id}:genome_survey:genomescope2",
+        attempt_id=f"{session_id}:genome_survey:{run_name}",
         session_id=session_id,
         stage="genome_survey",
         method_name=METHOD_NAME,
@@ -175,6 +203,8 @@ def freeze_genomescope2_attempt(state: TopLevelState) -> StateUpdate:
         metadata={
             "kmer_hist_path": output.get("kmer_hist_path"),
             "summary_path": str(summary_path),
+            "engine": "genomescope1",
+            "read_length": read_length,
         },
     )
     return freeze_method_attempts(
@@ -186,29 +216,28 @@ def freeze_genomescope2_attempt(state: TopLevelState) -> StateUpdate:
             "kmer_hist_artifact_ref": input_dependency.artifact_ref.model_dump(
                 mode="json"
             ),
-            "genomescope2_summary_path": str(summary_path),
-            "genomescope2_output_dir": str(output_dir),
+            "genomescope_summary_path": str(summary_path),
+            "genomescope_output_dir": str(output_dir),
         },
     )
 
 
-def collect_genomescope2_artifacts(state: TopLevelState) -> StateUpdate:
-    """Collect the GenomeScope2 summary output."""
+def collect_genomescope_artifacts(state: TopLevelState) -> StateUpdate:
+    """Collect the GenomeScope summary output."""
     output = survey_output(state)
     if output.get("status") != RAN_STATUS:
         return {}
 
     executions = load_method_executions(state, LIFECYCLE)
     if len(executions) != 1:
-        raise ValueError("GenomeScope2 requires one execution attempt")
+        raise ValueError("GenomeScope requires one execution attempt")
     attempt = executions[0].attempt
     artifacts = attempt_artifacts(
         state,
         attempt,
-        {str(Path(output["genomescope2_summary_path"])): GENOME_SURVEY_MODEL_SUMMARY},
+        {str(Path(output["genomescope_summary_path"])): GENOME_SURVEY_MODEL_SUMMARY},
     )
-    # Some installations only emit summary.txt. Preserve the NLS parameter table
-    # when present without requiring a second fit or changing the tool command.
+    # Some installations only emit summary.txt.
     extra: dict[str, object] = {}
     metadata = {"attempt_id": attempt.attempt_id}
     try:
@@ -224,7 +253,7 @@ def collect_genomescope2_artifacts(state: TopLevelState) -> StateUpdate:
     except FileNotFoundError:
         pass
     else:
-        extra["genomescope2_model_ref"] = model.ref.model_dump(mode="json")
+        extra["genomescope_model_ref"] = model.ref.model_dump(mode="json")
         artifacts.append(
             ArtifactMeta.from_file(
                 model.path,
@@ -251,8 +280,8 @@ def collect_genomescope2_artifacts(state: TopLevelState) -> StateUpdate:
         {
             "status": COLLECTED_STATUS,
             **extra,
-            "genomescope2_summary_path": summary_ref,
-            "genomescope2_summary_ref": summary_ref,
+            "genomescope_summary_path": summary_ref,
+            "genomescope_summary_ref": summary_ref,
             "artifact_refs": [
                 *list(output.get("artifact_refs") or []),
                 *[str(artifact.file_path) for artifact in artifacts],

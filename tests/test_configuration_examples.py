@@ -178,7 +178,7 @@ class PublishedConfigurationContractTests(unittest.TestCase):
         expected_packages = {
             "seqkit",
             "kmer-jellyfish",
-            "genomescope2",
+            "r-base",
             "flye",
             "nextdenovo",
             "hifiasm",

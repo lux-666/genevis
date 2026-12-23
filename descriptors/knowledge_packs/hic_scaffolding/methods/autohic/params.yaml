@@ -1,8 +1,12 @@
 catalog_id: autohic
 method_id: hic_scaffolding.candidate.autohic
 tool: AutoHiC
-description: "Sparse AutoHiC biological/configuration recommendation surface. Runtime and model paths are resolved outside the LLM recommendation."
+description: "AutoHiC library, scaffolding and error-correction settings. Behavior checked against v1.3.3."
 
+# Juicer and 3D-DNA arguments: https://github.com/Jwindler/AutoHiC/blob/v1.3.3/src/common/run.sh
+# Iteration: https://github.com/Jwindler/AutoHiC/blob/v1.3.3/autohic.py
+# Edits: https://github.com/Jwindler/AutoHiC/blob/v1.3.3/src/assembly/adjust_all_error.py
+# Filters: https://github.com/Jwindler/AutoHiC/blob/v1.3.3/src/common/error_pd.py
 parameters:
   restriction_enzyme:
     value_type: string
@@ -16,8 +20,8 @@ parameters:
         transform: identity
       l2:
         adjustable: true
-    description: "Restriction enzyme used to prepare the selected Hi-C library."
-    notes: "The LLM proposes this value and every proposal requires human approval."
+    description: "Library enzyme used by Juicer to locate restriction sites on the assembly."
+    notes: "Use the documented digestion protocol. Omit when already provided. Species and contact density cannot identify the enzyme."
 
   threads:
     value_type: int
@@ -48,7 +52,8 @@ parameters:
         value: 2
       l2:
         adjustable: true
-    description: "Number of AutoHiC edit rounds."
+    description: "Initial 3D-DNA editing rounds before AutoHiC selects a candidate contact map."
+    notes: "More rounds add candidate maps and runtime. AutoHiC v1.3.3 evaluates round zero too and selects the map with the fewest detected errors."
 
   translocation_adjust:
     value_type: boolean
@@ -62,7 +67,8 @@ parameters:
         value: true
       l2:
         adjustable: true
-    description: "Whether AutoHiC applies translocation adjustment."
+    description: "Relocate segments flagged as misplaced by the Hi-C error detector."
+    notes: "Check contact support for the destination. False translocation calls can disrupt correct ordering."
 
   inversion_adjust:
     value_type: boolean
@@ -76,7 +82,8 @@ parameters:
         value: true
       l2:
         adjustable: true
-    description: "Whether AutoHiC applies inversion adjustment."
+    description: "Reverse the orientation of segments flagged as inverted on the contact map."
+    notes: "A false call reverses a correctly oriented segment. Review local contact patterns."
 
   debris_adjust:
     value_type: boolean
@@ -90,7 +97,8 @@ parameters:
         value: false
       l2:
         adjustable: true
-    description: "Whether AutoHiC applies debris adjustment."
+    description: "Move segments classified as debris to the end of the assembly."
+    notes: "Weak contact support alone does not establish that a segment is misplaced. Moving true sequence can break a scaffold."
 
   error_max_epoch:
     value_type: int
@@ -106,7 +114,8 @@ parameters:
         value: 5
       l2:
         adjustable: true
-    description: "Maximum error-detection training epochs."
+    description: "Stop threshold for iterative assembly correction and renewed error detection with a pretrained model."
+    notes: "In v1.3.3 the counter includes maps evaluated during the initial 3D-DNA rounds. Increasing this threshold can permit further edits and adds runtime."
 
   error_min_len:
     value_type: int
@@ -121,7 +130,8 @@ parameters:
         value: 15000
       l2:
         adjustable: true
-    description: "Minimum sequence length considered by error detection."
+    description: "Keep predicted error intervals strictly longer than this many bp."
+    notes: "Increasing it excludes short calls, including true small errors. Leave at least one integer bp span below error_max_len."
 
   error_max_len:
     value_type: int
@@ -136,7 +146,8 @@ parameters:
         value: 20000000
       l2:
         adjustable: true
-    description: "Maximum sequence length considered by error detection."
+    description: "Keep predicted error intervals strictly shorter than this many bp."
+    notes: "Raising it admits larger proposed edits. Check their contact support and the lower bound error_min_len."
 
   error_filter_score:
     value_type: float
@@ -152,7 +163,8 @@ parameters:
         value: 0.9
       l2:
         adjustable: true
-    description: "AutoHiC error confidence filter score."
+    description: "Retain error calls whose rounded detector score exceeds this threshold."
+    notes: "AutoHiC v1.3.3 first requires a raw score above 0.9 and rounds to two decimals. Lowering this cutoff cannot recover discarded calls. A cutoff of 1 rejects all calls."
 
   error_filter_iou_score:
     value_type: float
@@ -168,4 +180,5 @@ parameters:
         value: 0.8
       l2:
         adjustable: true
-    description: "AutoHiC error intersection-over-union filter score."
+    description: "Overlap threshold (intersection over union) for treating two predicted error intervals as the same event."
+    notes: "In v1.3.3, overlap above this threshold favors finer resolution, then higher score. Other overlapping calls favor the longer interval."

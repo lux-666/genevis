@@ -130,7 +130,7 @@ GapCloser 通过 `gapcloser.route` 选择 `hifi_no_error_correction`（PacBio Hi
 
 ### 五阶段真实工具 contig 验收尚未自动化
 
-五阶段原始读段 contig 路径已有聚焦单元和集成覆盖，包括整图生命周期测试，但尚无一次自动验收运行在代表性输入上通过规范完成流程调用真实 SeqKit、Jellyfish、GenomeScope2、所选组装器、purge_dups、QUAST、BUSCO 和配置的 LLM 端点。多数方法测试使用 fixture、stub 或修补外部边界隔离阶段。现有真实工具 Read QC 冒烟不能关闭整条路径缺口。
+五阶段原始读段 contig 路径已有聚焦单元和集成覆盖，包括整图生命周期测试，但尚无一次自动验收运行在代表性输入上通过规范完成流程调用真实 SeqKit、Jellyfish、GenomeScope 1.0、所选组装器、purge_dups、QUAST、BUSCO 和配置的 LLM 端点。多数方法测试使用 fixture、stub 或修补外部边界隔离阶段。现有真实工具 Read QC 冒烟不能关闭整条路径缺口。
 
 操作者报告完成了一次真实五阶段运行。请用 `route_acceptance --run-dir PATH` 复用并审计其保留证据；本检出中没有捆绑自动数据集/测试框架，不等于服务器执行未发生。验收器读取冻结 RunConfig，并通过 `workflow_steps_from_run_config` 投影精确的线性 occurrence 顺序：Inventory 隐式首步，单个 QC/Survey、Assembly 和重复 stage 均保留，不去重。`--compare-hic-execution-from PATH` 只对 `Inventory → hic_scaffolding` 的独立 Hi-C 切片有效。这些条目不能证明对应服务器真实工具运行已通过。
 

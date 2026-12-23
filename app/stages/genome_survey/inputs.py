@@ -4,6 +4,7 @@ from typing import cast, get_args
 
 from app.schemas.state import TopLevelState
 from app.schemas.survey import SurveyRole
+from app.stages.genome_survey.state import GenomeSurveyCursor, SurveyReadCounts
 from app.storage.asset_registry import load_asset_registry
 
 
@@ -72,3 +73,27 @@ def survey_members(
     elif len(groups) > 1 and None in individuals:
         warnings.append("unverified_sample_merge")
     return members, warnings
+
+
+def matching_read_counts(
+    state: TopLevelState,
+    survey: GenomeSurveyCursor,
+) -> SurveyReadCounts | None:
+    family = survey.get("survey_input_family")
+    if not family:
+        return None
+    resource = (state.get("resource_refs") or {}).get(family, {})
+    metadata = resource.get("metadata")
+    paths = [
+        a.get("path") for a in (survey.get("resolved_assets") or {}).get(family, [])
+    ]
+    if (
+        not isinstance(metadata, dict)
+        or resource.get("source_stage") != "read_qc"
+        or resource.get("paths") != paths
+    ):
+        return None
+    bases, reads = metadata.get("base_count"), metadata.get("read_count")
+    if type(bases) is int and type(reads) is int and bases > 0 and reads > 0:
+        return {"bases": bases, "reads": reads, "source": "read_qc"}
+    return None

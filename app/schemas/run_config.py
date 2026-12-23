@@ -37,7 +37,7 @@ from app.review.gates import registered_review_stages
 from app.schemas.manifest import Platform
 from app.schemas.shared_parameters import SpeciesFacts
 from app.schemas.state import MAX_WORKFLOW_STEPS, DomainStage
-from app.schemas.survey import SurveySizeEvidence
+from app.schemas.survey import SurveySizeEvidence, survey_ploidy
 from app.workflow import MANUAL_ONLY_STAGES
 
 RequestableStage = Literal[
@@ -632,6 +632,7 @@ class RunConfig(BaseModel):
             self.genome_survey
             and self.genome_survey.expert_review
             and self.genome_survey.survey_parameters
+            and survey_ploidy(self.shared_parameters) == 2
             and self.any_occurrence_allows_local_execution("genome_survey")
             and not (
                 "assembly" in self.requested_stage_names()

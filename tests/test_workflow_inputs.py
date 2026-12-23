@@ -154,6 +154,16 @@ def test_explicit_genome_size_is_sufficient(tmp_path, stage):
     prepare_session_inputs(manifest_draft=manifest, run_config_draft=config)
 
 
+def test_non_diploid_survey_requires_an_explicit_prior_before_freeze(tmp_path):
+    config = _config("genome_survey", "assembly")
+    config["shared_parameters"] = {"species_facts": {"ploidy": 4}}
+    manifest = _manifest(tmp_path)
+    with pytest.raises(FrozenInputValidationError, match="GenomeScope 1.*diploid"):
+        prepare_session_inputs(manifest_draft=manifest, run_config_draft=config)
+    manifest["genome_size_estimate"] = 500_000_000
+    prepare_session_inputs(manifest_draft=manifest, run_config_draft=config)
+
+
 def test_selected_fastp_requires_its_own_read_family(tmp_path):
     config = _config("read_qc")
     config["read_qc"] = {"short_reads": {}}

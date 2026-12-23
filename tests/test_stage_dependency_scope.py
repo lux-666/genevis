@@ -40,7 +40,7 @@ CASES = [
     (
         "genome_survey",
         {"survey_parameters": {"kmer_size": 21, "hash_size": "1G"}},
-        ("genome_survey.kmer_count.jellyfish", "genome_survey.model.genomescope2"),
+        ("genome_survey.kmer_count.jellyfish", "genome_survey.model.genomescope"),
     ),
     (
         "assembly",

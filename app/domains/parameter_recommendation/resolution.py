@@ -177,6 +177,13 @@ def validate_l2_parameters(
             )
         _validate_resolved_catalog_value(key, spec, approved_l2[key], source="l2")
 
+    for rule in catalog.l2_comparisons:
+        if rule.left not in approved_l2 or rule.right not in approved_l2:
+            continue
+        left, right = approved_l2[rule.left], approved_l2[rule.right]
+        if left > right or (rule.op == "<" and left == right):
+            raise ValueError(f"parameters require {rule.left} {rule.op} {rule.right}")
+
 
 def _validate_resolved_catalog_value(
     name: str,
@@ -234,6 +241,11 @@ def _validate_resolved_catalog_value(
             )
         if value > spec.max:
             raise ValueError(f"{context} value {value!r} is above maximum {spec.max!r}")
+
+    if spec.exclusive_min is not None and value <= spec.exclusive_min:
+        raise ValueError(f"{context} value {value!r} must be > {spec.exclusive_min}")
+    if spec.exclusive_max is not None and value >= spec.exclusive_max:
+        raise ValueError(f"{context} value {value!r} must be < {spec.exclusive_max}")
 
     if spec.allowed_values is not None and value not in spec.allowed_values:
         raise ValueError(

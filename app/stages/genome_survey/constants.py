@@ -1,6 +1,5 @@
-"""Shared constants for genome survey stage and method graphs."""
+"""Ordered Survey methods shared by the planner and the execution graph."""
 
-GENOME_SURVEY_EXECUTABLE_METHODS = {
-    "genome_survey.kmer_count.jellyfish",
-    "genome_survey.model.genomescope2",
-}
+JELLYFISH_METHOD = "genome_survey.kmer_count.jellyfish"
+GENOMESCOPE_METHOD = "genome_survey.model.genomescope"
+SURVEY_METHODS = (JELLYFISH_METHOD, GENOMESCOPE_METHOD)

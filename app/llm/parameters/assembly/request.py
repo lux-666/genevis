@@ -143,11 +143,18 @@ def _applicable(
     if method_id not in {HIFIASM_METHOD, HIFIASM_ONT_METHOD}:
         return True
     inputs = context.material_inputs
-    if name.startswith("trio_") or name == "skip_triobin":
+    # Cached-overlap read extraction can exit before assembly. It is not tuning.
+    if name in {"exact_list", "exact_iterations"}:
+        return False
+    if name.startswith("trio_") or name in {"skip_triobin", "kpt_rate"}:
         return inputs.phasing_mode == "trio"
-    if name.startswith("hic_"):
+    if name.startswith("hic_") or name == "unskew":
         return inputs.phasing_mode == "hic"
-    if name.startswith("ul_"):
+    if name.startswith("ul_") or name in {
+        "integer_correct",
+        "path_min_drop_ratio",
+        "path_max_drop_ratio",
+    }:
         return inputs.ultralong_ont_files > 0
     if name in {"read_length_cutoff", "score_cutoff"}:
         return method_id == HIFIASM_ONT_METHOD
@@ -155,7 +162,16 @@ def _applicable(
 
 
 def _parameter_description(spec: ParameterSpec) -> dict[str, Any]:
-    fields = {"value_type", "allowed_values", "min", "max", "description", "notes"}
+    fields = {
+        "value_type",
+        "allowed_values",
+        "min",
+        "max",
+        "exclusive_min",
+        "exclusive_max",
+        "description",
+        "notes",
+    }
     view = spec.model_dump(mode="json", include=fields, exclude_none=True)
     if isinstance(spec.application, (CliOptionApplication, CliSwitchApplication)):
         view["flag"] = spec.application.flag
@@ -220,6 +236,16 @@ def build_parameter_request_dto(
         for name, spec in catalog.parameters.items()
         if spec.layers.l2 is not None and _applicable(name, method_id, context)
     }
+    if (
+        method_id == HIFIASM_METHOD
+        and context.material_inputs.phasing_mode == "trio"
+        and "purge_level" in adjustable
+    ):
+        # hifiasm 0.25.0 CommandLines.cpp check_option restricts -l with trio bins.
+        purge = adjustable["purge_level"]
+        purge["allowed_values"] = [v for v in purge["allowed_values"] if v in (0, 1)]
+        purge["description"] = "Trio purging (0 off, 1 remove contained haplotigs)."
+        purge.pop("defaults_by_build", None)  # Primary-mode defaults do not apply.
     decision = deepcopy(basis_snapshot["method_decision"])
     decision["fixed_options"] = _fixed_options(catalog, facts, context)
     guidance = [

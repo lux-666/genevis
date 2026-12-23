@@ -79,10 +79,15 @@ def parameter_schema(request: Mapping[str, Any]) -> dict[str, Any]:
             ("allowed_values", "enum"),
             ("min", "minimum"),
             ("max", "maximum"),
+            ("exclusive_min", "exclusiveMinimum"),
+            ("exclusive_max", "exclusiveMaximum"),
         ):
             if spec.get(source) is not None:
                 value[key] = spec[source]
-        properties[name] = {"anyOf": [value, {"type": "null"}]}
+        field: dict[str, Any] = {"anyOf": [value, {"type": "null"}]}
+        if spec.get("description"):
+            field["description"] = spec["description"]
+        properties[name] = field
     return {
         "type": "object",
         "additionalProperties": False,
@@ -90,6 +95,7 @@ def parameter_schema(request: Mapping[str, Any]) -> dict[str, Any]:
         "properties": {
             "parameters": {
                 "type": "object",
+                "description": "Set unused options to null. All nulls are valid.",
                 "additionalProperties": False,
                 "properties": properties,
                 "required": list(properties),
@@ -112,5 +118,10 @@ def parse_parameter_submission(
     unavailable = sorted(parameters.keys() - request["adjustable_parameters"].keys())
     if unavailable:
         raise ValueError(f"parameters unavailable for current inputs: {unavailable}")
+    # A mode-specific enum can be narrower than the full execution catalog.
+    for name, value in sparse.items():
+        allowed = request["adjustable_parameters"][name].get("allowed_values")
+        if allowed is not None and value not in allowed:
+            raise ValueError(f"{name} outside allowed_values for current inputs")
     result["parameters"] = sparse
     return result

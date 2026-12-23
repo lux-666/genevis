@@ -1,7 +1,7 @@
-method_name: genome_survey.model.genomescope2
+method_name: genome_survey.model.genomescope
 stage: genome_survey
-package_ref: genomescope2
-goal: "Plan GenomeScope2 modeling from a Jellyfish or Meryl k-mer histogram."
+package_ref: genomescope
+goal: "Fit GenomeScope 1.0 to a diploid Jellyfish histogram using measured read length."
 required_inputs:
   - name: kmer_histogram
     type: genome_survey_result

@@ -1,12 +1,28 @@
 """Compact GenomeScope evidence shared by the survey cursor and recommendation DTO."""
 
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator, with_config
 from typing_extensions import NotRequired, TypedDict
 
+if TYPE_CHECKING:
+    from app.schemas.run_config import RunConfigSharedParameters
+    from app.schemas.shared_parameters import SharedParameters
+
 SurveyRole = Literal["target", "maternal", "paternal", "offspring", "mixed", "unknown"]
 SurveyVerdict = Literal["supported", "questionable", "insufficient"]
+
+
+NON_DIPLOID_SIZE_REQUIRED = (
+    "GenomeScope 1 requires diploid input. Supply "
+    "input_manifest.genome_size_estimate for non-diploid samples."
+)
+
+
+def survey_ploidy(shared: "SharedParameters | RunConfigSharedParameters | None") -> int:
+    """Use the same diploid default during planning, intake and execution."""
+    species = shared.species_facts if shared else None
+    return species.ploidy if species and species.ploidy is not None else 2
 
 
 class SurveySizeEvidence(BaseModel):
@@ -36,7 +52,7 @@ class SurveyInterval(TypedDict):
 
 @with_config(ConfigDict(extra="forbid"))
 class SurveyAssessment(TypedDict):
-    producer: Literal["genomescope2"]
+    producer: Literal["genomescope1", "genomescope2"]
     input_family: NotRequired[Literal["short_reads", "long_reads"]]
     sample_roles: NotRequired[list[SurveyRole]]
     kmer_size: NotRequired[int]
@@ -49,3 +65,30 @@ class SurveyAssessment(TypedDict):
         "provided_prior", "survey_point", "interval_midpoint", "withheld", "unavailable"
     ]
     warnings: list[str]
+
+
+SurveyPlatform = Literal["pacbio_hifi", "ont"]
+
+
+@with_config(ConfigDict(extra="forbid"))
+class LongReadProfile(TypedDict):
+    """Advisory k-mer evidence for one exact set of assembly reads."""
+
+    platform: SurveyPlatform
+    kmer_size: int
+    validation: Literal["usable", "review_required", "unavailable"]
+    warnings: list[str]
+    model_fit: dict[Literal["all", "full"], float]
+    intervals: NotRequired[dict[str, SurveyInterval]]
+    heterozygosity: NotRequired[float]
+    repeat_fraction: NotRequired[float]
+    read_error_rate: NotRequired[float]
+    model_kcov: NotRequired[float]
+    lower_peak: NotRequired[int]
+    dominant_peak: NotRequired[int]
+
+
+@with_config(ConfigDict(extra="forbid"))
+class BoundLongReadProfile(TypedDict):
+    member_ids: list[str]
+    profile: LongReadProfile

@@ -547,6 +547,10 @@ def commit_read_qc(state: TopLevelState) -> StateUpdate:
             "member_count": len(read_paths),
             "filtered": filtered,
         }
+        counts = output.get("post_filter_summary" if filtered else "summary") or {}
+        if isinstance(counts, dict):
+            metadata["read_count"] = counts.get("num_seqs")
+            metadata["base_count"] = counts.get("sum_len")
         if filtered:
             if not output.get("read_set_manifest_ref"):
                 raise ValueError(
@@ -603,6 +607,11 @@ def commit_read_qc(state: TopLevelState) -> StateUpdate:
         paths = [
             member["path"] for pair in pairs for member in (pair["r1"], pair["r2"])
         ]
+        totals = (
+            output.get("short_reads_summary")
+            if family == "short_reads"
+            else output.get("hic_reads_summary")
+        ) or {}
         update["resource_refs"] = update_resource_ref(
             {
                 **state,
@@ -615,6 +624,8 @@ def commit_read_qc(state: TopLevelState) -> StateUpdate:
             "read_qc",
             {
                 "read_set_manifest_ref": manifest_ref,
+                "read_count": totals.get("total_reads_after"),
+                "base_count": totals.get("total_bases_after"),
                 # Keep the manifest-owned lane/mate grouping on the logical
                 # resource so a later QC occurrence can resolve clean pairs
                 # without re-inferring pairing from filenames.

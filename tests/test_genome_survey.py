@@ -31,9 +31,9 @@ from app.schemas.execution import ArtifactInputDependency
 from app.schemas.resource_ref import ResourceRef
 from app.schemas.state import initial_state
 from app.stages.genome_survey.builder import build_stage
-from app.stages.genome_survey.method_application.genomescope2 import (
-    build_genomescope2_graph,
-    freeze_genomescope2_attempt,
+from app.stages.genome_survey.method_application.genomescope import (
+    build_genomescope_graph,
+    freeze_genomescope_attempt,
 )
 from app.stages.genome_survey.method_application.jellyfish import build_jellyfish_graph
 from app.stages.genome_survey.routing import route_after_jellyfish
@@ -70,7 +70,7 @@ def _genome_survey_workflow_steps() -> list[dict]:
             "allow_local_execution": True,
             "selected_method_names": [
                 "genome_survey.kmer_count.jellyfish",
-                "genome_survey.model.genomescope2",
+                "genome_survey.model.genomescope",
             ],
         },
         {
@@ -111,12 +111,12 @@ class GenomeSurveyDescriptorTests(unittest.TestCase):
     def test_descriptor_registry_loads_genome_survey_placeholders(self):
         registry = DescriptorRegistry.load(Path("descriptors/registry.yaml"))
 
-        for package_name in ["jellyfish", "genomescope2"]:
+        for package_name in ["jellyfish", "genomescope"]:
             self.assertIn(package_name, registry.packages)
 
         expected_methods = {
             "genome_survey.kmer_count.jellyfish",
-            "genome_survey.model.genomescope2",
+            "genome_survey.model.genomescope",
         }
         self.assertTrue(
             expected_methods.issubset(set(registry.by_stage["genome_survey"]))
@@ -127,7 +127,7 @@ class GenomeSurveyStageTests(unittest.TestCase):
     def test_method_modules_do_not_depend_on_parent_stage_modules(self):
         method_modules = [
             Path("app/stages/genome_survey/method_application/jellyfish.py"),
-            Path("app/stages/genome_survey/method_application/genomescope2.py"),
+            Path("app/stages/genome_survey/method_application/genomescope.py"),
         ]
         forbidden = {
             "app.stages.genome_survey.nodes",
@@ -158,13 +158,13 @@ class GenomeSurveyStageTests(unittest.TestCase):
     def test_outer_graph_routes_to_method_subgraphs(self):
         outer_nodes = set(build_stage().get_graph().nodes)
         jellyfish_nodes = set(build_jellyfish_graph().get_graph().nodes)
-        genomescope2_nodes = set(build_genomescope2_graph().get_graph().nodes)
+        genomescope_nodes = set(build_genomescope_graph().get_graph().nodes)
 
         self.assertIn("jellyfish", outer_nodes)
-        self.assertIn("genomescope2", outer_nodes)
+        self.assertIn("genomescope", outer_nodes)
         self.assertNotIn("freeze_jellyfish_attempt", outer_nodes)
-        self.assertNotIn("run_genomescope2_attempt", outer_nodes)
-        for nodes in [jellyfish_nodes, genomescope2_nodes]:
+        self.assertNotIn("run_genomescope_attempt", outer_nodes)
+        for nodes in [jellyfish_nodes, genomescope_nodes]:
             self.assertIn("freeze", nodes)
             self.assertIn("run", nodes)
             self.assertIn("collect", nodes)
@@ -271,6 +271,14 @@ class GenomeSurveyStageTests(unittest.TestCase):
         )
         return published_read, published_manifest
 
+    @staticmethod
+    def _fake_seqkit(bin_dir: Path) -> None:
+        seqkit = bin_dir / "seqkit"
+        seqkit.write_text(
+            "#!/bin/sh\nprintf 'file\\tnum_seqs\\tsum_len\\nreads.fq\\t1\\t40\\n'\n"
+        )
+        seqkit.chmod(0o755)
+
     def _fake_survey_bin(
         self,
         tmpdir: str,
@@ -281,7 +289,8 @@ class GenomeSurveyStageTests(unittest.TestCase):
         bin_dir = Path(tmpdir) / "bin"
         bin_dir.mkdir()
         jellyfish = bin_dir / "jellyfish"
-        genomescope = bin_dir / "genomescope2"
+        self._fake_seqkit(bin_dir)
+        genomescope = bin_dir / "genomescope.R"
         if fail_if_called:
             script = '#!/bin/sh\necho called > "$GENOME_SURVEY_CALLED"\nexit 99\n'
             jellyfish.write_text(script, encoding="utf-8")
@@ -295,6 +304,7 @@ class GenomeSurveyStageTests(unittest.TestCase):
                 "  printf 'fake-jf\\n' > \"$1\"\n"
                 "  exit 0\n"
                 "fi\n"
+                'if [ "$1" = "stats" ]; then echo "Total: 20"; exit 0; fi\n'
                 'if [ "$1" = "histo" ]; then\n'
                 "  printf '1\\t10\\n2\\t5\\n'\n"
                 "  exit 0\n"
@@ -311,9 +321,8 @@ class GenomeSurveyStageTests(unittest.TestCase):
             )
             genomescope.write_text(
                 "#!/bin/sh\n"
-                'while [ "$1" != "-o" ]; do shift; done\n'
-                "shift\n"
-                'outdir="$1"\n'
+                'test "$#" -eq 5 && test "$5" = -1 || exit 3\n'
+                'outdir="$4"\n'
                 'mkdir -p "$outdir"\n'
                 f"printf '{summary}' > \"$outdir/summary.txt\"\n",
                 encoding="utf-8",
@@ -361,6 +370,7 @@ class GenomeSurveyStageTests(unittest.TestCase):
         state["stage_outputs"] = {
             "genome_survey": {
                 "status": "jellyfish_collected",
+                "survey_read_counts": {"bases": 300, "reads": 2, "source": "read_qc"},
                 "execution_mode": "local",
                 "env": {"PATH": f"{fake_bin}{os.pathsep}{os.environ.get('PATH', '')}"},
                 "survey_parameters": {
@@ -378,17 +388,17 @@ class GenomeSurveyStageTests(unittest.TestCase):
         }
         return state, db_artifact, histogram_artifact
 
-    def test_indexed_kmer_artifact_refs_freeze_genomescope2(self):
+    def test_indexed_kmer_artifact_refs_freeze_genomescope(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             state, db_artifact, histogram_artifact = self._indexed_genomescope_state(
                 tmpdir
             )
 
-            self.assertEqual(route_after_jellyfish(state), "genomescope2")
-            update = freeze_genomescope2_attempt(state)
+            self.assertEqual(route_after_jellyfish(state), "genomescope")
+            update = freeze_genomescope_attempt(state)
 
             output = update["stage_outputs"]["genome_survey"]
-            self.assertEqual(output["status"], "genomescope2_frozen")
+            self.assertEqual(output["status"], "genomescope_frozen")
             self.assertEqual(
                 ArtifactRef.model_validate(output["kmer_db_artifact_ref"]),
                 db_artifact.ref,
@@ -401,38 +411,40 @@ class GenomeSurveyStageTests(unittest.TestCase):
                 {**state, **update},
                 output["execution_attempts"][0]["frozen_attempt_ref"],
                 expected_stage="genome_survey",
-                expected_method_name="genome_survey.model.genomescope2",
+                expected_method_name="genome_survey.model.genomescope",
             )
             [dependency] = attempt.input_dependencies
             self.assertIsInstance(dependency, ArtifactInputDependency)
             self.assertEqual(dependency.artifact_ref, histogram_artifact.ref)
             self.assertEqual(dependency.path, str(histogram_artifact.path))
             self.assertIn(
-                "-p 2",
+                " 21 150 ",
                 Path(attempt.script_path).read_text(encoding="utf-8"),
             )
 
-    def test_genomescope2_excludes_zero_frequency_from_its_input(self):
+    def test_genomescope_excludes_zero_frequency_from_its_input(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             positive_rows = "1\t10\n2 5\n"
             raw_histogram = f"0 1\n{positive_rows}"
             state, _, histogram_artifact = self._indexed_genomescope_state(
                 tmpdir, raw_histogram
             )
-            (Path(tmpdir) / "bin" / "genomescope2").write_text(
+            (Path(tmpdir) / "bin" / "genomescope.R").write_text(
                 "#!/bin/sh\n"
                 "set -e\n"
-                'cp "$2" "$4/histogram_seen.tsv"\n'
+                'cp "$1" "$4/histogram_seen.tsv"\n'
                 'printf "genome_size\\t12345\\n" > "$4/summary.txt"\n',
                 encoding="utf-8",
             )
 
-            result = build_genomescope2_graph().invoke(state)
+            result = build_genomescope_graph().invoke(state)
 
             output = result["stage_outputs"]["genome_survey"]
-            self.assertEqual(output["status"], "genomescope2_collected", output)
-            model_input = Path(output["genomescope2_output_dir"]) / "histogram_seen.tsv"
-            self.assertEqual(model_input.read_text(encoding="utf-8"), positive_rows)
+            self.assertEqual(output["status"], "genomescope_collected", output)
+            model_input = Path(output["genomescope_output_dir"]) / "histogram_seen.tsv"
+            self.assertEqual(
+                model_input.read_text(encoding="utf-8"), "1 10\n2 5\n3 0\n"
+            )
             self.assertEqual(
                 histogram_artifact.path.read_text(encoding="utf-8"), raw_histogram
             )
@@ -446,7 +458,7 @@ class GenomeSurveyStageTests(unittest.TestCase):
             survey["kmer_hist_artifact_ref"] = str(histogram_artifact.path)
 
             with self.assertRaises(ValidationError):
-                freeze_genomescope2_attempt(state)
+                freeze_genomescope_attempt(state)
 
     def test_missing_resources_fail_terminally(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -526,7 +538,7 @@ class GenomeSurveyStageTests(unittest.TestCase):
                 dispositions,
                 {
                     "genome_survey.kmer_count.jellyfish": "skipped",
-                    "genome_survey.model.genomescope2": "skipped",
+                    "genome_survey.model.genomescope": "skipped",
                 },
             )
 
@@ -583,7 +595,7 @@ class GenomeSurveyStageTests(unittest.TestCase):
             )
             self.assertEqual(payload["genome_size_prior"], 2_000_000)
 
-    def test_local_full_mode_runs_jellyfish_and_genomescope2(self):
+    def test_local_full_mode_runs_jellyfish_and_genomescope(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             short_r1 = Path(tmpdir) / "short_R1.fq"
             short_r2 = Path(tmpdir) / "short_R2.fq"
@@ -695,16 +707,16 @@ class GenomeSurveyStageTests(unittest.TestCase):
                     result["data_dir"], result["session_id"], histogram_ref
                 ).exists()
             )
-            self.assertTrue(Path(survey["genomescope2_summary_ref"]).exists())
+            self.assertTrue(Path(survey["genomescope_summary_ref"]).exists())
             self.assertTrue(Path(survey["result_artifact_ref"]).exists())
-            self.assertIn("executed_jellyfish_and_genomescope2", survey["notes"])
+            self.assertIn("executed_jellyfish_and_genomescope", survey["notes"])
             self.assertEqual(survey["substeps"]["kmer_count"]["status"], "executed")
             self.assertEqual(survey["substeps"]["genome_model"]["status"], "executed")
             self.assertNotIn("resolved_assets", survey)
             self.assertNotIn("survey_parameters", survey)
             self.assertNotIn("jellyfish_frozen_attempt_ref", survey)
-            self.assertNotIn("genomescope2_execution_result", survey)
-            self.assertNotIn("genomescope2_output_dir_ref", survey)
+            self.assertNotIn("genomescope_execution_result", survey)
+            self.assertNotIn("genomescope_output_dir_ref", survey)
 
             artifact_events = [
                 json.loads(line)
@@ -750,7 +762,7 @@ class GenomeSurveyStageTests(unittest.TestCase):
                 dispositions,
                 {
                     "genome_survey.kmer_count.jellyfish": "completed",
-                    "genome_survey.model.genomescope2": "completed",
+                    "genome_survey.model.genomescope": "completed",
                 },
             )
 
@@ -789,7 +801,7 @@ class GenomeSurveyStageTests(unittest.TestCase):
             self.assertEqual(result["current_stage"], "genome_survey")
             self.assertEqual(result["supervision_state"], "failed_terminal")
             self.assertEqual(
-                result["last_error"], "genomescope2_genome_size_unavailable"
+                result["last_error"], "genomescope_genome_size_unavailable"
             )
             survey = result["stage_outputs"]["genome_survey"]
             self.assertEqual(survey["status"], "failed")
@@ -803,17 +815,17 @@ class GenomeSurveyStageTests(unittest.TestCase):
                 },
                 {
                     "genome_survey.kmer_count.jellyfish": "completed",
-                    "genome_survey.model.genomescope2": "completed",
+                    "genome_survey.model.genomescope": "completed",
                 },
             )
             self.assertEqual(
                 survey["estimates"],
                 {"genome_size": None, "heterozygosity": None, "repeat_fraction": None},
             )
-            self.assertIn("genomescope2_genome_size_unparsed", survey["notes"])
-            self.assertIn("genomescope2_heterozygosity_unparsed", survey["notes"])
-            self.assertIn("genomescope2_repeat_fraction_unparsed", survey["notes"])
-            self.assertIn("genomescope2_estimates_unparsed", survey["notes"])
+            self.assertIn("genomescope_genome_size_unparsed", survey["notes"])
+            self.assertIn("genomescope_heterozygosity_unparsed", survey["notes"])
+            self.assertIn("genomescope_repeat_fraction_unparsed", survey["notes"])
+            self.assertIn("genomescope_estimates_unparsed", survey["notes"])
 
     def test_explicit_size_overrides_unparseable_genome_size_after_local_survey_runs(
         self,
@@ -869,7 +881,7 @@ class GenomeSurveyStageTests(unittest.TestCase):
                 .exists()
             )
 
-    def test_parse_genomescope2_summary_table(self):
+    def test_parse_genomescope_summary_table(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             summary = Path(tmpdir) / "summary.txt"
             summary.write_text(
@@ -888,7 +900,7 @@ class GenomeSurveyStageTests(unittest.TestCase):
             self.assertEqual(estimates["repeat_fraction"], 2469 / 12345)
             self.assertEqual(notes, [])
 
-    def test_parse_genomescope2_summary_table_with_bp_units(self):
+    def test_parse_genomescope_summary_table_with_bp_units(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             summary = Path(tmpdir) / "summary.txt"
             summary.write_text(
@@ -910,7 +922,7 @@ class GenomeSurveyStageTests(unittest.TestCase):
             self.assertEqual(parsed.intervals["repeat_length"]["upper"], 92682)
             self.assertEqual(notes, [])
 
-    def test_parse_real_genomescope2_percent_summary(self):
+    def test_parse_real_genomescope_percent_summary(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             summary = Path(tmpdir) / "summary.txt"
             summary.write_text(
@@ -937,7 +949,7 @@ class GenomeSurveyStageTests(unittest.TestCase):
             self.assertEqual(parsed.intervals["repeat_length"]["upper"], 92682)
             self.assertEqual(notes, [])
 
-    def test_parse_current_genomescope2_heterozygous_label(self):
+    def test_parse_current_genomescope_heterozygous_label(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             summary = Path(tmpdir) / "summary.txt"
             summary.write_text(
@@ -952,7 +964,7 @@ class GenomeSurveyStageTests(unittest.TestCase):
             self.assertEqual(estimates["heterozygosity"], 0.0009)
             self.assertEqual(notes, [])
 
-    def test_local_mode_with_long_reads_only_runs_jellyfish_and_genomescope2(self):
+    def test_local_mode_with_long_reads_only_runs_jellyfish_and_genomescope(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             long_reads = Path(tmpdir) / "reads.fastq"
             long_reads.write_text("@r1\nACGT\n+\n!!!!\n", encoding="utf-8")
@@ -1003,7 +1015,7 @@ class GenomeSurveyStageTests(unittest.TestCase):
                 ).artifact_type,
                 GENOME_SURVEY_KMER_HIST,
             )
-            self.assertTrue(Path(survey["genomescope2_summary_ref"]).exists())
+            self.assertTrue(Path(survey["genomescope_summary_ref"]).exists())
 
     def test_jellyfish_automatically_decompresses_registered_gzip_reads(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -1407,7 +1419,7 @@ class GenomeSurveyStageTests(unittest.TestCase):
                 },
                 {
                     "genome_survey.kmer_count.jellyfish": "not_started",
-                    "genome_survey.model.genomescope2": "not_started",
+                    "genome_survey.model.genomescope": "not_started",
                 },
             )
 
@@ -1441,7 +1453,7 @@ class GenomeSurveyStageTests(unittest.TestCase):
                 },
                 {
                     "genome_survey.kmer_count.jellyfish": "not_started",
-                    "genome_survey.model.genomescope2": "not_started",
+                    "genome_survey.model.genomescope": "not_started",
                 },
             )
 
@@ -1540,7 +1552,7 @@ class GenomeSurveyStageTests(unittest.TestCase):
                 },
                 {
                     "genome_survey.kmer_count.jellyfish": "not_started",
-                    "genome_survey.model.genomescope2": "not_started",
+                    "genome_survey.model.genomescope": "not_started",
                 },
             )
 
@@ -1584,20 +1596,20 @@ class GenomeSurveyStageTests(unittest.TestCase):
                 },
                 {
                     "genome_survey.kmer_count.jellyfish": "skipped",
-                    "genome_survey.model.genomescope2": "skipped",
+                    "genome_survey.model.genomescope": "skipped",
                 },
             )
             self.assertEqual(
                 {name: summary["reason"] for name, summary in dispositions.items()},
                 {
                     "genome_survey.kmer_count.jellyfish": "no_usable_reads",
-                    "genome_survey.model.genomescope2": "no_usable_reads",
+                    "genome_survey.model.genomescope": "no_usable_reads",
                 },
             )
 
 
 class GenomeSurveyEnvPreflightTests(unittest.TestCase):
-    """Phase 5 task 01: jellyfish/genomescope2 must run through env_dispatch."""
+    """Phase 5 task 01: jellyfish/genomescope must run through env_dispatch."""
 
     def _write_registry(self, tmpdir: str, *, assets: list[dict]) -> Path:
         path = Path(tmpdir) / "registry.json"
@@ -1670,10 +1682,10 @@ class GenomeSurveyEnvPreflightTests(unittest.TestCase):
             "    conda_env: genome-survey-test\n"
             "    required_tools:\n"
             "      - jellyfish\n"
-            "  genome_survey.model.genomescope2:\n"
+            "  genome_survey.model.genomescope:\n"
             "    conda_env: genome-survey-test\n"
             "    required_tools:\n"
-            "      - genomescope2\n",
+            "      - genomescope.R\n",
             encoding="utf-8",
         )
         return envs_path
@@ -1732,7 +1744,7 @@ class GenomeSurveyEnvPreflightTests(unittest.TestCase):
                 dispositions,
                 {
                     "genome_survey.kmer_count.jellyfish": "not_started",
-                    "genome_survey.model.genomescope2": "not_started",
+                    "genome_survey.model.genomescope": "not_started",
                 },
             )
 
@@ -1814,7 +1826,7 @@ class GenomeSurveyEnvPreflightTests(unittest.TestCase):
             )
             # Stub conda that:
             #   - reports env ok for the env probe (`true`)
-            #   - reports `jellyfish` present but `genomescope2` missing
+            #   - reports `jellyfish` present but `genomescope` missing
             #   - executes jellyfish itself by writing the expected outputs
             conda_stub_dir = Path(tmpdir) / "conda-stub-bin"
             conda_stub_dir.mkdir()
@@ -1835,7 +1847,7 @@ class GenomeSurveyEnvPreflightTests(unittest.TestCase):
                 "    # Tool probe: positional $1 is the tool name "
                 "(5th arg of `sh -c ... preflight TOOL`).\n"
                 '    if [ "$5" = "jellyfish" ]; then exit 0; fi\n'
-                '    if [ "$5" = "genomescope2" ]; then exit 1; fi\n'
+                '    if [ "$5" = "genomescope.R" ]; then exit 1; fi\n'
                 "    exit 1\n"
                 "  fi\n"
                 '  if [ "$1" = "/bin/bash" ]; then\n'
@@ -1852,6 +1864,7 @@ class GenomeSurveyEnvPreflightTests(unittest.TestCase):
             # through to bash, which then needs jellyfish itself.
             jelly_stub_dir = Path(tmpdir) / "jelly-stub-bin"
             jelly_stub_dir.mkdir()
+            GenomeSurveyStageTests._fake_seqkit(jelly_stub_dir)
             jellyfish_stub = jelly_stub_dir / "jellyfish"
             jellyfish_stub.write_text(
                 "#!/bin/sh\n"
@@ -1861,6 +1874,7 @@ class GenomeSurveyEnvPreflightTests(unittest.TestCase):
                 "  printf 'fake-jf\\n' > \"$1\"\n"
                 "  exit 0\n"
                 "fi\n"
+                'if [ "$1" = "stats" ]; then echo "Total: 20"; exit 0; fi\n'
                 'if [ "$1" = "histo" ]; then\n'
                 "  printf '1\\t10\\n2\\t5\\n'\n"
                 "  exit 0\n"
@@ -1893,7 +1907,7 @@ class GenomeSurveyEnvPreflightTests(unittest.TestCase):
                         injected_resolver,
                     ),
                     patch(
-                        "app.stages.genome_survey.method_application.genomescope2."
+                        "app.stages.genome_survey.method_application.genomescope."
                         "resolve_method_env",
                         injected_resolver,
                     ),
@@ -1905,8 +1919,8 @@ class GenomeSurveyEnvPreflightTests(unittest.TestCase):
             self.assertEqual(result["supervision_state"], "failed_terminal")
             survey = result["stage_outputs"]["genome_survey"]
             self.assertEqual(survey["status"], "missing_tool")
-            self.assertEqual(survey["method_name"], "genome_survey.model.genomescope2")
-            self.assertIn("genomescope2", survey["missing_tools"])
+            self.assertEqual(survey["method_name"], "genome_survey.model.genomescope")
+            self.assertIn("genomescope.R", survey["missing_tools"])
             dispositions = {
                 event["summary"]["method_name"]: event["summary"]["disposition"]
                 for event in _ledger_events(result)
@@ -1916,7 +1930,7 @@ class GenomeSurveyEnvPreflightTests(unittest.TestCase):
                 dispositions,
                 {
                     "genome_survey.kmer_count.jellyfish": "completed",
-                    "genome_survey.model.genomescope2": "not_started",
+                    "genome_survey.model.genomescope": "not_started",
                 },
             )
 

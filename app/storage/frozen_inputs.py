@@ -50,6 +50,7 @@ from app.schemas.run_config import (
     RunConfig,
     canonicalize_run_config_paths,
 )
+from app.schemas.survey import NON_DIPLOID_SIZE_REQUIRED, survey_ploidy
 from app.storage.paths import SessionPaths, ensure_run_layout, validate_session_id
 
 FROZEN_INPUTS_SCHEMA_VERSION = 1
@@ -1155,6 +1156,12 @@ def _validate_new_submission(
     declarations: CanonicalInputDeclarations, config: RunConfig
 ) -> None:
     """Reject impossible new choices without reclassifying old runs as corrupt."""
+    if (
+        config.any_occurrence_allows_local_execution("genome_survey")
+        and declarations.manifest.genome_size_estimate is None
+        and survey_ploidy(config.shared_parameters) != 2
+    ):
+        raise FrozenInputValidationError(NON_DIPLOID_SIZE_REQUIRED)
     dedup = config.assembly_dedup
     if dedup and dedup.requires_read_depth:
         for step in config.requested_stages:

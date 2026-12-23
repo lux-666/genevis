@@ -1,0 +1,15 @@
+package_name: genomescope
+version_constraint: ">=1.0,<2"
+language: cli
+install_channel: upstream
+entry_patterns:
+  - "genomescope.R {histogram_tsv} {kmer_size} {read_length} {output_dir} -1"
+help_summary: "GenomeScope model fitting for genome-survey k-mer histograms."
+known_pitfalls:
+  - "Use the schatzlab GenomeScope 1.0 script for diploids only."
+  - "If the model summary does not yield genome size and no user genome size exists, assembly must stop."
+resource_defaults:
+  cpu_cores: 2
+  memory_gb: 8.0
+  gpu_required: false
+  walltime_hours: 2.0

@@ -14,6 +14,8 @@ from typing import Any, Literal, Mapping, cast
 
 from app.schemas.tui_intake import RecommendationPolicy
 
+_PLAN_STAGE_PARAMETERS = {"genome_survey": {"expert_review": "boolean"}}
+
 
 def run_tui(data_dir: str, *, resume_session: str | None = None) -> int:
     """Launch a new conversational run or route one durable TUI session."""
@@ -530,13 +532,16 @@ def _generate_plan_draft_with_configured_llm(plan: Any) -> Any:
         "for every stage listed in manual_only_stages because those stages have "
         "no local executor. "
         "Do not choose methods in this draft. The system fills fixed-stage "
-        "defaults (read_qc stats plus skip, Jellyfish plus GenomeScope2, "
+        "defaults (read_qc stats plus skip, Jellyfish plus GenomeScope 1, "
         "Purge_dups, QUAST plus BUSCO, AutoHiC, and minimap2); Assembly stays "
         "deferred until upstream evidence is available and must not receive "
         "method parameters in this draft. Fill only parameters that are explicit "
         "in the request/intake; do not invent ordinary planning defaults. Never "
         "invent paths, database provenance, species facts, genome size, or review "
-        "decisions. Do not fill runtime-derived catalog L2 parameters; omit them "
+        "decisions. Set stage_parameters.genome_survey.expert_review only when "
+        "the operator explicitly requests or declines Survey expert review. "
+        "Assembly recommendations do not imply Survey review. "
+        "Do not fill runtime-derived catalog L2 parameters; omit them "
         "so the existing UI can show them as deferred. Do not return Assembly "
         "method parameters. Hi-C presence alone must "
         "not enable hifiasm Hi-C phasing, and ONT presence alone must not enable "
@@ -577,6 +582,11 @@ def _plan_draft_context(plan: Any) -> dict[str, Any]:
             else {}
         ),
         "available_stages_in_order": available_stages,
+        "allowed_stage_parameters": {
+            stage: fields
+            for stage, fields in _PLAN_STAGE_PARAMETERS.items()
+            if stage in available_stages
+        },
         "requested_stage_scope": requested_scope,
         "canonical_t2t_workflow": list(recommended_workflow_template("t2t")),
         "manual_only_stages": sorted(MANUAL_ONLY_STAGES),
@@ -723,18 +733,21 @@ def _validate_llm_plan_parameters(
             )
 
     selected_stage_names = set(plan.selected_stage_names or [])
-    allowed_stage_parameters: dict[str, set[str]] = {}
     for stage, values in stage_parameters.items():
         if stage not in selected_stage_names:
             raise ValueError(
                 f"Plan Draft supplies parameters for unselected stage {stage!r}"
             )
-        unknown = set(values).difference(allowed_stage_parameters.get(stage, set()))
+        unknown = set(values).difference(_PLAN_STAGE_PARAMETERS.get(stage, {}))
         if unknown:
             raise ValueError(
                 f"Plan Draft contains unsupported stage parameters for {stage}: "
                 f"{sorted(unknown)}"
             )
+        if stage == "genome_survey":
+            from app.schemas.run_config import GenomeSurveyRunConfig
+
+            GenomeSurveyRunConfig.model_validate(values)
 
 
 def _executor_planning_parameters_by_method() -> dict[str, set[str]]:
