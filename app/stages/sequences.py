@@ -13,11 +13,18 @@ _BASES = frozenset("ACGTRYSWKMBDHVN")
 
 def validate_assembly_fasta(path: Path) -> None:
     """Check format, alphabet, nonempty sequences and unique identifiers."""
+    for _ in iter_assembly_fasta(path):
+        pass
+
+
+def iter_assembly_fasta(path: Path) -> Iterator[tuple[str, str]]:
+    """Yield validated records, rejecting duplicate scaffold identifiers."""
     seen: set[str] = set()
-    for name, _sequence in read_sequences(path, "fasta"):
+    for name, sequence in read_sequences(path, "fasta"):
         if name in seen:
             raise ValueError(f"duplicate scaffold identifier: {name}")
         seen.add(name)
+        yield name, sequence
 
 
 def _sequence(parts: list[str]) -> str:
@@ -119,12 +126,8 @@ def read_sequences(
 
 
 def fasta_records(path: Path) -> dict[str, str]:
-    records: dict[str, str] = {}
-    for name, sequence in read_sequences(path, "fasta"):
-        if name in records:
-            raise ValueError(f"duplicate scaffold identifier: {name}")
-        records[name] = sequence
-    return records
+    """Materialize an assembly for callers that need a dictionary."""
+    return dict(iter_assembly_fasta(path))
 
 
 def sequence_summary(records: Mapping[str, str]) -> dict[str, int]:

@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from app.stages.sequences import read_sequences
+from app.stages.sequences import iter_assembly_fasta
 from app.stages.t2t.algorithms import max_motif_copies
 
 
@@ -18,11 +18,7 @@ def measure_assembly(
     summary = {"scaffolds": 0, "total_bases": 0, "n_bases": 0, "internal_gaps": 0}
     examples: list[dict[str, Any]] = []
     gap_bases = 0
-    seen: set[str] = set()
-    for name, sequence in read_sequences(path, "fasta"):
-        if name in seen:
-            raise ValueError(f"duplicate scaffold identifier: {name}")
-        seen.add(name)
+    for name, sequence in iter_assembly_fasta(path):
         summary["scaffolds"] += 1
         summary["total_bases"] += len(sequence)
         summary["n_bases"] += sequence.count("N")

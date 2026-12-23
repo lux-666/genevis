@@ -91,6 +91,22 @@ def work_parts(state: TopLevelState, stage: str) -> tuple[str, ...]:
 
 
 def source(state: TopLevelState, stage: str) -> VerifiedExecutedCandidate:
+    return resolve_source_candidate(
+        state,
+        recorded_ref=loop(state, stage).get("source_ref"),
+        mismatch_message="finishing source resource/candidate mismatch",
+        changed_message="finishing original source changed",
+    )
+
+
+def resolve_source_candidate(
+    state: TopLevelState,
+    *,
+    recorded_ref: object,
+    mismatch_message: str = "current assembly resource does not match its candidate",
+    changed_message: str,
+) -> VerifiedExecutedCandidate:
+    """Resolve and verify the current assembly candidate once for finishing stages."""
     resource = resolve_stage_resource(state, resource_spec=assembly_resource_spec())
     candidate = load_executed_candidate_bundle(
         state["data_dir"],
@@ -102,10 +118,9 @@ def source(state: TopLevelState, stage: str) -> VerifiedExecutedCandidate:
         or ArtifactRef.model_validate(resource.metadata.get("primary_output_ref"))
         != candidate.primary_output_ref
     ):
-        raise ValueError("finishing source resource/candidate mismatch")
-    recorded = loop(state, stage).get("source_ref")
-    if recorded and ArtifactRef.model_validate(recorded) != candidate.ref:
-        raise ValueError("finishing original source changed")
+        raise ValueError(mismatch_message)
+    if recorded_ref and ArtifactRef.model_validate(recorded_ref) != candidate.ref:
+        raise ValueError(changed_message)
     return candidate
 
 

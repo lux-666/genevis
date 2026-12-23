@@ -39,13 +39,12 @@ from app.stages.base import append_route_trace, stage_work_dir
 from app.stages.base_polish.state import read_base_polish_stage_output as output
 from app.stages.base_polish.state import update_base_polish_stage_output as update
 from app.stages.base_polish.validation import compare_outputs, load_comparison
-from app.stages.finishing.advisor import loop, work_parts
+from app.stages.finishing.advisor import loop, resolve_source_candidate, work_parts
 from app.stages.finishing.read_inputs import write_normalized_fasta
 from app.stages.finishing.review import approved_proposal
 from app.stages.read_resolution import RuntimeReadMember, resolve_long_read_members
-from app.stages.resource_resolution import resolve_stage_resource, update_resource_ref
-from app.stages.resource_specs import assembly_resource_spec
-from app.stages.sequences import fasta_records, read_sequences
+from app.stages.resource_resolution import update_resource_ref
+from app.stages.sequences import read_sequences, validate_assembly_fasta
 from app.storage.artifacts import (
     PublishedArtifact,
     publish_or_recover_work_artifact,
@@ -102,21 +101,11 @@ def build_base_polish_graph() -> CompiledMethodGraph:
 
 
 def source_candidate(state: TopLevelState) -> VerifiedExecutedCandidate:
-    resource = resolve_stage_resource(state, resource_spec=assembly_resource_spec())
-    candidate = load_executed_candidate_bundle(
-        state["data_dir"],
-        state["session_id"],
-        ArtifactRef.model_validate(resource.metadata.get("candidate_bundle_ref")),
+    return resolve_source_candidate(
+        state,
+        recorded_ref=output(state).get("source_candidate_ref"),
+        changed_message="Base Polish source candidate changed",
     )
-    if resource.paths != [str(candidate.primary_output_path)] or (
-        ArtifactRef.model_validate(resource.metadata.get("primary_output_ref"))
-        != candidate.primary_output_ref
-    ):
-        raise ValueError("current assembly resource does not match its candidate")
-    recorded = output(state).get("source_candidate_ref")
-    if recorded and ArtifactRef.model_validate(recorded) != candidate.ref:
-        raise ValueError("Base Polish source candidate changed")
-    return candidate
 
 
 def enter_base_polish(state: TopLevelState) -> StateUpdate:
@@ -128,7 +117,7 @@ def enter_base_polish(state: TopLevelState) -> StateUpdate:
         if not step or not step["allow_local_execution"]:
             raise ValueError("Base Polish local execution is not authorized")
         candidate = source_candidate(state)
-        fasta_records(candidate.primary_output_path)
+        validate_assembly_fasta(candidate.primary_output_path)
         resolve_polish_read_members(state)
         return update(
             state,
