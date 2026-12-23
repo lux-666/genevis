@@ -128,21 +128,7 @@ from app.storage.parameter_evidence import (
 )
 from app.storage.paths import SessionPaths
 from tests.data_v2 import v2_run_dir
-
-
-class _FakeResponse:
-    def __init__(self, content: str):
-        self.content = content
-
-
-class _FakeModel:
-    def __init__(self, payload: dict):
-        self.payload = payload
-        self.messages = None
-
-    def invoke(self, messages):
-        self.messages = messages
-        return _FakeResponse(json.dumps(self.payload))
+from tests.test_parameter_persistence_v2 import _Model as _FakeModel
 
 
 def _extract_hifiasm_help_flags(help_text: str) -> set[str]:
@@ -1522,7 +1508,7 @@ class ParameterRecommendationNodeTests(unittest.TestCase):
         )
         self.assertEqual(assembly.get("parameter_attempts") or [], [])
 
-    def test_any_parsed_parameter_mapping_reaches_human_review(self):
+    def test_invalid_l2_submission_is_blocked_before_human_review(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             state = self._state(tmpdir)
             payload = _parameter_response(
@@ -1545,10 +1531,11 @@ class ParameterRecommendationNodeTests(unittest.TestCase):
                 request_validator=validate_recorded_parameter_request,
             )
 
-        self.assertEqual(assembly["status"], "blocked_human")
+        self.assertEqual(assembly["status"], "parameter_response_invalid")
+        self.assertIn("not cataloged as L2-adjustable", chain.response_parse["error"])
+        self.assertEqual(chain.recommendation["recommendation"], {})
         self.assertEqual(
-            chain.recommendation["recommendation"]["parameters"],
-            {"threads": 64, "purge_level": 9, "unknown_knob": "review-me"},
+            chain.model_response["raw_message"]["tool_calls"][0]["args"], payload
         )
 
     def test_execution_retry_gate_keeps_stderr_in_execution_artifact(self):

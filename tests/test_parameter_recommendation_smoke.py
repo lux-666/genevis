@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -54,7 +53,7 @@ def test_live_smoke_replays_request_without_approval_or_execution(
     request_path = _make_request(tmp_path)
     request_dto = load_request_artifact(request_path)
 
-    class LiveLikeModel:
+    class LiveLikeModel(_Model):
         def invoke(self, messages):
             assert messages == [
                 {
@@ -68,13 +67,13 @@ def test_live_smoke_replays_request_without_approval_or_execution(
                     ),
                 },
             ]
-            return SimpleNamespace(
-                content=json.dumps({"parameters": {}, "summary": "Tool defaults."})
-            )
+            return super().invoke(messages)
 
     with patch(
         "app.llm.parameters.assembly.recommender.build_chat_model",
-        return_value=LiveLikeModel(),
+        return_value=LiveLikeModel(
+            {"parameters": {"purge_level": 1}, "summary": "Fixture"}
+        ),
     ):
         result, _ = run_probe(
             model_request_ref=request_path, output_dir=tmp_path / "probe"
@@ -89,15 +88,11 @@ def test_live_smoke_rejects_unknown_parameter(tmp_path: Path, monkeypatch) -> No
     monkeypatch.setenv("GENE_AGENT_LLM_API_KEY", "smoke-key")
     request_path = _make_request(tmp_path)
 
-    class Model:
-        def invoke(self, _messages):
-            return SimpleNamespace(
-                content=json.dumps({"parameters": {"not_a_parameter": 1}})
-            )
-
     with patch(
         "app.llm.parameters.assembly.recommender.build_chat_model",
-        return_value=Model(),
+        return_value=_Model(
+            {"parameters": {"not_a_parameter": 1}, "summary": "Fixture"}
+        ),
     ):
         result, _ = run_probe(
             model_request_ref=request_path, output_dir=tmp_path / "probe"

@@ -119,10 +119,9 @@ def test_prompt_is_one_system_user_pair_without_response_example(
     assert messages[1]["content"].count("Reported parameter rationale.") == 1
     assert "Representative" not in json.dumps(messages)
     assert "explicit L2 parameters" in messages[0]["content"]
-    assert (
-        "Omit an L2 parameter when the tool default should apply"
-        in messages[0]["content"]
-    )
+    assert "submit_recommendation once" in messages[0]["content"]
+    assert "exploratory configuration" in messages[0]["content"]
+    assert "Return JSON only" not in messages[0]["content"]
     assert "Do not return observation IDs" in messages[0]["content"]
     assert "cross-method cases" in messages[0]["content"]
     assert "never foreign-tool keys" in messages[0]["content"]
@@ -139,7 +138,9 @@ def test_system_prompt_is_compact_and_requires_default_and_conflict_accounting(
     assert len(system) <= 1600
     assert "method_decision.fixed_options" in system
     assert "survey uncertainty or conflicts" in system
-    assert "evaluated defaults and missing evidence" in system
+    assert "effective_parameters and observed metrics" in system
+    assert "expected benefit, uncertainty and risks" in system
+    assert "Leave rerun decisions and evaluation plans to the caller" in system
     assert "defaults_by_build" in system and "adjustable_parameters" in system
     assert "even without an exact precedent" in system
 
@@ -167,3 +168,58 @@ def test_retry_context_is_rendered_exactly_from_the_strict_dto() -> None:
     rendered_request = json.loads(messages[1]["content"])
 
     assert rendered_request == request
+
+
+@pytest.mark.parametrize("method", ["hifiasm", "hifiasm_ont", "flye", "nextdenovo"])
+def test_assembly_forces_one_strict_submission_and_strips_only_nulls(method):
+    from unittest.mock import patch
+
+    from app.llm.parameters.assembly.recommender import recommend_assembly_parameters
+    from tests.test_parameter_persistence_v2 import _Model
+
+    request = _request_dto("assembly.candidate." + method)
+    if method == "nextdenovo":
+        params = {"read_cutoff": 1000}
+    elif method == "flye":
+        params = {"min_overlap": 1000, "asm_coverage": None}
+    else:
+        params = {"purge_level": 0, "fast_mode": False, "hom_cov": None}
+    request["adjustable_parameters"] = {
+        k: {"value_type": "boolean" if k == "fast_mode" else "int"} for k in params
+    }
+    model = _Model({"parameters": params, "summary": "Test"})
+    with patch(
+        "app.llm.parameters.assembly.recommender.build_chat_model", return_value=model
+    ):
+        decision = recommend_assembly_parameters(request)
+    assert decision.valid, decision.error
+    assert decision.parsed["parameters"] == {
+        k: v for k, v in params.items() if v is not None
+    }
+    assert model.binding["parallel_tool_calls"] is False
+    assert model.binding["tool_choice"]["function"]["name"] == "submit_recommendation"
+    (tool,) = model.binding["tools"]
+    function = tool["function"]
+    assert function["name"] == "submit_recommendation"
+    assert function["strict"] is True
+    assert function["parameters"]["properties"]["parameters"]["required"] == list(
+        params
+    )
+
+
+def test_rejected_fc_protocol_never_retries_as_text():
+    from unittest.mock import Mock, patch
+
+    from app.llm.parameters.assembly.recommender import recommend_assembly_parameters
+
+    model = Mock()
+    model.bind.side_effect = ValueError("unsupported strict tools")
+    with patch(
+        "app.llm.parameters.assembly.recommender.build_chat_model", return_value=model
+    ):
+        result = recommend_assembly_parameters(
+            _request_dto("assembly.candidate.hifiasm")
+        )
+    assert not result.valid and "unsupported strict tools" in result.error
+    assert result.model_call.output_method == "function_calling"
+    model.invoke.assert_not_called()

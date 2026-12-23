@@ -176,23 +176,21 @@ def _set_long_reads(state: dict, *paths: Path, platform: str = "cycloneseq") -> 
     ).to_dict()
 
 
-class _ParameterResponse:
-    def __init__(self, parameters: dict) -> None:
-        self.content = json.dumps(
-            {
-                "parameters": parameters,
-                "summary": "Return the explicit L2 parameters for this test.",
-            }
-        )
-
-
 class _ParameterModel:
-    def invoke(self, _messages: list[dict[str, str]]) -> _ParameterResponse:
-        request = json.loads(_messages[1]["content"])
-        parameters = (
-            {"read_cutoff": 1000} if request["method_id"].endswith("nextdenovo") else {}
+    def bind(self, **kwargs):
+        return self
+
+    def invoke(self, _messages: list[dict[str, str]]):
+        from tests.test_parameter_persistence_v2 import _Model
+
+        method = json.loads(_messages[1]["content"])["method_id"].rsplit(".", 1)[-1]
+        parameters = {
+            "nextdenovo": {"read_cutoff": 1000},
+            "flye": {"min_overlap": 1000},
+        }.get(method, {"purge_level": 1})
+        return _Model({"parameters": parameters, "summary": "Offline fixture."}).invoke(
+            _messages
         )
-        return _ParameterResponse(parameters)
 
 
 class _AssemblyMethodModel:

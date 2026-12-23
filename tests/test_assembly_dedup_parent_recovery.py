@@ -424,6 +424,7 @@ def test_assembly_modes_parent_cli_recovery(
 
     model = MethodModel()
     parameter_model = Mock(wraps=fixtures._ParameterModel())
+    parameter_model.bind.return_value = parameter_model
     with (
         patch("app.stages.assembly.decision.build_chat_model", return_value=model),
         patch(

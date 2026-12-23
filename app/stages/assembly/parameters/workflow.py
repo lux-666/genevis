@@ -400,10 +400,10 @@ def recommend_assembly_parameters(state: TopLevelState) -> StateUpdate:
                 method_name="assembly.parameter_recommender",
             ),
             invoke=lambda: invoke_assembly_parameter_model(
-                request_dto, messages=messages
+                request_dto, messages=messages, catalog=catalog
             ),
             restore=lambda record: restore_assembly_parameter_decision(
-                record, request_dto
+                record, request_dto, catalog=catalog
             ),
             publish=lambda result: write_artifact(
                 state,
@@ -412,6 +412,7 @@ def recommend_assembly_parameters(state: TopLevelState) -> StateUpdate:
                 model_response_record(
                     schema_version=2,
                     raw_response=result.raw_response,
+                    raw_message=result.raw_message,
                     valid=result.valid,
                     error=result.error,
                     model_id=result.model_id,

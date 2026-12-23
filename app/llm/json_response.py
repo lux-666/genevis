@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from typing import Any, Literal, Mapping, TypedDict, cast
+from typing import Any, Literal, Mapping, NotRequired, TypedDict, cast
 
 from app.llm.provenance import ModelCallProvenance
 
@@ -15,6 +15,7 @@ class ModelResponseRecord(TypedDict):
 
     schema_version: int
     raw_response: str
+    raw_message: NotRequired[dict[str, Any]]
     validity: ModelResponseValidity
     error: str | None
     model_id: str | None
@@ -65,6 +66,7 @@ def model_response_record(
     error: str | None,
     model_id: str | None,
     model_call: dict[str, Any] | None = None,
+    raw_message: dict[str, Any] | None = None,
 ) -> ModelResponseRecord:
     """Build the shared raw-response envelope used by persisted LLM evidence."""
 
@@ -78,6 +80,8 @@ def model_response_record(
             mode="json"
         ),
     }
+    if raw_message is not None:
+        record["raw_message"] = raw_message
     return validate_model_response_record(
         record,
         expected_schema_version=schema_version,
@@ -111,7 +115,7 @@ def validate_model_response_record(
         raise ValueError(f"{label} has an invalid error")
     if model_id is not None and not isinstance(model_id, str):
         raise ValueError(f"{label} has an invalid model_id")
-    return {
+    validated: ModelResponseRecord = {
         "schema_version": expected_schema_version,
         "raw_response": raw_response,
         "validity": cast(ModelResponseValidity, validity),
@@ -121,3 +125,8 @@ def validate_model_response_record(
             record.get("model_call", {})
         ).model_dump(mode="json"),
     }
+    if "raw_message" in record:
+        if not isinstance(record["raw_message"], dict):
+            raise ValueError(f"{label} has an invalid raw_message")
+        validated["raw_message"] = record["raw_message"]
+    return validated

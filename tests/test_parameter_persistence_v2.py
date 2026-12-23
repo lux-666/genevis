@@ -64,26 +64,40 @@ from app.storage.paths import SessionPaths, ensure_run_layout
 from app.storage.publish import publish_file
 
 
-class _Response:
-    def __init__(self, content: str) -> None:
-        self.content = content
-
-
 class _Model:
     def __init__(self, payload: dict) -> None:
         self.payload = payload
         self.messages: list[dict[str, str]] | None = None
 
-    def invoke(self, messages: list[dict[str, str]]) -> _Response:
+    def bind(self, **kwargs):
+        self.binding = kwargs
+        return self
+
+    def invoke(self, messages):
+        from langchain_core.messages import AIMessage
+
         self.messages = messages
-        return _Response(json.dumps(self.payload))
+        return AIMessage(
+            content="",
+            tool_calls=[
+                {
+                    "id": "offline-1",
+                    "type": "tool_call",
+                    "name": "submit_recommendation",
+                    "args": self.payload,
+                }
+            ],
+        )
 
 
 class _FailingModel:
     def __init__(self, run_dir: Path) -> None:
         self.run_dir = run_dir
 
-    def invoke(self, _messages: list[dict[str, str]]) -> _Response:
+    def bind(self, **kwargs):
+        return self
+
+    def invoke(self, _messages: list[dict[str, str]]) -> None:
         request_path = (
             self.run_dir
             / "artifacts"
@@ -350,6 +364,8 @@ def test_recommendation_persists_exact_request_and_keeps_checkpoint_compact(
         "payload_hash",
     ):
         assert internal_field not in user_message
+    assert chain.model_response["model_call"]["output_method"] == "function_calling"
+    assert chain.model_response["raw_message"]["tool_calls"][0]["args"] == model.payload
     assert chain.recommendation["recommendation"]["parameters"] == {
         "purge_level": 1,
         "read_length_cutoff": 3000,
@@ -676,7 +692,7 @@ def test_freeze_uses_approved_snapshot_after_mutable_genome_state_changes(
 
     with patch(
         "app.llm.parameters.assembly.recommender.build_chat_model",
-        return_value=_Model(_response()),
+        return_value=_Model(_response(purge_level=1)),
     ):
         recommendation_update = recommend_assembly_parameters(state)
     blocked = _blocked_state(state, recommendation_update)
@@ -1155,3 +1171,42 @@ def test_parameter_file_publication_is_idempotent_and_conflicts_fail_closed(
             method_name="assembly.candidate.test",
         )
     assert source.read_bytes() == b"set -e\necho changed\n"
+
+
+def test_baseline_keeps_empty_l2_and_skips_model(tmp_path):
+    state = _state(tmp_path)
+    state["stage_seeds"] = {"assembly": {"parameter_advisor": "deterministic_baseline"}}
+    with patch("app.llm.parameters.assembly.recommender.build_chat_model") as factory:
+        update = recommend_assembly_parameters(state)
+    factory.assert_not_called()
+    out = update["stage_outputs"]["assembly"]
+    assert out["status"] == "parameters_approved"
+    bundle = load_approved_parameter_chain_v3(
+        {**state, **update},
+        attempt=out["parameter_attempts"][0],
+        expected_stage="assembly",
+        expected_method_id="assembly.candidate.hifiasm_ont",
+        request_validator=validate_recorded_parameter_request,
+    )
+    assert bundle.approved_l2 == {}
+    assert bundle.chain.model_request["policy_skipped_model"] is True
+
+
+def test_prompt_json_response_without_raw_message_still_restores():
+    from app.llm.parameters.assembly.recommender import (
+        restore_assembly_parameter_decision,
+    )
+
+    decision = restore_assembly_parameter_decision(
+        {
+            "schema_version": 2,
+            "raw_response": '{"parameters":{}}',
+            "validity": "parsed",
+            "error": None,
+            "model_id": "historical",
+        },
+        {"recommendation_contract": "parameter_recommendation_v1"},
+    )
+    assert decision.valid
+    assert decision.parsed == {"parameters": {}, "summary": None}
+    assert decision.raw_message == {}

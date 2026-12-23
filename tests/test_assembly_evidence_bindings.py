@@ -107,7 +107,7 @@ def test_recovery_and_approval_reject_the_same_request(tmp_path, monkeypatch, fa
     monkeypatch.setattr(workflow, "write_artifact", publish)
     monkeypatch.setattr(
         "app.llm.parameters.assembly.recommender.build_chat_model",
-        lambda: persistence._Model(persistence._response()),
+        lambda: persistence._Model(persistence._response(purge_level=1)),
     )
     first = workflow.recommend_assembly_parameters(state)
     blocked = persistence._blocked_state(state, first)
