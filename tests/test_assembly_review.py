@@ -48,6 +48,7 @@ from app.stages.assembly_review.method_application.quast import (
 )
 from app.stages.assembly_review.nodes import (
     _assembly_review_accept_note,
+    _assembly_review_report_payload,
     _phase10_review_metrics,
     resolve_candidates,
 )
@@ -729,7 +730,7 @@ class AssemblyReviewStageTests(unittest.TestCase):
         state["stage_outputs"] = stage_outputs
         reference_patch = patch(
             "app.stages.assembly_review.statistics._related_species_reference_dir",
-            side_effect=lambda _out, *, state: self._test_reference_dir(state),
+            side_effect=lambda state, _species: self._test_reference_dir(state),
         )
         reference_patch.start()
         self.addCleanup(reference_patch.stop)
@@ -2758,6 +2759,52 @@ class AssemblyReviewCutoverTests(unittest.TestCase):
                 ],
                 SessionPaths.from_run_dir(state["data_dir"]).to_ref(report_ref),
             )
+
+    def test_review_packet_links_only_its_own_statistics(self):
+        from app.schemas.artifacts import (
+            ASSEMBLY_REVIEW_RELATED_SPECIES_STATISTICS_PACK,
+        )
+        from app.stages.assembly_review.method_application.support import (
+            write_json_artifact,
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            state = {
+                **_review_occurrence_state([]),
+                "session_id": "s1",
+                "data_dir": str(v2_run_dir(tmpdir, "s1")),
+            }
+            path = write_json_artifact(
+                state,
+                "statistics.json",
+                {"analysis_cohort": {"records": []}},
+                artifact_type=ASSEMBLY_REVIEW_RELATED_SPECIES_STATISTICS_PACK,
+            )
+            review = {"related_species_statistics_pack_ref": path}
+            payload = _assembly_review_report_payload(
+                state, review, report_kind="single_candidate_review"
+            )
+            ref = payload["raw_refs"]["related_species_statistics_pack_ref"]
+            self.assertEqual(Path(state["data_dir"]) / ref["path_ref"], Path(path))
+            self.assertEqual(
+                ref["artifact_type"], ASSEMBLY_REVIEW_RELATED_SPECIES_STATISTICS_PACK
+            )
+            self.assertNotIn("analysis_cohort", payload)
+            state["workflow_steps"].append(
+                {
+                    **state["workflow_steps"][-1],
+                    "step_id": "step-003-assembly_review",
+                    "review_target": {
+                        "resource_type": "assembly",
+                        "producer_step_id": "step-002-assembly_review",
+                    },
+                }
+            )
+            state["workflow_step_index"] = 3
+            with self.assertRaisesRegex(ValueError, "another review step"):
+                _assembly_review_report_payload(
+                    state, review, report_kind="single_candidate_review"
+                )
 
 
 if __name__ == "__main__":

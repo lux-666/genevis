@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import tempfile
 import unittest
+from contextlib import chdir
 from pathlib import Path
 from unittest.mock import patch
 
@@ -12,13 +13,14 @@ import nbformat
 
 from app.schemas.state import initial_state
 from app.stages.assembly_review.statistics import (
-    _extract_target_metrics_from_signals,
+    _target_measurements,
     build_related_species_statistics_and_notebook,
 )
+from app.storage.audit import audit_run_storage
 from tests.data_v2 import v2_run_dir
 
 
-def _candidate(candidate_id: str, method_name: str = "flye") -> dict:
+def _candidate(candidate_id: str, method_name: str = "assembly.candidate.flye") -> dict:
     return {
         "candidate_id": candidate_id,
         "method_name": method_name,
@@ -120,8 +122,7 @@ class AssemblyReviewStatisticsIntegrationTests(unittest.TestCase):
     def test_statistics_and_notebook_node_with_empty_snapshot(self):
         """Node handles a valid snapshot with no assembly rows."""
         with tempfile.TemporaryDirectory() as tmpdir:
-            # Create a valid reference snapshot with no assembly rows.
-            _empty_reference(tmpdir)
+            reference = _empty_reference(tmpdir)
 
             state = self._state(
                 tmpdir,
@@ -138,7 +139,9 @@ class AssemblyReviewStatisticsIntegrationTests(unittest.TestCase):
                 }
             }
 
-            update = _run_statistics(state, _empty_reference(tmpdir))
+            update = _run_statistics(state, reference)
+            # A crash after publication can leave the original checkpoint in place.
+            self.assertEqual(_run_statistics(state, reference), update)
 
             ar_out = update["stage_outputs"]["assembly_review"]
             self.assertNotIn("related_species_statistics_pack", ar_out)
@@ -286,46 +289,105 @@ class AssemblyReviewStatisticsIntegrationTests(unittest.TestCase):
 
             self.assertEqual(update, {})
 
-    def test_comparative_figures_written_when_data_available(self):
-        """Render figures and record refs when analysis-cohort records exist."""
-        # This test would need a real NCBI snapshot or a comprehensive synthetic
-        # fixture. For now, unit tests in test_assembly_review_notebook.py prove
-        # render_statistics_figures works, while the unavailable-snapshot test
-        # above proves the node wiring handles the empty case. A full end-to-end
-        # test with a populated cohort would require setting up a synthetic
-        # TSV/lineage/manifest in the reference directory.
-        pass
+    def test_published_notebook_reads_indexed_comparison_data(self):
+        """Use the published data and code cell with a populated reference."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            state = self._state(
+                tmpdir,
+                "figures",
+                "session_id: figures\nassets: []\n"
+                "user_metadata: {target_species: Fixture species}\n",
+            )
+            state["stage_outputs"] = {
+                "assembly_review": {
+                    "status": "evaluated",
+                    "candidates": [_candidate("c1")],
+                    "signals": [
+                        {
+                            "candidate_id": "c1",
+                            "signal_name": "quast",
+                            "status": "available",
+                            "metadata": {"metrics": {"n50": 15, "total_length": 300}},
+                        },
+                        {
+                            "candidate_id": "c1",
+                            "signal_name": "busco",
+                            "status": "available",
+                            "metadata": {
+                                "metrics": {"complete_percent": 95},
+                                "provenance": {"lineage_name": "fish_odb10"},
+                            },
+                        },
+                    ],
+                }
+            }
+            ref = _empty_reference(tmpdir)
+            (ref / "Metazoa.ncbi.tsv").write_text(
+                "Current Accession\tOrganism Name\tOrganism Taxonomic ID\t"
+                "Assembly Stats Contig N50\tAssembly Stats Scaffold N50\t"
+                "Assembly Stats Total Sequence Length\tAnnotation BUSCO Lineage\t"
+                "Annotation BUSCO Complete\n"
+                "GCA_011.1\tFixture species\t1\t10\t100\t400\tfish_odb10\t0.97\n"
+                "GCA_012.1\tFixture species\t2\t20\t200\t500\tfish_odb12\t0.89\n"
+                "GCA_013.1\tFixture species\t3\t\t300\t500\tfish_odb10\t\n"
+            )
+            state.update(_run_statistics(state, ref))
+            root = Path(state["data_dir"])
+            index_path = root / "artifacts/index.jsonl"
+            ledger_path = root / "ledger/events.jsonl"
+            index = index_path.read_text().splitlines()
+            events = ledger_path.read_bytes()
+            self.assertEqual(_run_statistics(state, ref), {})
+            self.assertEqual(index_path.read_text().splitlines(), index)
+            self.assertEqual(ledger_path.read_bytes(), events)
+            files = {
+                entry["artifact_type"]: root / entry["path_ref"]
+                for entry in map(json.loads, index)
+                if entry["workflow_step_id"] == "step-002-assembly_review"
+            }
+            stats = files["assembly_review.related_species_statistics_pack"]
+            nb = files["assembly_review.comparative_notebook"]
+            self.assertTrue(files["assembly_review.figure.n50_distribution"].is_file())
+            audit = audit_run_storage(root)
+            self.assertEqual(
+                audit["artifact_index"]["verified_record_count"], len(index)
+            )
+            pack = json.loads(stats.read_text())
+            self.assertEqual(pack["target_position"]["n50_percentile"], 50)
+            self.assertEqual(pack["target_position"]["busco_complete_percentile"], 0)
+            notebook = nbformat.read(nb, as_version=4)
+            (cell,) = [c for c in notebook.cells if c.cell_type == "code"]
+            context = {}
+            with chdir(nb.parent):
+                exec(cell.source.replace("%matplotlib inline\n", ""), context)
+            context["plt"].close(context["fig"])
+            self.assertEqual(context["statistics_pack"], pack)
+            self.assertEqual(sorted(context["contig_n50_bp"]), [10, 20])
 
-    def test_extract_target_metrics_returns_none_for_multiple_candidates(self):
-        """Metric extraction returns None when multiple candidates exist."""
-        ar_out_multi = {
-            "candidates": [
-                {"candidate_id": "c1", "method_name": "flye"},
-                {"candidate_id": "c2", "method_name": "hifiasm"},
-            ],
-            "signals": [
-                {
-                    "candidate_id": "c1",
-                    "signal_name": "quast",
-                    "status": "available",
-                    "metadata": {"metrics": {"n50": 100000, "total_length": 400000000}},
-                },
-                {
-                    "candidate_id": "c2",
-                    "signal_name": "quast",
-                    "status": "available",
-                    "metadata": {"metrics": {"n50": 150000, "total_length": 420000000}},
-                },
-            ],
-        }
+            figures = state["stage_outputs"]["assembly_review"]["comparative_figures"]
+            other = (
+                root
+                / "artifacts/steps/step-003-assembly_review"
+                / "assembly_review/figures/n50_distribution.png"
+            )
+            other.parent.mkdir(parents=True)
+            other.write_bytes(Path(figures["n50_distribution"]).read_bytes())
+            figures["n50_distribution"] = str(other)
+            with self.assertRaisesRegex(ValueError, "this review step"):
+                _run_statistics(state, ref)
+            self.assertEqual(index_path.read_text().splitlines(), index)
+            self.assertEqual(ledger_path.read_bytes(), events)
 
-        result = _extract_target_metrics_from_signals(ar_out_multi)
-        self.assertIsNone(result)
+    def test_multiple_candidates_have_no_single_target(self):
+        self.assertEqual(
+            _target_measurements({"candidates": [_candidate("c1"), _candidate("c2")]}),
+            (None, None),
+        )
 
     def test_extract_target_metrics_works_for_single_candidate(self):
         """Metric extraction returns metrics for exactly one candidate."""
         ar_out_single = {
-            "candidates": [{"candidate_id": "c1", "method_name": "flye"}],
+            "candidates": [_candidate("c1")],
             "signals": [
                 {
                     "candidate_id": "c1",
@@ -344,19 +406,74 @@ class AssemblyReviewStatisticsIntegrationTests(unittest.TestCase):
                     "signal_name": "busco",
                     "status": "available",
                     "metadata": {
-                        "metrics": {"complete_percent": 95.2, "duplicated_percent": 1.3}
+                        "metrics": {
+                            "complete_percent": 95.2,
+                            "duplicated_percent": 1.3,
+                            "single_copy_percent": 93.9,
+                            "fragmented_percent": 2.5,
+                            "missing_percent": 2.3,
+                        }
                     },
                 },
             ],
         }
 
-        result = _extract_target_metrics_from_signals(ar_out_single)
+        result, lineage = _target_measurements(ar_out_single)
+        self.assertIsNone(lineage)
         self.assertIsNotNone(result)
         self.assertEqual(result["n50_bp"], 123456.0)
         self.assertEqual(result["assembly_size_bp"], 500000000.0)
         self.assertEqual(result["gc_percent"], 42.5)
         self.assertEqual(result["busco_complete_percent"], 95.2)
         self.assertEqual(result["busco_duplicated_percent"], 1.3)
+
+        self.assertEqual(result["busco_single_copy_percent"], 93.9)
+        self.assertEqual(result["busco_fragmented_percent"], 2.5)
+        self.assertEqual(result["busco_missing_percent"], 2.3)
+
+    def test_busco_lineage_follows_the_measurement_used_for_the_candidate(self):
+        def signal(value, lineage):
+            return {
+                "candidate_id": "c1",
+                "signal_name": "busco",
+                "status": "available",
+                "metadata": {
+                    "metrics": {"complete_percent": value},
+                    "provenance": {"lineage_name": lineage},
+                },
+            }
+
+        old, current = signal(10, "first_odb10"), signal(90, "last_odb12")
+        state = {"candidates": [_candidate("c1")], "signals": [old, current]}
+        self.assertEqual(
+            _target_measurements(state), ({"busco_complete_percent": 90}, "last_odb12")
+        )
+        current["status"] = "failed"
+        self.assertEqual(
+            _target_measurements(state), ({"busco_complete_percent": 10}, "first_odb10")
+        )
+        old["metadata"] = {
+            "lineage_name": "wrong_source",
+            "metrics": {"complete_percent": 10},
+        }
+        self.assertIsNone(_target_measurements(state)[1])
+
+    def test_unconfirmed_contig_level_keeps_length_without_ranking_n50(self):
+        quast = {
+            "candidate_id": "c1",
+            "signal_name": "quast",
+            "status": "available",
+            "metadata": {"metrics": {"n50": 123456, "total_length": 500000000}},
+        }
+        scaffold = _candidate("c1", "hic_scaffolding")
+        scaffold["primary_output_ref"]["artifact_type"] = (
+            "hic_scaffolding.chromosome_scaffolded_assembly"
+        )
+        for candidate in (scaffold, _candidate("c1", "inventory.registered_assembly")):
+            metrics, _ = _target_measurements(
+                {"candidates": [candidate], "signals": [quast]}
+            )
+            self.assertEqual(metrics, {"assembly_size_bp": 500000000})
 
 
 if __name__ == "__main__":

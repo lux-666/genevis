@@ -97,8 +97,9 @@ from app.stages.assembly_review.state import (
     update_assembly_review_output,
 )
 from app.stages.assembly_review.statistics import (
-    _candidate_metrics,
+    _candidate_measurements,
     _json_artifact_payload_matches,
+    statistics_pack_ref,
 )
 from app.stages.base import (
     absolute_data_dir,
@@ -578,7 +579,7 @@ def _phase10_review_metrics(
         candidate_id = signals[0].get("candidate_id")
     if not candidate_id:
         return {}
-    nested = _candidate_metrics(str(candidate_id), signals)
+    nested, _ = _candidate_measurements(str(candidate_id), signals)
     quast = dict(nested.get("quast") or {})
     busco = dict(nested.get("busco") or {})
     metrics: dict[str, Any] = {}
@@ -1591,13 +1592,14 @@ def generate_candidate_comparison(state: TopLevelState) -> StateUpdate:
     comparison_candidates = []
     for candidate in candidates:
         candidate_id = candidate.get("candidate_id", "unknown")
+        metrics, _ = _candidate_measurements(candidate_id, signals)
         entry = {
             "candidate_id": candidate_id,
             "method_name": candidate.get("method_name"),
             "source": candidate.get("source"),
             "status": candidate.get("status", "unknown"),
             "parameters": _candidate_parameters(candidate, assembly_out),
-            "metrics": _candidate_metrics(candidate_id, signals),
+            "metrics": metrics,
         }
         comparison_candidates.append(entry)
 
@@ -1700,6 +1702,12 @@ def _assembly_review_report_payload(
     assembly_out = (state.get("stage_outputs") or {}).get("assembly", {})
     eval_bundle = _read_eval_bundle(ar_out.get("eval_bundle_ref"))
     review_plan = ar_out.get("review_plan") or {}
+    statistics_ref_payload = None
+    statistics_ref = ar_out.get("related_species_statistics_pack_ref")
+    if statistics_ref:
+        statistics_ref_payload = statistics_pack_ref(state, statistics_ref).model_dump(
+            mode="json"
+        )
     return {
         "artifact_type": ASSEMBLY_REVIEW_PACKET,
         "quality_observations": [
@@ -1729,6 +1737,7 @@ def _assembly_review_report_payload(
             "related_species_evidence_pack_ref": ar_out.get(
                 "related_species_evidence_pack_ref"
             ),
+            "related_species_statistics_pack_ref": statistics_ref_payload,
         },
         "related_species_sanity_check": dict(
             ar_out.get("related_species_evidence_pack") or {}
@@ -1787,6 +1796,7 @@ def _candidate_report_row(
     candidate_signals = [
         signal for signal in signals if signal.get("candidate_id") == candidate_id
     ]
+    metrics, _ = _candidate_measurements(candidate_id, candidate_signals)
     return {
         "candidate_id": candidate_id,
         "method_name": candidate.get("method_name"),
@@ -1795,7 +1805,7 @@ def _candidate_report_row(
         "primary_output_ref": candidate["primary_output_ref"],
         "final_assembly_ref": _candidate_primary_output_path(state, candidate),
         "parameters": _candidate_parameters(candidate, assembly_out),
-        "metrics": _candidate_metrics(candidate_id, signals),
+        "metrics": metrics,
         "signals": _signal_status_buckets(candidate_signals),
         "metric_refs_by_signal": {
             str(signal.get("signal_name")): [

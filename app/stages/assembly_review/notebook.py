@@ -17,6 +17,7 @@ export.
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
@@ -35,6 +36,13 @@ from matplotlib.collections import PolyCollection
 from matplotlib.lines import Line2D
 from nbformat.v4 import new_code_cell, new_markdown_cell, new_notebook
 
+from app.reference.ncbi import (
+    BUSCO_COMPONENTS,
+    POSITION_METRICS,
+    STATISTICS_CONTIG_N50_FIELD,
+    busco_matches_lineage,
+)
+
 plt.switch_backend("Agg")
 
 
@@ -52,8 +60,15 @@ class _WriteNotebook(Protocol):
 
 _new_code_cell = cast(_NewCell, new_code_cell)
 _new_markdown_cell = cast(_NewCell, new_markdown_cell)
-_new_notebook = cast(_NewNotebook, new_notebook)
 _write_notebook = cast(_WriteNotebook, nbformat.write)
+
+
+def _new_notebook(*, cells: list[NotebookNode]) -> NotebookNode:
+    # nbformat assigns random IDs, which otherwise break immutable publication
+    # when a crash leaves the checkpoint behind the published report.
+    for index, cell in enumerate(cells):
+        cell["id"] = f"review-{index}"
+    return cast(_NewNotebook, new_notebook)(cells=cells)
 
 
 DISCLAIMER = (
@@ -162,65 +177,37 @@ def _add_disclaimer(fig: Figure) -> None:
 # --- Data extraction --------------------------------------------------------
 
 
-def _n50_values(records: list[dict[str, Any]]) -> list[float]:
-    values = []
-    for record in records:
-        # Prefer scaffold N50 to match the precedence used in percentile computation.
-        n50 = record.get("scaffold_n50_bp")
-        if n50 is None:
-            n50 = record.get("contig_n50_bp")
-        if n50 is not None:
-            values.append(n50)
-    return values
-
-
-def _field_values(records: list[dict[str, Any]], key: str) -> list[float]:
-    return [record[key] for record in records if record.get(key) is not None]
-
-
-# Per-metric config for the four combined distribution figures. `scale` converts
-# raw units to the friendly axis unit; `target_key`/`pct_key` pull the target value
-# and its precomputed percentile; `fmt` renders values for annotations.
+# Presentation only. POSITION_METRICS owns comparable observations and targets.
 class _DistributionSpec(TypedDict):
     title: str
     ylabel: str
     scale: float
-    target_key: str | None
-    pct_key: str | None
     fmt: Callable[[float], str]
 
 
 _DIST_SPECS: dict[str, _DistributionSpec] = {
-    "n50_distribution": {
+    "n50": {
         "title": "Contig N50",
         "ylabel": "Contig N50 (Mb)",
         "scale": 1e-6,
-        "target_key": "n50_bp",
-        "pct_key": "n50_percentile",
-        "fmt": lambda v: f"{v:.2f} Mb",
+        "fmt": lambda v: f"{v:.4g} Mb",
     },
-    "assembly_size_distribution": {
+    "assembly_size": {
         "title": "Assembly size",
         "ylabel": "Total sequence length (Mb)",
         "scale": 1e-6,
-        "target_key": "assembly_size_bp",
-        "pct_key": "assembly_size_percentile",
-        "fmt": lambda v: f"{v:,.0f} Mb",
+        "fmt": lambda v: f"{v:,.5g} Mb",
     },
-    "gc_distribution": {
+    "gc": {
         "title": "GC content",
         "ylabel": "GC content (%)",
         "scale": 1.0,
-        "target_key": "gc_percent",
-        "pct_key": "gc_percentile",
         "fmt": lambda v: f"{v:.1f} %",
     },
-    "chromosome_count_distribution": {
+    "chromosome_count": {
         "title": "Chromosome count",
         "ylabel": "Chromosome count (n)",
         "scale": 1.0,
-        "target_key": None,  # no target chromosome count in the data model
-        "pct_key": None,
         "fmt": lambda v: f"{v:.0f}",
     },
 }
@@ -327,7 +314,7 @@ def _draw_distribution(
     if target_value is not None:
         lines.append(f"target = {spec['fmt'](target_value * scale)}")
         if percentile is not None:
-            lines.append(f"target pct = {percentile:.0f}th")
+            lines.append(f"percentile = {percentile:.1f}")
     ax.text(
         0.03,
         0.97,
@@ -357,30 +344,40 @@ _BUSCO_ROW_CAP = 15  # cap reference rows so the chart stays readable
 
 
 def _busco_segments(busco: dict[str, Any]) -> list[float] | None:
-    """Return [single_copy, duplicated, fragmented, missing] percentages, or None.
+    """Return reported BUSCO composition, or ``None`` when it is incomplete.
 
-    Falls back to complete - duplicated for single-copy, and folds any unknown
-    remainder into Missing so each bar sums to ~100%.
+    Single-copy can be derived from Complete minus Duplicated because those are
+    the two components of Complete. Unknown Fragmented or Missing values are
+    never silently assigned to Missing.
     """
     if not busco:
         return None
     complete = busco.get("complete")
     duplicated = busco.get("duplicated")
-    if complete is None and duplicated is None:
-        return None
-    complete = complete if complete is not None else 0.0
-    duplicated = duplicated if duplicated is not None else 0.0
     single = busco.get("single_copy")
-    if single is None:
-        single = max(complete - duplicated, 0.0)
+    if single is None and complete is not None and duplicated is not None:
+        if complete < duplicated:
+            return None
+        single = complete - duplicated
     fragmented = busco.get("fragmented")
     missing = busco.get("missing")
-    if fragmented is None or missing is None:
-        # Only complete/duplicated are known (e.g. the target): fold remainder
-        # into Missing.
-        fragmented = 0.0 if fragmented is None else fragmented
-        missing = max(100.0 - single - duplicated - fragmented, 0.0)
+    if single is None or duplicated is None or fragmented is None or missing is None:
+        return None
     return [single, duplicated, fragmented, missing]
+
+
+def _prepare_busco_comparison(
+    statistics_pack: dict[str, Any],
+    records: list[dict[str, Any]],
+    target_metrics: dict[str, float],
+) -> tuple[list[dict[str, Any]], dict[str, float]]:
+    """Select comparable BUSCO records and target values for the figure."""
+    lineage = statistics_pack.get("computed_summary", {}).get("busco_lineage")
+    target_lineage = statistics_pack.get("target_position", {}).get("busco_lineage")
+    comparable = [r for r in records if busco_matches_lineage(r, lineage)]
+    if not comparable or target_lineage != lineage:
+        return comparable, {}
+    return comparable, target_metrics
 
 
 def _draw_busco(
@@ -391,32 +388,32 @@ def _draw_busco(
     "Horizontal stacked BUSCO bars; target on top, references sorted by completeness."
     rows: list[tuple[str, list[float], bool]] = []
 
-    if target_metrics and (
-        target_metrics.get("busco_complete_percent") is not None
-        or target_metrics.get("busco_duplicated_percent") is not None
-    ):
+    if target_metrics:
         seg = _busco_segments(
             {
-                "complete": target_metrics.get("busco_complete_percent"),
-                "duplicated": target_metrics.get("busco_duplicated_percent"),
+                component: target_metrics.get(f"busco_{component}_percent")
+                for component in BUSCO_COMPONENTS
             }
         )
         if seg is not None:
             rows.append(("Target assembly", seg, True))
 
+    species_counts = Counter(r.get("organism_name") for r in records)
     ref_rows: list[tuple[str, list[float], float]] = []
     for record in records:
         seg = _busco_segments(record.get("busco") or {})
         if seg is None:
             continue
-        name = record.get("organism_name") or record.get("accession") or "reference"
+        name = record.get("organism_name")
+        if not name or species_counts[name] > 1:
+            name = record.get("accession") or name or "reference"
         ref_rows.append((name, seg, seg[0] + seg[1]))
     ref_rows.sort(key=lambda r: r[2], reverse=True)  # best completeness first
     hidden = max(0, len(ref_rows) - _BUSCO_ROW_CAP)
     for name, seg, _complete in ref_rows[:_BUSCO_ROW_CAP]:
         rows.append((name, seg, False))
 
-    if not rows:
+    if not ref_rows:
         return False
 
     # rows = [target, best_ref, …]; reverse the y-axis so row 0 (target) sits on top.
@@ -448,29 +445,29 @@ def _draw_busco(
 
     ax.set_xlim(0, 100)
     ax.set_xlabel("BUSCO genes (%)")
-    ax.set_title("BUSCO completeness composition")
+    lineage = (records[0].get("busco") or {}).get("lineage")
+    ax.set_title(f"BUSCO completeness ({lineage})")
     ax.spines["left"].set_visible(False)
     ax.tick_params(axis="y", length=0)
     ax.grid(axis="x", color=C_GRID, linewidth=0.7, zorder=0)
     ax.set_axisbelow(True)
     ax.legend(
         loc="upper center",
-        bbox_to_anchor=(0.5, -0.11),
+        bbox_to_anchor=(0.5, -0.20),
         ncol=4,
         fontsize=8,
         columnspacing=1.2,
         handlelength=1.2,
         borderaxespad=0.0,
     )
-    caption = (
-        "Target Fragmented+Missing shown as one segment "
-        "(only Complete/Duplicated reported)."
-    )
+    caption = "Reference assemblies only (NCBI annotation)."
+    if any(row[2] for row in rows):
+        caption = "NCBI annotation vs. run measurements. Descriptive comparison only."
     if hidden:
         caption += f"  {hidden} further reference(s) not shown."
     ax.text(
         0.0,
-        -0.2,
+        -0.31,
         caption,
         transform=ax.transAxes,
         fontsize=7,
@@ -492,30 +489,32 @@ def _draw_scatter(
     Target is a red star.
     """
     xs, ys, comp = [], [], []
+    lineages = set()
     for record in records:
         size = record.get("total_sequence_length_bp")
-        # Prefer scaffold N50 to match the precedence used in percentile computation.
-        n50 = record.get("scaffold_n50_bp")
-        if n50 is None:
-            n50 = record.get("contig_n50_bp")
-        if size is None or n50 is None:
+        n50 = record.get(STATISTICS_CONTIG_N50_FIELD)
+        if size is None or n50 is None or n50 <= 0:
             continue
         xs.append(size * 1e-6)
         ys.append(n50 * 1e-6)
         busco = record.get("busco") or {}
         comp.append(busco.get("complete"))
+        lineages.add(busco.get("lineage"))
     if not xs:
         return False
 
     xs_a, ys_a = np.asarray(xs), np.asarray(ys)
     comp_present = [c for c in comp if c is not None]
-    size_encoded = len(comp_present) >= 3
+    size_encoded = (
+        len(comp_present) == len(xs) >= 3
+        and len(lineages) == 1
+        and None not in lineages
+        and max(comp_present) > min(comp_present)
+    )
     if size_encoded:
         lo, hi = min(comp_present), max(comp_present)
-        span = (hi - lo) or 1.0
-        sizes = np.array(
-            [30 + 130 * ((c - lo) / span) if c is not None else 45 for c in comp]
-        )
+        span = hi - lo
+        sizes = np.array([30 + 130 * ((c - lo) / span) for c in comp_present])
     else:
         sizes = np.full(len(xs), 55.0)
 
@@ -538,14 +537,14 @@ def _draw_scatter(
         label="reference",
     )
 
-    if (
-        target_metrics
-        and target_metrics.get("assembly_size_bp") is not None
-        and target_metrics.get("n50_bp") is not None
-    ):
+    target = target_metrics or {}
+    has_target = (
+        target.get("assembly_size_bp") is not None and target.get("n50_bp", 0) > 0
+    )
+    if has_target:
         ax.scatter(
-            [target_metrics["assembly_size_bp"] * 1e-6],
-            [target_metrics["n50_bp"] * 1e-6],
+            [target["assembly_size_bp"] * 1e-6],
+            [target["n50_bp"] * 1e-6],
             marker="*",
             s=380,
             color=C_TARGET,
@@ -556,6 +555,7 @@ def _draw_scatter(
         )
 
     ax.set_yscale("log")
+    ax.locator_params(axis="x", nbins=4)
     ax.set_xlabel("Total sequence length (Mb)")
     ax.set_ylabel("Contig N50 (Mb, log scale)")
     ax.set_title("N50 vs assembly size")
@@ -582,7 +582,7 @@ def _draw_scatter(
         ),
         Line2D([], [], color=C_MEDIAN, linestyle="--", label="cohort median"),
     ]
-    ax.legend(handles=handles, loc="best")
+    ax.legend(handles=handles if has_target else [handles[0], handles[2]], loc="best")
     if size_encoded:
         ax.text(
             0.03,
@@ -684,6 +684,9 @@ skips
     target_position = statistics_pack.get("target_position", {}) or {}
     computed_summary = statistics_pack.get("computed_summary", {}) or {}
     target_metrics = target_metrics or {}
+    busco_records, busco_target_metrics = _prepare_busco_comparison(
+        statistics_pack, analysis_records, target_metrics
+    )
     figures: dict[str, str] = {}
 
     def _save(name: str, fig: Figure) -> None:
@@ -694,27 +697,36 @@ skips
         plt.close(fig)
         figures[name] = str(png_path.resolve())
 
-    # Per-metric raw value lists, keyed by figure name.
-    dist_values = {
-        "n50_distribution": _n50_values(analysis_records),
-        "assembly_size_distribution": _field_values(
-            analysis_records, "total_sequence_length_bp"
-        ),
-        "gc_distribution": _field_values(analysis_records, "gc_percent"),
-        "chromosome_count_distribution": _field_values(
-            analysis_records, "chromosome_count"
-        ),
-    }
+    def unavailable(ax: Axes, title: str) -> None:
+        ax.set_axis_off()
+        ax.set_title(title)
+        ax.text(
+            0.5,
+            0.5,
+            "No comparable data",
+            ha="center",
+            va="center",
+            color=C_MEDIAN,
+            transform=ax.transAxes,
+        )
 
-    # 1–3 + 5. Combined distribution figures.
-    for name, spec in _DIST_SPECS.items():
-        values = dist_values[name]
+    summary = plt.figure(figsize=_SUMMARY_SIZE)
+    gs = summary.add_gridspec(
+        2, 4, hspace=0.55, wspace=0.60, left=0.145, right=0.985, top=0.90, bottom=0.15
+    )
+
+    # Draw the standalone and summary panels from the same observations.
+    for col, (metric, spec) in enumerate(_DIST_SPECS.items()):
+        panel = summary.add_subplot(gs[0, col])
+        _panel_label(panel, "ABCD"[col])
+        field, target_key = POSITION_METRICS.get(metric, (metric, None))
+        values = [row[field] for row in analysis_records if row.get(field) is not None]
         if not values:
+            unavailable(panel, spec["title"])
             continue
-        target_key = spec["target_key"]
-        percentile_key = spec["pct_key"]
         tv = target_metrics.get(target_key) if target_key else None
-        pct = target_position.get(percentile_key) if percentile_key else None
+        pct = target_position.get(f"{metric}_percentile") if target_key else None
+        _draw_distribution(panel, spec, values, tv, pct)
         fig, ax = plt.subplots(figsize=_FIG_SIZE)
         _draw_distribution(ax, spec, values, tv, pct)
         if any(
@@ -724,115 +736,64 @@ skips
         ):
             ax.legend(loc="upper right")
         title = spec["title"]
-        if name == "chromosome_count_distribution":
+        if metric == "chromosome_count":
             title += f" {KARYOTYPE_CAPTION}"
         ax.set_title(f"{title} — related-species cohort")
         fig.tight_layout(rect=(0, 0.04, 1, 1))
-        _save(name, fig)
+        _save(f"{metric}_distribution", fig)
 
-    # 4. BUSCO composition.
-    fig, ax = plt.subplots(figsize=(7.4, 5.2))
-    if _draw_busco(ax, analysis_records, target_metrics):
+    panel = summary.add_subplot(gs[1, :2])
+    _panel_label(panel, "E")
+    if _draw_busco(panel, busco_records, busco_target_metrics):
+        fig, ax = plt.subplots(figsize=(7.4, 5.2))
+        _draw_busco(ax, busco_records, busco_target_metrics)
         fig.tight_layout(rect=(0, 0.08, 1, 1))
         _save("busco_comparison", fig)
     else:
-        plt.close(fig)
+        unavailable(panel, "BUSCO composition")
 
-    # 6. N50 vs assembly size scatter.
-    fig, ax = plt.subplots(figsize=_FIG_SIZE)
-    if _draw_scatter(ax, analysis_records, target_metrics):
+    panel = summary.add_subplot(gs[1, 2])
+    _panel_label(panel, "F")
+    if _draw_scatter(panel, analysis_records, target_metrics):
+        fig, ax = plt.subplots(figsize=_FIG_SIZE)
+        _draw_scatter(ax, analysis_records, target_metrics)
         fig.tight_layout(rect=(0, 0.04, 1, 1))
         _save("n50_vs_assembly_size", fig)
     else:
-        plt.close(fig)
+        unavailable(panel, "Contig N50 vs assembly size")
 
-    # 7. Cohort composition.
-    fig, ax = plt.subplots(figsize=_FIG_SIZE)
-    if _draw_composition(ax, computed_summary):
+    panel = summary.add_subplot(gs[1, 3])
+    _panel_label(panel, "G")
+    if _draw_composition(panel, computed_summary):
+        fig, ax = plt.subplots(figsize=_FIG_SIZE)
+        _draw_composition(ax, computed_summary)
         fig.tight_layout(rect=(0, 0.04, 1, 1))
         _save("cohort_composition", fig)
     else:
-        plt.close(fig)
+        unavailable(panel, "Cohort composition")
 
-    # 8. Combined A–G multi-panel summary figure.
-    _render_summary_panel(
-        out_dir,
-        _save,
-        analysis_records,
-        computed_summary,
-        target_metrics,
-        target_position,
-        dist_values,
-    )
-
-    return figures
-
-
-def _render_summary_panel(
-    out_dir: Path,
-    _save: Callable[[str, Figure], None],
-    analysis_records: list[dict[str, Any]],
-    computed_summary: dict[str, Any],
-    target_metrics: dict[str, float],
-    target_position: dict[str, Any],
-    dist_values: dict[str, list[float]],
-) -> None:
-    """Assemble panels A–G into one publication-ready multi-panel figure."""
-    fig = plt.figure(figsize=_SUMMARY_SIZE)
-    gs = fig.add_gridspec(
-        2, 4, hspace=0.55, wspace=0.55, left=0.145, right=0.985, top=0.90, bottom=0.08
-    )
-
-    letters = iter("ABCDEFG")
-
-    # Top row (A–D): the four distributions.
-    for col, (name, spec) in enumerate(_DIST_SPECS.items()):
-        ax = fig.add_subplot(gs[0, col])
-        _panel_label(ax, next(letters))
-        values = dist_values[name]
-        if not values:
-            ax.set_axis_off()
-            continue
-        target_key = spec["target_key"]
-        percentile_key = spec["pct_key"]
-        tv = target_metrics.get(target_key) if target_key else None
-        pct = target_position.get(percentile_key) if percentile_key else None
-        _draw_distribution(ax, spec, values, tv, pct)
-
-    # Bottom row: E busco (wide), F scatter, G composition.
-    ax_e = fig.add_subplot(gs[1, 0:2])
-    _panel_label(ax_e, next(letters))
-    if not _draw_busco(ax_e, analysis_records, target_metrics):
-        ax_e.set_axis_off()
-
-    ax_f = fig.add_subplot(gs[1, 2])
-    _panel_label(ax_f, next(letters))
-    if not _draw_scatter(ax_f, analysis_records, target_metrics):
-        ax_f.set_axis_off()
-
-    ax_g = fig.add_subplot(gs[1, 3])
-    _panel_label(ax_g, next(letters))
-    if not _draw_composition(ax_g, computed_summary):
-        ax_g.set_axis_off()
-
-    fig.suptitle(
+    summary.suptitle(
         "Assembly review — comparative related-species summary",
         fontsize=15,
         fontweight="bold",
         y=0.99,
     )
-    _save("summary_panel", fig)
+    _save("summary_panel", summary)
+    return figures
 
 
 def _target_metrics_markdown(target_metrics: dict[str, float] | None) -> str:
     if not target_metrics:
         return "Target assembly metrics were not available at report-generation time."
     labels = {
-        "n50_bp": "N50 (bp)",
+        "n50_bp": "Contig N50 (bp)",
         "assembly_size_bp": "Assembly size (bp)",
         "gc_percent": "GC percent",
         "busco_complete_percent": "BUSCO complete percent",
+        "busco_single_copy_percent": "BUSCO single-copy percent",
         "busco_duplicated_percent": "BUSCO duplicated percent",
+        "busco_fragmented_percent": "BUSCO fragmented percent",
+        "busco_missing_percent": "BUSCO missing percent",
     }
     lines = []
     for key, label in labels.items():
@@ -930,7 +891,7 @@ def _percentile_summary_markdown(target_position: dict[str, Any]) -> str:
         lines = ["Target percentile position was not available."]
     else:
         fields = [
-            ("n50_percentile", "N50 percentile"),
+            ("n50_percentile", "Contig N50 percentile"),
             ("assembly_size_percentile", "Assembly size percentile"),
             ("gc_percentile", "GC percentile"),
             ("busco_complete_percentile", "BUSCO complete percentile"),
@@ -988,8 +949,8 @@ def _display_cohort_markdown(statistics_pack: dict[str, Any]) -> str:
         header = (
             "| organism_name | accession | assembly_level | "
             "total_sequence_length_bp | chromosome_count | contig_n50_bp | "
-            "scaffold_n50_bp | gc_percent | busco_lineage | busco_complete | "
-            "busco_duplicated | tier |"
+            "scaffold_n50_bp | gc_percent | busco_lineage | busco_complete (%) | "
+            "busco_duplicated (%) | tier |"
         )
         separator = "| --- " * 12 + "|"
         lines = [header, separator]
@@ -1041,10 +1002,9 @@ def _code_cell_source(statistics_pack_relpath: str) -> str:
         'total_sequence_length_bp = [r["total_sequence_length_bp"] for r in '
         "analysis_records "
         'if r.get("total_sequence_length_bp") is not None]\n'
-        'contig_n50_bp = [r.get("contig_n50_bp") '
-        'if r.get("contig_n50_bp") is not None '
-        'else r.get("scaffold_n50_bp") for r in analysis_records]\n'
-        "contig_n50_bp = [v for v in contig_n50_bp if v is not None]\n"
+        f'contig_n50_bp = [r["{STATISTICS_CONTIG_N50_FIELD}"] '
+        f'for r in analysis_records if r.get("{STATISTICS_CONTIG_N50_FIELD}") '
+        "is not None]\n"
         'gc_percent = [r["gc_percent"] for r in analysis_records '
         'if r.get("gc_percent") is not None]\n'
         "\n"
@@ -1109,8 +1069,7 @@ def build_assembly_review_notebook(
                 f"**Reminder**: {NOTEBOOK_DISCLAIMER_1}"
             )
         )
-        notebook = _new_notebook(cells=cells)
-        return notebook
+        return _new_notebook(cells=cells)
 
     cells.append(
         _new_markdown_cell(

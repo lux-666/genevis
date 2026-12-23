@@ -171,6 +171,8 @@ Survey 结果发布前可能发生中断。仅凭最终结果无法判断模型�
 - 可将已注册 Hi-C/RNA-seq 存在性用于参数推荐上下文。
 - 发布 `assembly`。
 
+Assembly 可以作为用户请求的终点。查看该步交付时，从[已验证的交付记录](data-contract.md#13-ledger-v2)定位 `draft_assembly.candidate` 中状态为 `executed` 的候选及其 `primary_output`。直接组装的主 FASTA 类型为 `assembly.draft_assembly`。按 `native_outputs[].native_role` 区分实际保留的原生文件。查看序列和按需计算长度统计不依赖 Assembly Review、QUAST、BUSCO 或近缘物种数据。按 FASTA 记录计算的值须注明筛选和分母，不能冒充工具实测结果。
+
 注册方法：
 
 - `assembly.candidate.flye`。
@@ -252,7 +254,15 @@ Dedup 顾问请求包含执行器解析的长读段可用性、成员平台和�
 
 ## 6. Assembly Review
 
-面向用户的稳定分析交付包括结构化统计结果，以及根据可用指标生成的基础静态图。结果保留目标组装指标、比较对象和数据来源，便于用户或 Coding Agent 独立重绘和分析。当前实现同时生成 `assembly_review_report.ipynb`，已有 notebook 回归测试继续适用。notebook 格式的长期维护范围待定。
+仅当运行计划包含 Assembly Review 时，由该步骤评估候选并提供采纳依据。查看候选自身的评估结果直接读取评审包。近缘比较另有结构化统计、可用指标的基础静态图和 Notebook，按需读取。下述物种与数据库要求适用于执行这一阶段。
+
+**分析数据与口径**
+
+按 [产物索引](data-contract.md#8-artifact-index) 中的步骤 ID 和类型定位 `assembly_review.review_packet`。候选实测值见 `candidates[].metrics`，采纳关系按[交付归因](#质量警告与交付归因)核实。`raw_refs.related_species_statistics_pack_ref` 指向同一步发布的 `assembly_review.related_species_statistics_pack`。外部客户端按引用读取实际文件，Notebook 也使用相对自身的已发布文件名。无统计包时不构造引用。恢复已发布的比较报告时，先核对统计包、Notebook 和配图都属于当前步骤。复用同一组产物不得重复追加索引或登记事件。
+
+统计包 v2 的 `metric_definitions` 给出记录字段、单位和对应的候选指标路径。每条记录代表一份参考组装。`analysis_cohort.records` 用于统计，`display_cohort` 仅供展示。`computed_summary.metric_counts` 按指标区分有效、缺失和因口径不符而排除的记录。百分位采用低于目标的条数加上相等条数的一半，除以有效条数后转成百分数。没有唯一目标、对应测量或可比记录时，相应百分位为 null。比较只供描述，不决定采纳。
+
+Contig N50 只使用 `contig_n50_bp`，Scaffold N50 单独统计。仅当目标来源能确定为直接组装的 contig 产物时才用 QUAST N50 定位。NCBI 快照的 Annotation BUSCO 比例在统计包中换算为百分数，与目标 BUSCO 的百分数同单位。目标百分位只纳入与实测 lineage 名称及版本后缀相同的记录。未取得目标 lineage 时，仅有一个已知 lineage 可单独汇总参考值，不能给出目标排名。NCBI 注释与本次运行的评估对象和方法可能不同。历史 v1 统计包保留原字节，不能套用 v2 的 N50 和 BUSCO 口径。
 
 目的：评估组装候选并采纳下游使用的组装。
 

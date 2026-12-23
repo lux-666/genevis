@@ -7,12 +7,17 @@ import statistics
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import nbformat
 
 from app.stages.assembly_review.notebook import (
     NOTEBOOK_DISCLAIMER_1,
     NOTEBOOK_DISCLAIMER_2,
+    _busco_segments,
+    _draw_distribution,
+    _draw_scatter,
+    _prepare_busco_comparison,
     build_assembly_review_notebook,
     render_statistics_figures,
     write_notebook,
@@ -162,7 +167,7 @@ def _make_statistics_pack(
         mode = max(set(chromosome_counts), key=chromosome_counts.count)
 
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "status": status,
         "target": {
             "input_name": "Targetus absentus",
@@ -207,6 +212,7 @@ def _make_statistics_pack(
             "metrics": metrics,
             "chromosome_count_mode": mode,
             "busco_lineages": ["actinopterygii_odb10"],
+            "busco_lineage": "actinopterygii_odb10",
             "cohort_composition": {
                 "by_tier": {
                     "exact": 0,
@@ -322,6 +328,75 @@ def _evidence_pack() -> dict:
 
 
 class RenderStatisticsFiguresTests(unittest.TestCase):
+    def test_busco_segments_do_not_turn_unreported_values_into_missing(self):
+        self.assertIsNone(_busco_segments({"complete": 95.0, "duplicated": 2.0}))
+        self.assertEqual(
+            _busco_segments(
+                {
+                    "complete": 95.0,
+                    "single_copy": None,
+                    "duplicated": 2.0,
+                    "fragmented": 1.0,
+                    "missing": 4.0,
+                }
+            ),
+            [93.0, 2.0, 1.0, 4.0],
+        )
+
+    def test_busco_comparison_requires_matching_measured_lineage(self):
+        records = [{"busco": {"lineage": name}} for name in ("lineage_a", "lineage_b")]
+        metrics = {"busco_complete_percent": 95.0, "busco_single_copy_percent": 93.0}
+        for lineage in (None, "lineage_b", "lineage_a"):
+            with self.subTest(target_lineage=lineage):
+                pack = {
+                    "schema_version": 2,
+                    "target_position": {"busco_lineage": lineage},
+                    "computed_summary": {"busco_lineage": "lineage_a"},
+                }
+                filtered, target = _prepare_busco_comparison(pack, records, metrics)
+                self.assertEqual(filtered, [records[0]])
+                self.assertEqual(target, metrics if lineage == "lineage_a" else {})
+
+    def test_n50_summary_and_scatter_both_exclude_scaffold_only_records(self):
+        import matplotlib.pyplot as plt
+
+        records = [
+            {
+                "total_sequence_length_bp": size,
+                "contig_n50_bp": n50,
+                "scaffold_n50_bp": size * 10,
+            }
+            for size, n50 in [(100, 10), (200, None), (300, 30)]
+        ]
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            patch("matplotlib.figure.Figure.savefig"),
+            patch(
+                "app.stages.assembly_review.notebook._draw_distribution",
+                wraps=_draw_distribution,
+            ) as draw,
+        ):
+            render_statistics_figures(
+                {"status": "available", "analysis_cohort": {"records": records}}, tmpdir
+            )
+            n50 = [
+                call.args[2]
+                for call in draw.call_args_list
+                if call.args[1]["title"] == "Contig N50"
+            ]
+            self.assertEqual(n50, [[10, 30], [10, 30]])
+        fig, ax = plt.subplots()
+        try:
+            self.assertTrue(_draw_scatter(ax, records, None))
+            offsets = ax.collections[0].get_offsets()
+            self.assertEqual(len(offsets), 2)
+            self.assertAlmostEqual(float(offsets[0][0]), 0.0001)
+            self.assertAlmostEqual(float(offsets[0][1]), 0.00001)
+            self.assertAlmostEqual(float(offsets[1][0]), 0.0003)
+            self.assertAlmostEqual(float(offsets[1][1]), 0.00003)
+        finally:
+            plt.close(fig)
+
     def test_unavailable_pack_writes_nothing(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             out_dir = Path(tmpdir) / "figures"
@@ -341,7 +416,7 @@ class RenderStatisticsFiguresTests(unittest.TestCase):
             self.assertEqual(result, {})
             self.assertEqual(list(out_dir.iterdir()), [])
 
-    def test_populated_pack_writes_all_seven_pngs(self):
+    def test_populated_pack_writes_all_pngs(self):
         pack = _make_statistics_pack()
         with tempfile.TemporaryDirectory() as tmpdir:
             out_dir = Path(tmpdir) / "figures"
