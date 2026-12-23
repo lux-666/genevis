@@ -89,13 +89,25 @@ checkpoint 是恢复游标，不是工作流数据库。当前逻辑文件通过
 | 需要交互填写配置 | `gene-agent tui` 负责采集和确认，首次生成阶段草稿需要 LLM。 |
 | 使用同机 Coding Agent | 用户说明目录和目标，Coding Agent 依据匹配版本的 [Skill](../../../skills/gene-agent/SKILL.md) 调用公开 CLI。在授权范围内自主执行，涉及输入、执行范围和资源授权的变更交给用户决定。 |
 
-本轮只支持同机调用。生产方法以本地子进程执行，不引入远程控制或 MCP 服务。wheel 提供阶段、方法、校验和执行能力。主机提供工具、数据库和可选的外置案例库。Skill 只说明操作顺序、必填信息和决策边界。
+本轮只支持同机调用。生产方法以本地子进程执行，不引入远程控制或 MCP 服务。wheel 提供阶段、方法、校验和执行能力。主机提供工具、数据库和可选的外置案例库。Skill 说明操作顺序、必填信息、决策边界和结果查找方式。
 
 同机客户端通过匹配版本的 Skill 使用[只读规划与授权](tui-and-planning.md#readonly-plan)和[公开机器接口](runtime-orchestration.md#public-entry-boundary)，按[独立黑盒验收](../reference/conformance.md#agent-black-box)验证。
 
-项目负责生物学计算、可复用的结构化结果和供人快速查看的基础图。以 Assembly Review 为例，项目确定近缘比较对象、计算组装指标，并将比较数据和来源写入 `related_species_statistics_pack.json`。用户可以查看 N50 分布、BUSCO 比较等基础图，也可以直接取用统计结果，自行或交给 Coding Agent 重绘、做跨运行比较或进一步分析。[Assembly Review 交付契约](../reference/stage-contracts.md#6-assembly-review)
+<a id="custom-figures"></a>
 
-**跨运行分析的边界**
+#### 结果定位与自定义绘图
+
+用户可以直接给 Coding Agent 一篇论文，要求“用我这次的结果画一张类似 Fig. 2 的图”，无需指定阶段、文件或图型。Coding Agent 先结合图注理解各面板要表达的关系，区分用户希望借鉴的版式和需要用自己数据表达的内容，再根据观测对象、分组、单位和计算口径寻找数据。论文中的数值只在用户明确要求对照时使用。
+
+一张图、甚至同一个面板都可以组合多个步骤的产物。阶段和步骤 ID 用来定位数据、核对来源。组合前须确认样本、组装版本和观测粒度相符。可以从已有数据推导的量按需计算并注明口径。缺少测量时，先完成有数据支持的部分，说明缺项和对图意的影响。Coding Agent 自行选择工具、编写代码并检查成图。
+
+Gene Agent 负责生物学计算和结果交付。外部客户端应能仅凭[随包的结果查找说明](../../../skills/gene-agent/references/stage-results.md)、公开 CLI 和已发布产物找到数据，核对其含义、单位、统计口径与来源，无需阅读源码。先用 `inspect --json` 核实会话和实际交付，按需通过步骤 ID 和产物类型查[产物索引](../reference/data-contract.md#8-artifact-index)，区分重复阶段、候选与采纳结果。
+
+用户也可以点名查看某一步。例如只跑到 [Assembly](../reference/stage-contracts.md#4-assembly) 时，Coding Agent 可直接读取主 FASTA 和同一候选的原生产物。查看已有结果无需追加阶段、提供物种名或配置数据库。只有图意或用户问题涉及近缘比较时，才需要查找相应的 [Assembly Review](../reference/stage-contracts.md#6-assembly-review) 比较数据。
+
+基础图供人快速查看。自定义绘图复用同一批已登记产物，字段说明随产物契约维护，Skill 只指明如何查找。项目不另建绘图数据副本或索引，不维护推荐图型、论文模板或绘图配方，也不依赖特定的外部绘图 Skill。
+
+#### 跨运行分析的边界
 
 `inspect --json` 提供单次会话的状态、证据引用和已核验交付。需要报告时再用 `inspect --trace`。用户可按需复用结果。项目内部的[推荐效果对照](../reference/conformance.md#assembly-parameter-evaluation)由开发者单独组织，分组、配置和评判口径不进入用户 Skill、模板或规划提问。评审与交付只维护一套产物身份。[证据与限制](../reference/stage-contracts.md#质量警告与交付归因)
 

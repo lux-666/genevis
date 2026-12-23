@@ -1,36 +1,52 @@
-# Finding stage results
+# Working with Gene Agent results
 
-1. Run `gene-agent inspect --session-id SESSION --data-dir DATA_ROOT --json`. Read `supervision_state`, `workflow_progress`, and the current review or error if reported. Only for a completed session with no delivery integrity error, use `final_assembly.primary_output_path` and report its `stage`, `workflow_step_id`, and `delivery_mode`. If `final_assembly` is null, report the available state and evidence.
-2. For a specific stage result, use the step ID from the reported status or the frozen plan in `DATA_ROOT/runs/SESSION/control/run_config.json`. Look in `DATA_ROOT/runs/SESSION/artifacts/index.jsonl` for entries for that step under `artifacts/steps/<workflow_step_id>/<stage>/`. Match the registered `artifact_type` and resolve its `path_ref` from the run root. Use the index for a full lookup even if the inspect summary already lists some recent artifacts. The step ID distinguishes repeated stages.
-3. For a result with multiple candidates, distinguish attempts from the delivered output. Follow the candidate and output references in the final delivery or the occurrence's `resource_delivered` event in `ledger/events.jsonl`. A `reused` delivery retained an existing assembly. A newer candidate file alone does not establish adoption.
+## Start from the figure
+
+Read the request, figure and caption together. Separate the visual style to borrow from the quantities to measure in the user's data. For each panel identify the observation, groups, axes, units and denominator. One panel can draw on several steps. Use the paper's values only for an explicitly requested comparison.
+
+Use published measurements or derive the requested values from source records. An aggregate cannot recover an individual distribution. If evidence is missing or incompatible, complete the supported parts, explain the gap and obtain authorization before running any additional analysis stage. Render and inspect the figure. Identify the sources and calculations briefly alongside the output.
+
+## Find the data
+
+For “compare my recent assemblies”, run `gene-agent list --json`. If the user named roots, restrict the search with `--data-dir DATA_ROOT` for each. If the run is already identified, go straight to inspect. Check `warnings` for missing projects. Use timestamps in the user's time zone. An assembly may have later steps. Keep each `(data_root, session_id)` together and inspect each candidate before comparing. If projects or samples leave the selection ambiguous, ask which runs to include.
+
+Run `gene-agent inspect --session-id SESSION --data-dir DATA_ROOT --json`. Check `supervision_state`, `workflow_progress` and any error or pending review. Only a completed session with verified `final_assembly` establishes the final delivery. If it is null, describe the available stage evidence. Stop on a delivery integrity error.
+
+Search `DATA_ROOT/runs/SESSION/artifacts/index.jsonl` by `artifact_type` across the run. `latest_relevant_artifacts` is a partial preview. Resolve `path_ref` from the run root. Distinguish repeated steps by `workflow_step_id`. Match references by `artifact_id` within the run and check the indexed path and digest. Follow `dependency_refs` where present. A shared session, filename or method alone cannot establish a shared sample or assembly version.
+
+| Data needed | Published sources and how to connect them |
+| --- | --- |
+| Inputs and read lengths | Use `asset_registry` for raw files. For filtered reads, open `read_qc.read_set_manifest` (long), `read_qc.cleaned_short_reads.read_set_manifest` or `read_qc.cleaned_hic_reads.read_set_manifest`. Resolve each `members[].output_ref` through the index. Follow `source_registry_ref` and join `members[].source_asset_id` to `assets[].asset_id` for the original `sample_id` and `path`. Measure lengths in the selected files. |
+| Read quality and totals | `read_qc.long_read_summary` contains `summary.num_seqs`, `summary.total_bases` and `summary.n50`. Check `read_set=post_filter` and follow `aggregate_stats_artifact_ref` for the SeqKit TSV. Paired reads may have `read_qc.fastp.json`. |
+| k-mer counts and genome size | `genome_survey.kmer_hist`, `genome_survey.model_summary` and [survey measurements and adopted estimates](#survey-results). |
+| Assembly sequences, graphs and haplotypes | [Executed candidate](#viewing-an-assembly) (`draft_assembly.candidate`, `status=executed`), its `primary_output` and `native_outputs`. A draft FASTA has type `assembly.draft_assembly`. |
+| Duplicated regions and retained sequences | `assembly_dedup.dups_bed`, `assembly_dedup.haplotigs` and optional `assembly_dedup.quast_report`. Check the delivery before attributing a change. |
+| Candidate quality | Match `assembly_review.review_packet` → `candidates[].primary_output_ref.artifact_id` to the requested FASTA. Read that candidate's `metrics`, `signals` and `metric_refs_by_signal`. Reports include `assembly_review.quast_summary` and `assembly_review.busco_short_summary`. |
+| Contacts and scaffolds | `hic_scaffolding.review_bundle`, `hic_scaffolding.qc_report`, `hic_scaffolding.contact_map`, `hic_scaffolding.chromosome_scaffolded_assembly`. |
+| Gap changes | `gapcloser.details`, `gapcloser.validation`, `gapcloser.assembly`. |
+| Telomeres and patches | `t2t.status_summary`, `t2t.assembly_telomere_scan`, `t2t.patch_records`, `t2t.patched_assembly`. |
+| Polishing and alignments | `base_polish.comparison`, `base_polish.before_paf`, `base_polish.after_paf`, `base_polish.assembly`. |
+
+## Viewing an assembly
+
+For the final delivery, use `final_assembly.primary_output_path` and `final_assembly.candidate_bundle_path`. For an earlier delivery, match the completed step's `resource_delivered` event for `summary.resource_type=assembly` in `ledger/events.jsonl` to the index using the `primary_output_ref` and `candidate_bundle_ref` roles. A `reused` delivery retained an earlier assembly. Do not count it as a new measurement.
+
+The candidate's `input_member_ids.primary` may refer to registry assets or filtered read artifact IDs. For the latter, follow the read-set manifest back to the source assets. Use `native_outputs[].native_role` and `artifact_ref.path_ref` for associated files. Phased Hifiasm uses hap1 as primary. Keep hap2 separate.
+
+Read the FASTA directly for record lengths and counts. State any length cutoff. Label N50 by the actual record type. Use “sequence N50” if contig or scaffold status is unknown. Viewing requires no Review or species database.
 
 ## Survey results
 
-`execution.survey_expert_enabled` reports the frozen policy when available. Find the relevant `genome_survey_result` in `latest_relevant_artifacts` or the step index. Read `measured_estimates`, `survey_assessment` (intervals, warnings, validation and decision reason) and `metadata.expert_review`. Explain whether the review took place and whether a usable opinion was returned. Missing evidence is unknown. Avoid quoting raw prompts or responses.
+In `genome_survey_result`, check `input_asset_refs` for the source inputs. Distinguish `measured_estimates` and `survey_assessment` from the adopted `genome_size_prior` and `genome_size_source`. A `review_required` measurement may be withheld even after success. An explicit prior can still apply. Never promote `advisory_candidate` or treat missing values as zero.
 
-Report `genome_size_prior` and `genome_size_source` as the adopted value and source. A `review_required` measurement may be withheld even after a successful step. An explicit prior can still apply. Never promote `advisory_candidate` or treat a missing value as zero.
+For expert review, compare `execution.survey_expert_enabled` with `metadata.expert_review`. Distinguish configured policy, actual review and usable opinion. Avoid quoting raw prompts or responses.
+
+## Related-species comparisons only
+
+Follow the review packet's `raw_refs.related_species_statistics_pack_ref` to `assembly_review.related_species_statistics_pack` for that step. For older packets without the link, require a unique match for the step and type. Check `status`, `source` and `notes`. In v2 use `metric_definitions` and `field_roots` for units and paths, `analysis_cohort.records` for data, and `computed_summary.metric_counts` and `target_position` for denominators and exclusions. `display_cohort` is a preview. Unavailable ranks are unknown. Do not apply v2 N50 or BUSCO conventions to v1.
 
 ## Optional diagnostics
 
-When asked whether external cases contributed, check `assembly_advisors` in `inspect --json`. A positive `calls[].case_count` means cases were included in the request. A response alone does not establish adoption. Report missing evidence as unknown.
+For external cases, check `assembly_advisors` in `inspect --json`. A positive `calls[].case_count` means cases entered a request. A response alone does not establish adoption.
 
-For a requested diagnostic report, `gene-agent inspect --session-id SESSION --data-dir DATA_ROOT --trace --json` writes session reports. Read `trace.stages[].quality_observations` for each `workflow_step_id`. A successful execution may have warnings. Missing or unrecognized warnings do not certify quality.
-
-## What to look for by stage
-
-Available outputs depend on the methods actually run and the decisions recorded for that step.
-
-| Stage | Common results to look for |
-| --- | --- |
-| `inventory` | Registered sample assets and input identities. |
-| `read_qc` | Long-read summary (`read_qc.long_read_summary`), aggregate SeqKit TSV, approved filter outputs, and fastp reports when those methods ran. |
-| `genome_survey` | k-mer histogram (`genome_survey.kmer_hist`) and GenomeScope2 model summary (`genome_survey.model_summary`). |
-| `assembly` | Draft FASTA (`assembly.draft_assembly`), candidate bundle, and native outputs such as GFA where supported. |
-| `assembly_dedup` | Candidate FASTAs and executed candidate bundles. QUAST comparisons may also be available. Check the delivery to see whether a candidate was adopted or the source retained. |
-| `assembly_review` | Candidate comparison, QUAST/BUSCO summaries, `related_species_statistics_pack.json`, and available figures with types starting `assembly_review.figure.`. Use the statistics JSON for downstream plotting. |
-| `hic_scaffolding` | Scaffold FASTA, review bundle, and available contact map and QC products. |
-| `gapcloser` | Candidate FASTA and gap-fill details or a recorded decision to retain the source. |
-| `t2t` | Candidate assembly, reconstruction or end-support evidence, and validation tables where produced. |
-| `base_polish` | Polished candidate FASTA and paired source/candidate alignment evidence where produced. |
-
-Stage products are published under `artifacts/`. `work/` holds temporary tool files, and `reports/` contains operator views. When citing results, give the registered path and describe whether it was a candidate, a comparison, or the delivered result.
+For a requested diagnostic report, `gene-agent inspect --session-id SESSION --data-dir DATA_ROOT --trace --json` writes session reports. Read `trace.stages[].quality_observations` by `workflow_step_id`. Success or missing warnings do not certify quality.

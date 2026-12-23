@@ -1,13 +1,15 @@
 ---
 name: gene-agent
-description: Plan, clarify, validate and run a local Gene Agent task, inspect a session, submit a bound review decision or verify its delivered result. Use the installed public CLI, not Python internals.
+description: Use Gene Agent results to create figures from a paper, screenshot or description, analyze outputs or verify deliveries. Also plan, validate, run and review local Gene Agent tasks through the installed CLI.
 ---
 
 # Gene Agent on this host
 
-Check `gene-agent --version` against `VERSION`. Stop on mismatch. Use only public commands and this folder; no checkout, developer imports or guessing missing templates. The data root is the directory **above** `runs/`.
+For “make something like Fig. 2 with my data”, [start from the figure](references/stage-results.md#start-from-the-figure). Find the measurements it needs across the available results. The user need not name a stage or a chart type. For recent runs across projects, use `gene-agent list --json` and follow [finding the data](references/stage-results.md#find-the-data). If the user already specified a run, inspect it directly. These requests require no new run. Keep custom outputs outside the run directory.
 
-## New request
+Before calling Gene Agent, check `gene-agent --version` against `VERSION`. Stop on mismatch. Use the public CLI, this folder and published results without a checkout, developer imports or guessed templates. The data root is the directory **above** `runs/`. Choose plotting tools independently.
+
+## Planning or starting a run
 
 First run `gene-agent bootstrap --check` (read-only JSON, no manifest needed). If `configured`, reuse the mapping. This check reports `scope=mapping_only` and `runtime_status=not_checked`. Always check the requested plan. A failed setup still needs attention even if a mapping exists. If `missing`, ask whether to reuse an existing host mapping or initialize one. Only with consent, use interactive `gene-agent bootstrap`, let the user review the proposed changes, and recheck. If `invalid`, report the selected path and request review, never overwrite it automatically. For planning only, defer setup and report any host limitations. Do not require setup for inspecting an existing session.
 

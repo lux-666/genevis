@@ -32,6 +32,24 @@ def main() -> None:
             assert "from app." not in text and "docs/examples" not in text
             assert "baseline" not in text.lower()
         guide = (skill / "SKILL.md").read_text()
+        results = (skill / "references/stage-results.md").read_text()
+        assert all(
+            key in results
+            for key in (
+                "gene-agent list --json",
+                "(data_root, session_id)",
+                "final_assembly.primary_output_path",
+                "final_assembly.candidate_bundle_path",
+                "native_outputs",
+                "members[].output_ref",
+                "members[].source_asset_id",
+                "assets[].asset_id",
+                "draft_assembly.candidate",
+                "assembly_review.review_packet",
+                "primary_output_ref.artifact_id",
+            )
+        )
+        assert "related_species_statistics_pack.json" not in results
         assert all(
             word in guide
             for word in (
@@ -64,6 +82,7 @@ def main() -> None:
         )
         env = {k: v for k, v in os.environ.items() if not k.startswith("GENE_AGENT_")}
         env["GENE_AGENT_ENVS_CONFIG"] = str(mapping)
+        env["XDG_STATE_HOME"] = str(root / "state")
 
         def call(*args: str, expected: int = 0) -> dict:
             result = subprocess.run(
@@ -78,6 +97,8 @@ def main() -> None:
             assert result.returncode == expected, result
             return json.loads(result.stdout)
 
+        assert call("list", "--json") == {"runs": [], "warnings": []}
+        assert not (root / "state").exists()
         (root / "reads.fq").write_text("@r\nACGT\n+\nIIII\n")
         (root / "source.fa").write_text(">a\nACGT\n")
         reads = yaml.safe_load((forms / "reads.yaml").read_text())
