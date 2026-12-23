@@ -82,15 +82,13 @@ def required_llm_output_methods(run_config: RunConfig) -> tuple[OutputMethod, ..
         config = getattr(run_config, stage, None)
         if stage == "genome_survey" and run_config.survey_expert_enabled():
             methods.append("prompt_json")
-        elif stage in {"assembly", "hic_scaffolding"}:
-            if stage == "assembly":
-                enabled = config is None or (
-                    config.method_route_advisor == "advisor"
-                    or config.parameter_advisor == "advisor"
-                )
-            else:
-                enabled = config is None or config.parameter_advisor == "advisor"
-            if enabled:
+        elif stage == "assembly":
+            if config is None or config.method_route_advisor == "advisor":
+                methods.append("prompt_json")
+            if config is None or config.parameter_advisor == "advisor":
+                methods.append("function_calling")
+        elif stage == "hic_scaffolding":
+            if config is None or config.parameter_advisor == "advisor":
                 methods.append("prompt_json")
         elif stage in {"assembly_dedup", "gapcloser", "t2t", "base_polish"}:
             if stage == "assembly_dedup" and (

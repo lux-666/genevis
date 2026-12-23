@@ -184,6 +184,28 @@ def test_llm_probe_rejects_protocol_unsupported_by_endpoint(method) -> None:
             probe_llm_endpoint(method)
 
 
+@pytest.mark.parametrize(
+    "route,parameters,expected",
+    [
+        ("advisor", "advisor", ("prompt_json", "function_calling")),
+        ("advisor", "deterministic_baseline", ("prompt_json",)),
+        ("deterministic_baseline", "advisor", ("function_calling",)),
+        ("deterministic_baseline", "deterministic_baseline", ()),
+    ],
+)
+def test_assembly_preflight_probes_only_enabled_advisors(route, parameters, expected):
+    config = RunConfig.model_validate(
+        {
+            "requested_stages": [{"stage": "assembly", "allow_local_execution": True}],
+            "assembly": {
+                "method_route_advisor": route,
+                "parameter_advisor": parameters,
+            },
+        }
+    )
+    assert required_llm_output_methods(config) == expected
+
+
 def test_llm_protocol_scope_preserves_distinct_advisor_contracts() -> None:
     config = RunConfig.model_validate(
         {
