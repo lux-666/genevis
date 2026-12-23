@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Generic, Literal, TypeVar
@@ -18,6 +20,102 @@ from app.llm.provenance import (
 
 T = TypeVar("T")
 OutputMethod = Literal["prompt_json", "json_schema", "function_calling"]
+
+
+def _redact(text: str) -> str:
+    # Keep diagnostics and malformed argument strings replayable, but never
+    # retain bearer credentials, API keys or common secret assignments.
+    text = re.sub(r"(?i)\b(bearer\s+|sk-)[\w.-]+", r"\1[redacted]", text)
+    return re.sub(
+        r"""(?i)(["']?(?:api[_-]?key|access_token|authorization|password|secret|token)["']?\s*[:=]\s*["']?)([^\s,"'}]+)""",
+        r"\1[redacted]",
+        text,
+    )
+
+
+def _tool_message(response: Any) -> dict[str, Any]:
+    """Capture both client representations before attempting to parse either."""
+    extra = getattr(response, "additional_kwargs", {})
+    fields = {
+        "content": getattr(response, "content", ""),
+        "tool_calls": getattr(response, "tool_calls", []),
+        "invalid_tool_calls": getattr(response, "invalid_tool_calls", []),
+        "additional_kwargs": (
+            {"tool_calls": extra["tool_calls"]} if "tool_calls" in extra else {}
+        )
+        if isinstance(extra, Mapping)
+        else extra,
+    }
+
+    def clean(value: Any) -> Any:
+        if isinstance(value, dict):
+            return {
+                k: "[redacted]"
+                if re.fullmatch(
+                    r"api[_-]?key|access_token|authorization|password|secret|token|headers",
+                    k,
+                    re.I,
+                )
+                else clean(v)
+                for k, v in value.items()
+            }
+        if isinstance(value, list):
+            return [clean(v) for v in value]
+        if isinstance(value, str):
+            return _redact(value)
+        return value
+
+    return {k: clean(v) for k, v in fields.items()}
+
+
+def recommendation_arguments(message: Mapping[str, Any]) -> str:
+    """Read exactly one submission, including mirrored LangChain calls."""
+    if message.get("invalid_tool_calls"):
+        raise ValueError("invalid_tool_calls present in recommendation response")
+    extra = message.get("additional_kwargs", {})
+    if not isinstance(extra, Mapping):
+        raise ValueError("additional_kwargs must be an object")
+    raw = None
+    previous_id = previous_args = None
+    for source, legacy in ((message, False), (extra, True)):
+        calls = source.get("tool_calls", [])
+        if not isinstance(calls, list):
+            raise ValueError("tool_calls must be a list")
+        if not calls:
+            continue
+        if len(calls) != 1 or not isinstance(calls[0], dict):
+            raise ValueError("expected exactly one recommendation function call")
+        call = calls[0]
+        function = call.get("function") if legacy else call
+        if (
+            not isinstance(function, dict)
+            or function.get("name") != "submit_recommendation"
+        ):
+            raise ValueError("unexpected recommendation function")
+        if legacy:
+            arguments = function.get("arguments")
+            if not isinstance(arguments, str):
+                raise ValueError("function arguments must be a JSON string")
+            try:
+                args = json.loads(arguments)
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"invalid function arguments JSON: {exc}") from exc
+        else:
+            args = function.get("args")
+            arguments = json.dumps(args, ensure_ascii=False, allow_nan=False)
+        if not isinstance(args, dict):
+            raise ValueError("function arguments must be a JSON object")
+        # Compare JSON types too: Python considers True == 1.
+        canonical = json.dumps(args, sort_keys=True, allow_nan=False)
+        if raw is not None and (
+            canonical != previous_args
+            or (previous_id and call.get("id") and previous_id != call["id"])
+        ):
+            raise ValueError("conflicting recommendation tool_calls")
+        raw, previous_id, previous_args = arguments, call.get("id"), canonical
+    if raw is None:
+        raise ValueError("expected exactly one recommendation function call")
+    return raw
 
 
 @dataclass(frozen=True)
@@ -107,31 +205,25 @@ class StructuredRecommender(Generic[T]):
             response = model.invoke(messages)
             model_call = returned_model_provenance(model_call, response)
             model_id = model_call.returned_model or model_call.configured_model
-            if isinstance(response, BaseModel):
-                raw_message = response.model_dump(mode="json")
             if self.method == "function_calling":
-                calls = getattr(response, "additional_kwargs", {}).get("tool_calls")
-                if not isinstance(calls, list) or len(calls) != 1:
-                    raise ValueError(
-                        "expected exactly one recommendation function call"
-                    )
-                function = calls[0].get("function", {})
-                if function.get("name") != "submit_recommendation":
-                    raise ValueError("unexpected recommendation function")
-                raw = function.get("arguments")
-                if not isinstance(raw, str):
-                    raise ValueError("function arguments must be a JSON string")
+                raw_message = _tool_message(response)
+                raw = recommendation_arguments(raw_message)
             else:
+                if isinstance(response, BaseModel):
+                    raw_message = response.model_dump(mode="json")
                 raw = response_text(response)
             parsed = self.parse(parse_json_object(raw))
             return RecommendationResult(
                 raw, parsed, None, model_id, raw_message, model_call
             )
         except Exception as exc:
+            detail = (
+                _redact(str(exc)) if self.method == "function_calling" else str(exc)
+            )
             return RecommendationResult(
                 raw if isinstance(raw, str) else "",
                 None,
-                f"{type(exc).__name__}: {exc}",
+                f"{type(exc).__name__}: {detail}",
                 model_id,
                 raw_message,
                 model_call,
