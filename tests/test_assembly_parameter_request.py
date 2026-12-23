@@ -457,3 +457,42 @@ def test_joint_inputs_expose_only_bound_parameter_groups(phase):
     assert ("hic_weight_rounds" in params) == (phase == "hic")
     assert ("trio_dual" in params) == (phase == "trio")
     assert ("skip_triobin" in params) == (phase == "trio")
+
+
+def test_only_supplied_review_context_exposes_prior_configuration_and_metrics():
+    from app.schemas.parameter_recommendation import (
+        AssemblyReviewEvidence,
+        ReviewFailureTrigger,
+    )
+
+    basis, initial = _initial_request()
+    assert "retry" not in initial["assembly_context"]
+    review = AssemblyReviewEvidence(contig_count=11)
+    previous = (
+        _retry_context()
+        .attempt_history[0]
+        .model_copy(
+            update={
+                "status": "review_failed",
+                "execution": None,
+                "review": review,
+                "effective_parameters": {"purge_level": 1, "threads": 4},
+                "effective_sources": {"purge_level": "l2", "threads": "l0"},
+            }
+        )
+    )
+    retry = RecommendationRetryContext(
+        trigger=ReviewFailureTrigger(review=review), attempt_history=(previous,)
+    )
+    request = build_parameter_request_dto(
+        method_id=HIFIASM_METHOD,
+        catalog=load_parameter_catalog(HIFIASM_METHOD),
+        facts=_facts(),
+        context=_context(retry=retry),
+        task="retry_after_review_failure",
+        basis_snapshot=basis,
+    )
+    (attempt,) = request["assembly_context"]["retry"]["attempt_history"]
+    assert attempt["effective_parameters"] == {"purge_level": 1, "threads": 4}
+    assert attempt["review"]["contig_count"] == 11
+    assert "threads" not in request["adjustable_parameters"]
