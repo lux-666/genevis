@@ -183,6 +183,7 @@ def test_offline_smoke_reparses_both_saved_fields_without_credentials(
     assert response["raw_message"]["tool_calls"]
     assert response["raw_message"]["additional_kwargs"]["tool_calls"]
     if conflict:
+        assert "conflicting" in out["reason"]
         assert "conflicting" in response["error"]
         # Distinguish real re-parsing from copying a saved failure.
         response["error"] = "historical result"

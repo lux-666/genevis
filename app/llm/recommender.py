@@ -83,9 +83,16 @@ def recommendation_arguments(message: Mapping[str, Any]) -> str:
             raise ValueError("tool_calls must be a list")
         if not calls:
             continue
-        if len(calls) != 1 or not isinstance(calls[0], dict):
-            raise ValueError("expected exactly one recommendation function call")
+        if len(calls) != 1:
+            raise ValueError(
+                f"expected exactly one recommendation function call, got {len(calls)}"
+            )
         call = calls[0]
+        if not isinstance(call, dict):
+            raise ValueError("recommendation tool call must be an object")
+        expected = "function" if legacy else "tool_call"
+        if call.get("type", expected) != expected:
+            raise ValueError("unexpected recommendation tool call type")
         function = call.get("function") if legacy else call
         if (
             not isinstance(function, dict)
@@ -107,6 +114,8 @@ def recommendation_arguments(message: Mapping[str, Any]) -> str:
             raise ValueError("function arguments must be a JSON object")
         # Compare JSON types too: Python considers True == 1.
         canonical = json.dumps(args, sort_keys=True, allow_nan=False)
+        if "[redacted]" in canonical:
+            raise ValueError("cannot accept redacted recommendation arguments")
         if raw is not None and (
             canonical != previous_args
             or (previous_id and call.get("id") and previous_id != call["id"])

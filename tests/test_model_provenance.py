@@ -181,3 +181,18 @@ def test_function_call_mirrors_and_failures(mode):
     with pytest.raises(ValueError) as error:
         recommendation_arguments(result.raw_message)
     assert str(error.value) in result.error
+
+
+def test_tool_credentials_are_redacted_and_never_approved_as_changed_values():
+    from types import SimpleNamespace
+
+    message = SimpleNamespace(
+        tool_calls=[
+            {"name": "submit_recommendation", "args": {"v": "Bearer private-key"}}
+        ],
+        content="sk-testsecret",
+    )
+    result = _submit(message)
+    assert not result.valid and "redacted" in result.error
+    assert "private-key" not in repr(result)
+    assert "testsecret" not in repr(result)

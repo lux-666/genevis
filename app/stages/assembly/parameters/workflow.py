@@ -538,9 +538,8 @@ def recommend_assembly_parameters(state: TopLevelState) -> StateUpdate:
         "current_parameter_recommendation": cursor.model_dump(mode="json"),
     }
     if not decision.valid:
-        update["reason"] = (
-            "Assembly parameter recommendation response could not be parsed"
-        )
+        detail = decision.error or "missing recommendation"
+        update["reason"] = f"Assembly parameter recommendation failed: {detail[:300]}"
         return update_assembly_stage_output(state, update)
     bindings = {
         "attempt_id": recommendation_id,
