@@ -417,7 +417,8 @@ def test_fasta_quality_none_reaches_real_parameter_model_boundary(
 
 @pytest.mark.parametrize("params", [{"purge_level": 1}, {"purge_level": None}, {}])
 def test_approval_creates_compact_attempt_but_rejection_does_not(
-    tmp_path: Path, params: dict,
+    tmp_path: Path,
+    params: dict,
 ) -> None:
     state = _state(tmp_path)
     with patch(
