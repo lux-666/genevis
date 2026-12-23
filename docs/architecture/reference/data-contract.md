@@ -52,6 +52,16 @@ T2T 的 deterministic_baseline 使用单轮 schema-3 策略请求与批准记录
 6. Review 位置保留字面 RunConfig 数据；Assembly/T2T 不建立强制 Review，冻结不合成。明确请求的 Review 带 `review_target = {resource_type: "assembly", producer_step_id: "..."}`，绑定最近前置组装交接 occurrence。
 7. Gene Agent 是单操作者本地 pip 工具，信任控制运行目录的操作系统账户。完整性校验针对部分写入、崩溃、不兼容版本、意外损坏；不提供针对同一操作者的对抗隔离。
 
+<a id="run-discovery"></a>
+
+### 只读运行发现
+
+执行器成功创建 Ledger 会话后，将规范绝对数据根目录去重写入当前用户的 `$XDG_STATE_HOME/gene-agent/roots.json`。环境变量为空或不是绝对路径时使用 `~/.local/state/gene-agent/roots.json`。文件只含 `{"roots": ["/absolute/data/root"]}`，并发写入加锁并原子替换。登记失败只告警。草稿、预检和读取不登记。
+
+`gene-agent list --json` 只读登记目录下的 `runs/`，显式 `--data-dir ROOT` 只查指定根，可重复指定。返回 `runs` 和 `warnings`。跨目录身份是 `(data_root, session_id)`，每项含绝对 `run_dir`。仅列出有 `session_created` 的会话。`created_at` 取创建事件时间，`finished_at` 取首次 `session_terminal` 时间，未结束时为 null。按 `finished_at` 或未结束时的 `created_at` 倒序，时间统一为 UTC，同一时刻按身份排序。`last_stage` 取终态记录的阶段，若为 `done` 或缺失，取截止终态的最近阶段。`status` 为 `completed`、`failed` 或 `unfinished`。未结束不代表进程仍在运行，详查使用 `inspect`。
+
+`sample_ids` 只取经校验的冻结 manifest 及其资产声明，缺失时为空。列表不扫描产物，不证明最终交付。登记缺失返回空列表。根目录或会话不可读时保留其余结果并告警，不自动清理旧记录。全部指定或登记的根不可读、登记文件损坏时退出 1，其余正常查询退出 0。
+
 <a id="cli-plan-response"></a>
 
 ### 公共规划响应 v1
@@ -62,7 +72,7 @@ T2T 的 deterministic_baseline 使用单轮 schema-3 策略请求与批准记录
 
 提交草稿后，`validate` 的 `summary.survey_expert_enabled` 与 `plan` 的 `draft.survey_expert_enabled` 表示当前配置下的有效复核策略。原始开关仍见 `settings.genome_survey.values.expert_review`。仅有 manifest 时 `draft` 为 `null`。已有会话在冻结输入可验证且包含 Survey 时由 `inspect --json` 返回 `execution.survey_expert_enabled`。策略生效不保证阶段已运行。
 
-`latest_relevant_artifacts` 沿用最多八类最近产物的限制，包含 `genome_survey_result` 和 `genome_survey.expert_review`。完整记录按工作流步骤 ID 查询产物索引。结果中的 `metadata.expert_review` 记录实际复核状态，采信结果见[阶段契约](stage-contracts.md#survey-expert-review)。缺少证据时不推断调用成功。
+`latest_relevant_artifacts` 是最多八类近期产物的预览，涵盖 `genome_survey_result` 和 `genome_survey.expert_review` 等类型。会话正常完成且有已登记产物时，`next_action.relevant_refs` 给出[完整索引](#8-artifact-index)路径，已有的会话报告仍可选读。跨步骤查找时先按所需数据筛选产物类型，再按步骤 ID、产物引用和已记录的依赖核对来源。结果中的 `metadata.expert_review` 记录实际复核状态，采信结果见[阶段契约](stage-contracts.md#survey-expert-review)。缺少证据时不推断调用成功。
 
 下列 JSON Schema 定义首版规划结果与命令错误的必需字段。阶段名、材料角色和方法 ID 使用现有注册表或输入契约中的名称。新增可选字段保持向前兼容，改变已有字段类型或含义需要新版本。
 
@@ -242,6 +252,8 @@ Ledger 公开读取在文件共享锁内完成解码与校验，等待持有独�
 
 Survey、Assembly 和 Assembly Review 的 JSON 证据通过 `app/stages/base.py` 的 `publish_stage_json` 复用 `publish_artifact_record`。普通候选与评审包按规范 JSON 的内容摘要命名，模型交换和 Survey 结果沿用各自固定路径。文件校验仍以实际字节为准。调用方负责恢复时校验输入绑定，并在各自成功边界登记 Ledger。这些职责由阶段决定，共享写入函数不代替阶段作决定。
 
+Read QC、Survey、Assembly、Dedup 和 Assembly Review 的主方法在各自校验和发布后，通过 `record_attempt_success` 用同一批产物先记录尝试成功，再按原顺序登记各项产物。精修与顾问评估可直接在 `attempt_succeeded` 中记录完整引用。终态追溯接受该事件或 `artifact_registered` 中的完整引用，无需为同一事实补发事件。失败时仍需保留部分证据的流程单独处理，不能由文件存在推断执行成功。
+
 <a id="43-storage-owned-references"></a>
 
 ### 4.3 存储拥有的引用
@@ -250,7 +262,7 @@ Survey、Assembly 和 Assembly Review 的 JSON 证据通过 `app/stages/base.py`
 
 - 主机绝对路径。
 - `data/` 前缀。
-- 运行根之下再次出现当前 session ID。
+- 嵌套的运行目录，例如在运行根下再拼一次 `runs/<session_id>`。
 - `..` 路径穿越。
 - 逃出运行根的符号链接。
 
@@ -418,7 +430,7 @@ data/
 - `layout.json` 声明 `schema_version: 2`，防止静默混合不兼容布局。
 - 结构化 run 和 TUI 仅从冻结 `input_manifest.yaml`、`run_config.json` 执行。TUI 专属草稿/state 是可变采集记录，不是执行器权威；无可变 `manifest.yaml` 执行权威。
 - 最后发布 `frozen_inputs.json`，绑定 manifest、run config、dependency manifest 哈希。
-- 阶段目录不重复 session ID。
+- 运行根目录下不得再次拼接 `runs/<session_id>`，也不能在各层下插入会话目录。`work/steps/` 和 `artifacts/steps/` 下的步骤、阶段和产物名可与会话 ID 相同。发布、索引和审计均用 `SessionPaths.require_no_nested_run` 判断。
 - 数值推荐/尝试目录使用 occurrence 局部补零 ID，如 `000`、`001`、`002`。
 - 准备尝试时 `work/` 可变，之后作为恢复工作区保留，恢复原地校验脚本。
 - 报告是投影，故 `reports/` 不在 `artifacts/` 内。
@@ -676,6 +688,8 @@ Ctrl-C、EOF、退出留下 `blocked_human`，不持久化或启动后台/守护
 机器可读分离检查为 `inspect_schema_version: 1`。`workflow_progress` 只用验证的冻结 RunConfig 作有序分母，用 occurrence 限定 Ledger 终态计数。重复名按步骤 ID 区分；失败/阻塞单列，不算 finished。冻结输入缺失/无效时 plan_source=unavailable，全部计划派生字段为 null，不按注册顺序/已见事件猜测。验证冻结输入前还隐藏当前 occurrence、active_interrupt、decision_requirements、可执行 review next_action；原 Ledger 仍可诊断，但不能授权恢复。
 
 规范完成会话的 `final_assembly` 只来自终态范围内最新 assembly resource_delivered。候选和主引用须匹配索引，通过大小/SHA-256；失败则不提供最终组装，报告 `final_assembly_integrity_error`。Checkpoint 字段或报告路径不能宣布最终 contig。
+
+`final_assembly.stage` 和 `workflow_step_id` 标识交付步骤。`candidate_id`、`method_name`、`parameter_attempt_id` 和 `native_outputs` 直接取自已验证的 executed 候选包，描述实际交付的候选。沿用上游结果时，生产方法可以来自更早的步骤。`primary_output_path` 和 `candidate_bundle_path` 为本机绝对路径，`native_outputs[].artifact_ref.path_ref` 相对运行根目录。检查只投影已有结果，不新增文件、运行评估或重算序列统计。
 
 重复/冲突阶段和尝试终态绝不“最后事件获胜”；保守读取模型输出完整性诊断，进度降级，方法失败列表只含规范尝试投影，不能同时报告成功和失败。
 

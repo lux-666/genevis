@@ -59,6 +59,9 @@ class DocumentationContractTests(unittest.TestCase):
         reference = PROJECT_ROOT / "docs/architecture/reference"
         for page, owner in (
             ("data-contract.md", "publish_stage_json"),
+            ("data-contract.md", "record_attempt_success"),
+            ("data-contract.md", "SessionPaths.require_no_nested_run"),
+            ("resource-handoff.md", "_finish_hic_pairs"),
             ("recommendation-policy.md", "recover_or_invoke_response"),
         ):
             self.assertIn(f"`{owner}`", (reference / page).read_text())

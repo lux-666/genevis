@@ -93,4 +93,4 @@ pytest -q
 
 简化工作应根据代码与调用点证据，将候选分类为精确克隆（`exact clone`）、语义重复（`semantic duplication`）、重复表示（`duplicate representation`）、死接口（`dead surface`）或有意对称（`intentional symmetry`）。优先删除多余权威来源，避免增加抽象。除非权威契约被明确修改，否则保留公共兼容接口。
 
-当前已收敛的契约包括：`app/stages/sequences.py` 的序列语法与 IUPAC 定向、`write_normalized_fasta` 的执行输入归一化、`recover_or_invoke_response` 的不可变响应恢复顺序。阶段的生物学参数、审批和证据类型仍分别拥有，不能因结构相似而混同。`tests/test_simplification_contract.py` 在普通 pytest/CI 中检测去除位置与文档字符串后的大型精确函数体重复（阈值 70 个 AST 节点，允许数 0）；它不声称发现语义重复。新重复必须先做语义分类，不能盲目抽象或通过改名绕过。`tests/test_stage_boundaries.py` 约束算法/渲染层不反向依赖流程层。
+当前已收敛的契约包括：`app/stages/sequences.py` 的序列语法与 IUPAC 定向、`write_normalized_fasta` 的执行输入归一化、`recover_or_invoke_response` 的不可变响应恢复顺序。已验证的读段配对和成功尝试的产物登记分别由 `_finish_hic_pairs` 和 `record_attempt_success` 统一处理。工具参数、审批、证据类型和失败恢复各有独立语义。CI 通过 `scripts/check_assembly_projection.sh --clones-only` 检查共享逻辑与评审报告代码，连续 70 个以上相同 token 的片段允许数为 0。`tests/test_simplification_contract.py` 在普通 pytest/CI 中检测去除位置与文档字符串后的大型精确函数体重复（阈值 70 个 AST 节点，允许数 0）；它不声称发现语义重复。新重复必须先做语义分类，不能盲目抽象或通过改名绕过。`tests/test_stage_boundaries.py` 约束算法/渲染层不反向依赖流程层。
