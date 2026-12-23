@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import json
+import math
 import re
 from collections import Counter
 from dataclasses import dataclass
@@ -21,13 +22,50 @@ ANALYSIS_COHORT_SIZE = 150
 
 MATCHING_TIERS = ("exact", "same_genus", "same_family", "same_order")
 MATCHING_TIER_RANK = {tier: rank for rank, tier in enumerate(MATCHING_TIERS)}
-_STATISTICS_BASIS = {
-    "n50": "contig_n50_bp",
-    "assembly_size": "total_sequence_length_bp",
-    "gc": "gc_percent",
-    "busco_complete": "busco_complete_percent",
-    "busco_duplicated": "busco_duplicated_percent",
+STATISTICS_CONTIG_N50_FIELD = "contig_n50_bp"
+BUSCO_COMPONENTS = ("complete", "duplicated", "single_copy", "fragmented", "missing")
+
+# Percentile name -> (reference metric, target measurement).
+POSITION_METRICS = {
+    "n50": (STATISTICS_CONTIG_N50_FIELD, "n50_bp"),
+    "assembly_size": ("total_sequence_length_bp", "assembly_size_bp"),
+    "gc": ("gc_percent", "gc_percent"),
+    "busco_complete": ("busco_complete_percent", "busco_complete_percent"),
+    "busco_duplicated": ("busco_duplicated_percent", "busco_duplicated_percent"),
 }
+
+
+def _metric_definitions() -> dict[str, dict[str, str]]:
+    """Paths are relative to a cohort record and to review candidate.metrics."""
+    definitions = {
+        STATISTICS_CONTIG_N50_FIELD: {
+            "unit": "bp",
+            "level": "contig",
+            "candidate_field": "quast.n50",
+            "condition": "confirmed_contig_assembly_only",
+        },
+        "scaffold_n50_bp": {"unit": "bp", "level": "scaffold"},
+        "total_sequence_length_bp": {
+            "unit": "bp",
+            "candidate_field": "quast.total_length",
+        },
+        "gc_percent": {"unit": "percent", "candidate_field": "quast.gc_percent"},
+        "contig_count": {"unit": "count"},
+        "scaffold_count": {"unit": "count"},
+        "chromosome_count": {"unit": "count", "source": "assembly_metadata"},
+    }
+    for field, spec in definitions.items():
+        spec["record_field"] = field
+    for component in BUSCO_COMPONENTS:
+        definitions[f"busco_{component}_percent"] = {
+            "unit": "percent",
+            "record_field": f"busco.{component}",
+            "candidate_field": f"busco.{component}_percent",
+            "source": "NCBI Annotation BUSCO fraction x 100",
+            "condition": "same_busco_lineage",
+        }
+    return definitions
+
 
 _PLANT_TAXONOMY_MARKERS = frozenset({"viridiplantae", "embryophyta"})
 _PLANT_BUSCO_LINEAGE = "embryophyta_odb10"
@@ -279,6 +317,7 @@ def build_related_species_statistics_pack(
     *,
     reference_dir: Path | str,
     target_metrics: dict[str, float] | None = None,
+    target_busco_lineage: str | None = None,
 ) -> dict[str, Any]:
     """Collect cross-tier related-species evidence for comparative statistics.
 
@@ -290,7 +329,9 @@ def build_related_species_statistics_pack(
     """
     reference_dir = Path(reference_dir)
     sources = _reference_sources(reference_dir)
-    base = _empty_statistics_pack(species_name, sources, target_metrics)
+    base = _empty_statistics_pack(
+        species_name, sources, target_metrics, target_busco_lineage
+    )
     tables = _tables_for_pack(species_name, reference_dir, sources, base)
     if tables is None:
         return base
@@ -356,8 +397,26 @@ def build_related_species_statistics_pack(
     )
 
     analysis_records = primary[:ANALYSIS_COHORT_SIZE]
+    # Native NCBI Annotation BUSCO columns are fractions. Convert only the
+    # published statistical records, leaving the raw evidence pack unchanged.
+    invalid_fraction = False
+    for record in analysis_records + alternates[:ANALYSIS_COHORT_SIZE]:
+        busco = record.get("busco")
+        if not busco:
+            continue
+        for component in BUSCO_COMPONENTS:
+            fraction = busco.get(component)
+            if fraction is None:
+                continue
+            if not 0 <= fraction <= 1:
+                invalid_fraction = True
+                busco[component] = None
+            else:
+                busco[component] = round(fraction * 100, 10)
 
     notes = list(base["notes"])
+    if invalid_fraction:
+        notes.append("invalid_ncbi_busco_fraction_excluded")
     if not primary:
         notes.append("no_related_species_assemblies_found_across_any_tier")
     notes.extend(
@@ -366,6 +425,7 @@ def build_related_species_statistics_pack(
             "not_an_automatic_threshold",
             "not_an_assembly_prior",
             "chromosome_count_is_ncbi_assembly_metadata_not_true_karyotype",
+            "busco_annotation_and_run_measurements_are_descriptive_only",
         ]
     )
 
@@ -383,10 +443,7 @@ def build_related_species_statistics_pack(
             "records": analysis_records,
             "excluded_alternate_haplotype_records": alternates[:ANALYSIS_COHORT_SIZE],
         },
-        "computed_summary": _statistics_computed_summary(analysis_records),
-        "target_position": _statistics_target_position(
-            analysis_records, target_metrics
-        ),
+        **_statistics(analysis_records, target_metrics, target_busco_lineage),
         "notes": notes,
     }
 
@@ -819,6 +876,7 @@ def _empty_statistics_pack(
     species_name: str | None,
     sources: dict[str, str],
     target_metrics: dict[str, float] | None,
+    target_busco_lineage: str | None,
 ) -> dict[str, Any]:
     empty_cohort = {
         "size_limit": DISPLAY_COHORT_SIZE,
@@ -831,7 +889,12 @@ def _empty_statistics_pack(
         "excluded_alternate_haplotype_records": [],
     }
     return {
-        "schema_version": 1,
+        "schema_version": 2,
+        "observation_unit": "reference_assembly",
+        "field_roots": {
+            "record_field": "analysis_cohort.records[]",
+            "candidate_field": "assembly_review.review_packet:candidates[].metrics",
+        },
         "status": "unavailable",
         "target": {
             "input_name": species_name,
@@ -843,12 +906,7 @@ def _empty_statistics_pack(
         "tier_counts": {tier: 0 for tier in MATCHING_TIERS},
         "display_cohort": empty_cohort,
         "analysis_cohort": analysis_cohort,
-        "computed_summary": {
-            "cohort": "analysis_cohort",
-            "record_count": 0,
-            "metrics": {},
-        },
-        "target_position": _statistics_target_position([], target_metrics),
+        **_statistics([], target_metrics, target_busco_lineage),
         "notes": [],
     }
 
@@ -947,63 +1005,81 @@ def _quartile_summary(values: list[float | int]) -> dict[str, float] | None:
     return {key: round(float(value), 2) for key, value in result.items()}
 
 
-def _statistics_computed_summary(
+def busco_matches_lineage(record: dict[str, Any], lineage: str | None) -> bool:
+    """Require the complete versioned lineage name, never just the family."""
+    return bool(lineage) and (record.get("busco") or {}).get("lineage") == lineage
+
+
+def _statistics(
     analysis_records: list[dict[str, Any]],
+    target_metrics: dict[str, float] | None,
+    target_busco_lineage: str | None,
 ) -> dict[str, Any]:
-    metrics: dict[str, Any] = {}
-    for field in (
-        "total_sequence_length_bp",
-        "contig_n50_bp",
-        "scaffold_n50_bp",
-        "gc_percent",
-    ):
-        values = [
-            record[field]
-            for record in analysis_records
-            if record.get(field) is not None
-        ]
-        summary = _quartile_summary(values)
-        if summary is not None:
-            metrics[field] = summary
-    busco_complete = [
-        record["busco"]["complete"]
-        for record in analysis_records
-        if record.get("busco") is not None
-        and record["busco"].get("complete") is not None
-    ]
-    summary = _quartile_summary(busco_complete)
-    if summary is not None:
-        metrics["busco_complete_percent"] = summary
-    busco_duplicated = [
-        record["busco"]["duplicated"]
-        for record in analysis_records
-        if record.get("busco") is not None
-        and record["busco"].get("duplicated") is not None
-    ]
-    summary = _quartile_summary(busco_duplicated)
-    if summary is not None:
-        metrics["busco_duplicated_percent"] = summary
-
-    chromosome_values = [
-        record["chromosome_count"]
-        for record in analysis_records
-        if record.get("chromosome_count") is not None
-    ]
-    chromosome_count_mode = None
-    if chromosome_values:
-        counts = Counter(chromosome_values)
-        chromosome_count_mode = min(
-            value for value, count in counts.items() if count == max(counts.values())
-        )
-
-    busco_lineages = sorted(
+    """Use the same non-missing, comparable observations for summaries and ranks."""
+    observed = sorted(
         {
-            record["busco"]["lineage"]
-            for record in analysis_records
-            if record.get("busco") and record["busco"].get("lineage")
+            r["busco"]["lineage"]
+            for r in analysis_records
+            if (r.get("busco") or {}).get("lineage")
         }
     )
+    lineage = target_busco_lineage or (observed[0] if len(observed) == 1 else None)
+    columns: dict[str, list[float]] = {}
+    counts: dict[str, dict[str, int]] = {}
+    metrics = {}
+    definitions = _metric_definitions()
+    for metric, definition in definitions.items():
+        path = definition["record_field"]
+        is_busco = path.startswith("busco.")
+        values: list[float] = []
+        missing = excluded = 0
+        for record in analysis_records:
+            value = (
+                (record.get("busco") or {}).get(path.removeprefix("busco."))
+                if is_busco
+                else record.get(path)
+            )
+            if value is None:
+                missing += 1
+            elif is_busco and not busco_matches_lineage(record, lineage):
+                excluded += 1
+            else:
+                values.append(value)
+        columns[metric] = values
+        counts[metric] = {
+            "valid": len(values),
+            "missing": missing,
+            "excluded": excluded,
+        }
+        if summary := _quartile_summary(values):
+            metrics[metric] = summary
 
+    chromosome_counts = Counter(columns["chromosome_count"])
+    chromosome_count_mode = min(
+        chromosome_counts,
+        key=lambda value: (-chromosome_counts[value], value),
+        default=None,
+    )
+    computed = {
+        "cohort": "analysis_cohort",
+        "record_count": len(analysis_records),
+        "metrics": metrics,
+        "metric_counts": counts,
+        "chromosome_count_mode": chromosome_count_mode,
+        "busco_lineages": observed,
+        "busco_lineage": lineage,
+        "cohort_composition": _cohort_composition(analysis_records),
+    }
+    return {
+        "metric_definitions": definitions,
+        "computed_summary": computed,
+        "target_position": _statistics_target_position(
+            columns, target_metrics, target_busco_lineage
+        ),
+    }
+
+
+def _cohort_composition(analysis_records: list[dict[str, Any]]) -> dict[str, Any]:
     by_tier = {tier: 0 for tier in MATCHING_TIERS}
     by_accession_type = {"GCF": 0, "GCA": 0}
     by_assembly_level = {"chromosome": 0, "scaffold": 0, "contig": 0, "unknown": 0}
@@ -1019,16 +1095,9 @@ def _statistics_computed_summary(
         ] += 1
 
     return {
-        "cohort": "analysis_cohort",
-        "record_count": len(analysis_records),
-        "metrics": metrics,
-        "chromosome_count_mode": chromosome_count_mode,
-        "busco_lineages": busco_lineages,
-        "cohort_composition": {
-            "by_tier": by_tier,
-            "by_accession_type": by_accession_type,
-            "by_assembly_level": by_assembly_level,
-        },
+        "by_tier": by_tier,
+        "by_accession_type": by_accession_type,
+        "by_assembly_level": by_assembly_level,
     }
 
 
@@ -1041,101 +1110,39 @@ def _percentile_rank(values: list[float], target: float) -> float | None:
 
 
 def _statistics_target_position(
-    analysis_records: list[dict[str, Any]],
+    columns: dict[str, list[float]],
     target_metrics: dict[str, float] | None,
+    target_busco_lineage: str | None,
 ) -> dict[str, Any]:
     result: dict[str, Any] = {
         "available": False,
-        "n50_percentile": None,
-        "assembly_size_percentile": None,
-        "gc_percentile": None,
-        "busco_complete_percentile": None,
-        "busco_duplicated_percentile": None,
-        "basis": dict(_STATISTICS_BASIS),
-        "notes": [],
+        "basis": {name: field for name, (field, _) in POSITION_METRICS.items()},
+        "percentile_method": "100 * (below + 0.5 * equal) / valid, 1 decimal",
+        "busco_lineage": target_busco_lineage,
+        "notes": ["target_metrics_not_provided"] if target_metrics is None else [],
     }
-    if target_metrics is None:
-        result["notes"].append("target_metrics_not_provided")
-        return result
-
-    any_available = False
-
-    def _resolve(
-        field_key: str, percentile_key: str, target_key: str, values: list[float]
-    ) -> None:
-        nonlocal any_available
-        target_value = target_metrics.get(target_key)
-        if target_value is None:
-            result["notes"].append(
-                f"{percentile_key}_unavailable:no_target_{target_key}"
-            )
-            return
-        if not values:
-            result["notes"].append(
-                f"{percentile_key}_unavailable:no_cohort_{field_key}_data"
-            )
-            return
-        result[percentile_key] = _percentile_rank(values, target_value)
-        any_available = True
-
-    # Use best available N50 (scaffold preferred, contig fallback) for fair comparison
-    n50_values = []
-    for record in analysis_records:
-        n50 = (
-            record["scaffold_n50_bp"]
-            if record.get("scaffold_n50_bp") is not None
-            else record.get("contig_n50_bp")
-        )
-        if n50 is not None:
-            n50_values.append(n50)
-    _resolve("n50_bp", "n50_percentile", "n50_bp", n50_values)
-
-    size_values = [
-        record["total_sequence_length_bp"]
-        for record in analysis_records
-        if record.get("total_sequence_length_bp") is not None
-    ]
-    _resolve(
-        "total_sequence_length_bp",
-        "assembly_size_percentile",
-        "assembly_size_bp",
-        size_values,
-    )
-
-    gc_values = [
-        record["gc_percent"]
-        for record in analysis_records
-        if record.get("gc_percent") is not None
-    ]
-    _resolve("gc_percent", "gc_percentile", "gc_percent", gc_values)
-
-    busco_complete_values = [
-        record["busco"]["complete"]
-        for record in analysis_records
-        if record.get("busco") is not None
-        and record["busco"].get("complete") is not None
-    ]
-    _resolve(
-        "busco_complete_percent",
-        "busco_complete_percentile",
-        "busco_complete_percent",
-        busco_complete_values,
-    )
-
-    busco_duplicated_values = [
-        record["busco"]["duplicated"]
-        for record in analysis_records
-        if record.get("busco") is not None
-        and record["busco"].get("duplicated") is not None
-    ]
-    _resolve(
-        "busco_duplicated_percent",
-        "busco_duplicated_percentile",
-        "busco_duplicated_percent",
-        busco_duplicated_values,
-    )
-
-    result["available"] = any_available
+    for name, (field, target_key) in POSITION_METRICS.items():
+        key = f"{name}_percentile"
+        result[key] = None
+        if target_metrics is None:
+            continue
+        target = target_metrics.get(target_key)
+        values = columns[field]
+        if target is None and name == "n50":
+            reason = "no_comparable_target_n50_bp"
+        elif target is None:
+            reason = f"no_target_{target_key}"
+        elif name.startswith("busco_") and not target_busco_lineage:
+            reason = "target_busco_lineage_unknown"
+        elif not values:
+            reason = f"no_cohort_{field}_data"
+            if name.startswith("busco_"):
+                reason += "_with_matching_lineage"
+        else:
+            result[key] = _percentile_rank(values, target)
+            result["available"] = True
+            continue
+        result["notes"].append(f"{key}_unavailable:{reason}")
     return result
 
 
@@ -1174,13 +1181,14 @@ def _value(row: dict[str, str], *keys: str) -> str:
 def _integer(value: str) -> int | None:
     try:
         return int(float(value)) if value else None
-    except ValueError:
+    except (OverflowError, ValueError):
         return None
 
 
 def _number(value: str) -> float | None:
     try:
-        return float(value) if value else None
+        number = float(value)
+        return number if math.isfinite(number) else None
     except ValueError:
         return None
 

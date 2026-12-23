@@ -25,6 +25,11 @@ _HEADERS = [
     "Assembly Stats Scaffold N50",
     "Assembly Stats GC Percent",
     "Annotation BUSCO Lineage",
+    "Annotation BUSCO Complete",
+    "Annotation BUSCO Duplicated",
+    "Annotation BUSCO Single Copy",
+    "Annotation BUSCO Fragmented",
+    "Annotation BUSCO Missing",
     "Assembly Type",
     "Assembly Level",
 ]
@@ -102,6 +107,13 @@ class RelatedSpeciesStatisticsTests(unittest.TestCase):
             )
 
             self.assertEqual(pack["status"], "unavailable")
+            self.assertEqual(pack["schema_version"], 2)
+            self.assertEqual(
+                pack["metric_definitions"]["gc_percent"]["unit"], "percent"
+            )
+            self.assertEqual(
+                pack["computed_summary"]["metric_counts"]["gc_percent"]["valid"], 0
+            )
             self.assertEqual(pack["display_cohort"]["records"], [])
             self.assertEqual(pack["analysis_cohort"]["records"], [])
             self.assertTrue(
@@ -456,28 +468,28 @@ class RelatedSpeciesStatisticsTests(unittest.TestCase):
                     "GCA_000000001.1",
                     "Targetus absentus",
                     "1",
-                    scaffold_n50="10",
+                    scaffold_n50="100",
                     contig_n50="10",
                 ),
                 self._row(
                     "GCA_000000002.1",
                     "Targetus absentus2",
                     "2",
-                    scaffold_n50="20",
+                    scaffold_n50="200",
                     contig_n50="20",
                 ),
                 self._row(
                     "GCA_000000003.1",
                     "Targetus absentus3",
                     "3",
-                    scaffold_n50="30",
+                    scaffold_n50="300",
                     contig_n50="30",
                 ),
                 self._row(
                     "GCA_000000004.1",
                     "Targetus absentus4",
                     "4",
-                    scaffold_n50="40",
+                    scaffold_n50="400",
                     contig_n50="40",
                 ),
             ]
@@ -503,6 +515,7 @@ class RelatedSpeciesStatisticsTests(unittest.TestCase):
                 target_metrics={"n50_bp": 25},
             )
             self.assertTrue(pack["target_position"]["available"])
+            self.assertEqual(pack["target_position"]["basis"]["n50"], "contig_n50_bp")
             self.assertEqual(pack["target_position"]["n50_percentile"], 50.0)
             self.assertIsNone(pack["target_position"]["gc_percentile"])
             self.assertTrue(
@@ -511,6 +524,134 @@ class RelatedSpeciesStatisticsTests(unittest.TestCase):
                     for note in pack["target_position"]["notes"]
                 )
             )
+
+    def test_n50_denominator_excludes_scaffolds_and_counts_ties(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = self._reference_dir(tmpdir)
+            rows = [
+                self._row(
+                    f"GCA_{i:09d}.1",
+                    "Targetus test",
+                    str(i),
+                    contig_n50=c,
+                    scaffold_n50=s,
+                )
+                for i, (c, s) in enumerate([("10", ""), ("20", "150"), ("", "500")], 1)
+            ]
+            self._write_records(root, rows, {})
+            pack = build_related_species_statistics_pack(
+                "Targetus test", reference_dir=root, target_metrics={"n50_bp": 20}
+            )
+            self.assertEqual(pack["target_position"]["n50_percentile"], 75)
+            summary = pack["computed_summary"]
+            self.assertEqual(
+                summary["metric_counts"]["contig_n50_bp"],
+                {"valid": 2, "missing": 1, "excluded": 0},
+            )
+            self.assertEqual(summary["metrics"]["scaffold_n50_bp"]["median"], 325)
+            self.assertEqual(summary["metrics"]["contig_n50_bp"]["median"], 15)
+            self.assertEqual(pack["metric_definitions"]["contig_n50_bp"]["unit"], "bp")
+            self._write_records(root, rows[-1:], {})
+            pack = build_related_species_statistics_pack(
+                "Targetus test", reference_dir=root, target_metrics={"n50_bp": 20}
+            )
+            self.assertIsNone(pack["target_position"]["n50_percentile"])
+            self.assertNotIn("contig_n50_bp", pack["computed_summary"]["metrics"])
+
+    def test_invalid_reference_values_do_not_become_percentages_or_zero(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = self._reference_dir(tmpdir)
+            row = self._row(
+                "GCA_000000001.1",
+                "Targetus test",
+                "1",
+                contig_n50="Inf",
+                gc_percent="NaN",
+            )
+            row["Annotation BUSCO Complete"] = "95"
+            self._write_records(root, [row], {})
+            pack = build_related_species_statistics_pack(
+                "Targetus test", reference_dir=root
+            )
+            record = pack["analysis_cohort"]["records"][0]
+            self.assertIsNone(record["contig_n50_bp"])
+            self.assertIsNone(record["gc_percent"])
+            self.assertIsNone(record["busco"]["complete"])
+            self.assertIn("invalid_ncbi_busco_fraction_excluded", pack["notes"])
+
+    def test_busco_percentages_are_compared_only_with_matching_lineage(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = self._reference_dir(tmpdir)
+            rows = [
+                {
+                    **self._row(f"GCA_{i:09d}.1", "Targetus test", str(i)),
+                    "Annotation BUSCO Lineage": lineage,
+                    "Annotation BUSCO Complete": complete,
+                    "Annotation BUSCO Duplicated": "0.003",
+                    "Annotation BUSCO Single Copy": "0.967",
+                    "Annotation BUSCO Fragmented": "0",
+                    "Annotation BUSCO Missing": "0.03",
+                }
+                for i, (lineage, complete) in enumerate(
+                    [
+                        ("fish_odb10", "0.97"),
+                        ("fish_odb10", ""),
+                        ("fish_odb12", "0.8"),
+                        ("", "0.7"),
+                    ],
+                    1,
+                )
+            ]
+            self._write_records(root, rows, {})
+            target = {"busco_complete_percent": 95, "busco_duplicated_percent": 0.3}
+            pack = build_related_species_statistics_pack(
+                "Targetus test",
+                reference_dir=root,
+                target_metrics=target,
+                target_busco_lineage="fish_odb10",
+            )
+            record = next(
+                r for r in pack["analysis_cohort"]["records"] if r["taxid"] == "1"
+            )
+            self.assertEqual(record["busco"]["complete"], 97)
+            self.assertEqual(record["busco"]["fragmented"], 0)
+            self.assertAlmostEqual(record["busco"]["single_copy"], 96.7)
+            self.assertEqual(record["busco"]["missing"], 3)
+            definition = pack["metric_definitions"]["busco_complete_percent"]
+            self.assertEqual(definition["record_field"], "busco.complete")
+            self.assertEqual(definition["candidate_field"], "busco.complete_percent")
+            self.assertEqual(definition["unit"], "percent")
+            summary = pack["computed_summary"]
+            self.assertEqual(summary["busco_lineage"], "fish_odb10")
+            self.assertEqual(
+                summary["metric_counts"]["busco_complete_percent"],
+                {"valid": 1, "missing": 1, "excluded": 2},
+            )
+            self.assertEqual(summary["metrics"]["busco_complete_percent"]["median"], 97)
+            position = pack["target_position"]
+            self.assertEqual(position["busco_complete_percentile"], 0)
+            self.assertEqual(position["busco_duplicated_percentile"], 50)
+            self.assertEqual(position["busco_lineage"], "fish_odb10")
+            for lineage in (None, "fish_odb11"):
+                pack = build_related_species_statistics_pack(
+                    "Targetus test",
+                    reference_dir=root,
+                    target_metrics=target,
+                    target_busco_lineage=lineage,
+                )
+                self.assertIsNone(pack["target_position"]["busco_complete_percentile"])
+                self.assertNotIn(
+                    "busco_complete_percent", pack["computed_summary"]["metrics"]
+                )
+                self.assertTrue(
+                    any("lineage" in n for n in pack["target_position"]["notes"])
+                )
+            self._write_records(root, rows[:1], {})
+            pack = build_related_species_statistics_pack(
+                "Targetus test", reference_dir=root, target_metrics=target
+            )
+            self.assertEqual(pack["computed_summary"]["busco_lineage"], "fish_odb10")
+            self.assertIsNone(pack["target_position"]["busco_complete_percentile"])
 
 
 if __name__ == "__main__":
