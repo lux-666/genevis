@@ -95,7 +95,20 @@ def _bound_long_read_profiles(
             and sorted(members) == sorted(record["member_ids"])
             and platforms.get(role) == [platform] * len(members)
         ):
-            bound[role] = record["profile"]
+            profile = record["profile"].copy()
+            # Identity diagnostics belong to the Survey artifact. Platform
+            # comparisons do not require an individual ID in the manifest.
+            profile["warnings"] = [
+                warning
+                for warning in profile["warnings"]
+                if warning
+                not in {
+                    "sample_metadata_incomplete",
+                    "multiple_individuals",
+                    "unverified_sample_merge",
+                }
+            ]
+            bound[role] = profile
     return bound or None
 
 

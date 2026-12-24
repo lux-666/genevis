@@ -581,6 +581,7 @@ def prepare_session_inputs(
                 + "; ".join(declarations.manifest_report["errors"])
             )
         manifest = declarations.manifest
+        _validate_new_survey_submission(declarations, run_config)
         _validate_input_contracts(declarations, run_config)
         _validate_new_submission(declarations, run_config)
     except FrozenInputValidationError:
@@ -1152,16 +1153,50 @@ def _validate_input_contracts(
     _validate_workflow_input_contract(manifest, config, reads)
 
 
+def _validate_new_survey_submission(
+    declarations: CanonicalInputDeclarations, config: RunConfig
+) -> None:
+    """Reject unsupported GenomeScope 1 choices before generic stage checks."""
+    local_step = next(
+        (
+            index
+            for index, step in enumerate(config.requested_stages, start=1)
+            if step.stage == "genome_survey" and step.allow_local_execution
+        ),
+        None,
+    )
+    if local_step is None:
+        return
+    ploidy = survey_ploidy(config.shared_parameters)
+    if ploidy != 2:
+        if declarations.manifest.genome_size_estimate is None:
+            raise FrozenInputValidationError(NON_DIPLOID_SIZE_REQUIRED)
+        return
+    if config.genome_survey and config.genome_survey.survey_parameters:
+        return
+    from app.stages.resource_specs import SHORT_READS_SPEC
+
+    has_survey_reads = bool(
+        declarations.primary_reads
+        or any(
+            asset.asset_type in SHORT_READS_SPEC.asset_types
+            and asset.metadata.get("intake_role")
+            not in {"trio_maternal_reads", "trio_paternal_reads"}
+            for asset in declarations.manifest.assets
+        )
+    )
+    if has_survey_reads:
+        raise FrozenInputValidationError(
+            f"step-{local_step:03d}-genome_survey requires "
+            "genome_survey.survey_parameters for configured local Survey execution "
+            "on diploid reads"
+        )
+
+
 def _validate_new_submission(
     declarations: CanonicalInputDeclarations, config: RunConfig
 ) -> None:
     """Reject impossible new choices without reclassifying old runs as corrupt."""
-    if (
-        config.any_occurrence_allows_local_execution("genome_survey")
-        and declarations.manifest.genome_size_estimate is None
-        and survey_ploidy(config.shared_parameters) != 2
-    ):
-        raise FrozenInputValidationError(NON_DIPLOID_SIZE_REQUIRED)
     dedup = config.assembly_dedup
     if dedup and dedup.requires_read_depth:
         for step in config.requested_stages:

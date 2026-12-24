@@ -344,9 +344,10 @@ def plan_full_kmer_survey(state: TopLevelState) -> StateUpdate:
         _survey_input_assets(assets)
     )
     local = survey_out.get("execution_mode") == "local"
-    diploid = survey_out.get("survey_parameters", {}).get("ploidy", 2) == 2
+    ploidy = _effective_ploidy(state, survey_out)
+    diploid = ploidy == 2
     if local and diploid:
-        params, error = _survey_parameters(survey_out)
+        params, error = _survey_parameters(survey_out, default_ploidy=ploidy)
         if error:
             return _fail_update(state, error)
         substeps = dict(survey_out.get("substeps") or {})
@@ -487,6 +488,19 @@ def write_full_survey_result(state: TopLevelState) -> StateUpdate:
         audit=audit,
         peaks=fit.peaks,
     )
+    # The expert chooses the working size. Keep the underlying GenomeScope
+    # measurement and its diagnostics intact in the result artifact.
+    fit_warnings = assessment["warnings"]
+    if review["status"] == "estimated" and not explicit:
+        selected = review["genome_size_bp"]
+        review["fit_validation"] = assessment["validation"]
+        assessment["decision_reason"] = "expert_estimate"
+        assessment["validation"] = "usable"
+        assessment["warnings"] = []
+    elif review["status"] == "unavailable" and not explicit:
+        selected = None
+        assessment["decision_reason"] = "unavailable"
+        assessment["validation"] = "unavailable"
     profiles = (
         primary_profiles(survey_out, fit)
         if needs_assembly_profiles(state, survey_out)
@@ -503,8 +517,16 @@ def write_full_survey_result(state: TopLevelState) -> StateUpdate:
     estimates, provided_overrides, estimate_sources, estimate_source_paths = (
         _merge_provided_overrides(state, candidate)
     )
-    if assessment["decision_reason"] == "withheld":
+    if review["status"] == "unavailable" and not explicit:
         prior_update: GenomeSizePriorUpdate = {
+            "status": "failed",
+            "error_code": GENOME_SIZE_UNAVAILABLE,
+            "genome_size_prior": None,
+            "genome_size_source": None,
+            "reason": "survey_expert_size_unavailable",
+        }
+    elif assessment["decision_reason"] == "withheld":
+        prior_update = {
             "genome_size_prior": None,
             "genome_size_source": None,
             "reason": "survey_genome_size_requires_review",
@@ -522,7 +544,7 @@ def write_full_survey_result(state: TopLevelState) -> StateUpdate:
     notes = [
         "full_mode_uses_available_short_or_long_genomic_reads",
         "executed_jellyfish_and_genomescope",
-        *assessment["warnings"],
+        *fit_warnings,
     ]
     if input_family == "long_reads":
         notes.append("long_read_kmer_survey_low_confidence")
@@ -726,7 +748,7 @@ def _record_result(
             producer=assessment["producer"],
             validation=assessment["validation"],
             decision_reason=assessment["decision_reason"],
-            expert_verdict=assessment.get("expert_verdict"),
+            genome_size_bp=result.genome_size_prior,
         )
     published = publish_stage_json(
         state,
@@ -771,8 +793,27 @@ def _validate_methods(method_names: list[str]) -> str | None:
     return None
 
 
+def _effective_ploidy(state: TopLevelState, survey_out: GenomeSurveyCursor) -> object:
+    """Resolve explicit survey ploidy, falling back to shared species facts."""
+    raw_params = survey_out.get("survey_parameters") or {}
+    if "ploidy" in raw_params and raw_params["ploidy"] is not None:
+        return raw_params["ploidy"]
+    shared = state.get("shared_parameters")
+    if hasattr(shared, "species_facts"):
+        facts = getattr(shared, "species_facts", None)
+        if facts is not None and getattr(facts, "ploidy", None) is not None:
+            return facts.ploidy
+    elif isinstance(shared, Mapping):
+        facts = shared.get("species_facts")
+        if isinstance(facts, Mapping) and facts.get("ploidy") is not None:
+            return facts["ploidy"]
+    return 2
+
+
 def _survey_parameters(
     survey_out: GenomeSurveyCursor,
+    *,
+    default_ploidy: object = 2,
 ) -> tuple[SurveyParametersCursor, str | None]:
     raw_params = survey_out.get("survey_parameters") or {}
     kmer_size = raw_params.get("kmer_size")
@@ -790,7 +831,7 @@ def _survey_parameters(
             "survey_parameters.hash_size",
         )
     threads = raw_params.get("threads", 1)
-    ploidy = raw_params.get("ploidy", 2)
+    ploidy = raw_params.get("ploidy", default_ploidy)
     if (
         not isinstance(kmer_size, int)
         or isinstance(kmer_size, bool)

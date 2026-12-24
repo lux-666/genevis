@@ -236,6 +236,7 @@ class VersionEvidence(BaseModel):
         "configured", "read_length_filter", "implementation_uncertain", "unsupported"
     ]
     default: int | float | str | bool | None = None
+    default_behavior: str | None = Field(default=None, min_length=1)
     source: str = Field(min_length=1)
 
 

@@ -272,6 +272,11 @@ parameters:
     description: "Estimated haploid genome size, e.g. 100m or 3g."
 
   hom_cov:
+    version_evidence:
+      "0.25.0-r726":
+        behavior: configured
+        default_behavior: "Infer homozygous read coverage automatically."
+        source: "https://github.com/chhylp123/hifiasm/blob/0.25.0/CommandLines.cpp#L129-L130"
     value_type: int
     application:
       kind: cli_option
@@ -392,6 +397,8 @@ parameters:
     description: "Rounds of haplotype-aware error correction."
 
   adapter_trim_length:
+    version_evidence:
+      "0.25.0-r726": {<<: *hifiasm_build, default: 0}
     value_type: int
     application:
       kind: cli_option
@@ -489,6 +496,8 @@ parameters:
     description: "Expansion rounds for read extraction with --ex-list."
 
   skip_triobin:
+    version_evidence:
+      "0.25.0-r726": {<<: *hifiasm_build, default: false}
     value_type: boolean
     application:
       kind: cli_switch
@@ -558,14 +567,15 @@ parameters:
       l2:
         adjustable: true
     description: "Flagged-read fraction for the legacy trio .kdp filter."
-    notes: "Effect unconfirmed in 0.25.0-r726. Keep null. The call to output_trio_graph is commented out in Overlaps.cpp."
+    notes: "Effect unconfirmed in 0.25.0-r726. Omit this option. The call to output_trio_graph is commented out in Overlaps.cpp."
 
   low_heterozygosity_mode:
     notes: "Build 0.25.0-r726 accepts this flag. Its effect is unconfirmed."
     version_evidence:
       "0.25.0-r726":
         behavior: implementation_uncertain
-        source: "https://github.com/chhylp123/hifiasm/blob/0.25.0/gfa_ut.cpp#L15346"
+        default: false
+        source: "https://github.com/chhylp123/hifiasm/blob/0.25.0/CommandLines.cpp#L340"
     value_type: boolean
     application:
       kind: cli_switch
@@ -608,6 +618,8 @@ parameters:
     description: "Graph cleaning rounds over the -y to -x pruning schedule."
 
   contig_bubble_pop_distance:
+    version_evidence:
+      "0.25.0-r726": {<<: *hifiasm_build, default: 10000000}
     value_type: int
     application:
       kind: cli_option
@@ -620,6 +632,8 @@ parameters:
     description: "Pop bubbles below this size in contig graphs."
 
   unitig_bubble_pop_distance:
+    version_evidence:
+      "0.25.0-r726": {<<: *hifiasm_build, default: 0}
     value_type: int
     application:
       kind: cli_option
@@ -632,6 +646,8 @@ parameters:
     description: "Pop bubbles below this size in unitig graphs."
 
   short_unitig_read_count:
+    version_evidence:
+      "0.25.0-r726": {<<: *hifiasm_build, default: 3}
     value_type: int
     application:
       kind: cli_option
@@ -675,6 +691,8 @@ parameters:
     description: "Initial relative overlap cutoff. Must be below max_overlap_drop_ratio."
 
   post_join:
+    version_evidence:
+      "0.25.0-r726": {<<: *hifiasm_build, default: 1}
     value_type: int
     application:
       kind: cli_option
@@ -687,6 +705,11 @@ parameters:
     description: "Try joining contigs after graph cleaning (1 on, 0 off). Check joins if N50 rises."
 
   primary_coverage_range:
+    version_evidence:
+      "0.25.0-r726":
+        behavior: configured
+        default_behavior: "Lower bound derived from homozygous depth, no fixed upper cutoff."
+        source: "https://github.com/chhylp123/hifiasm/blob/0.25.0/Overlaps.cpp#L21007-L21013"
     value_type: string
     application:
       kind: cli_option
@@ -698,6 +721,8 @@ parameters:
     description: "Coverage interval for primary contig selection (min,max)."
 
   low_quality_bed_threshold:
+    version_evidence:
+      "0.25.0-r726": {<<: *hifiasm_build, default: 70}
     value_type: int
     application:
       kind: cli_option
@@ -711,6 +736,8 @@ parameters:
     description: "Output contig regions with >=INT percent inconsistency; 0 disables."
 
   break_low_coverage:
+    version_evidence:
+      "0.25.0-r726": {<<: *hifiasm_build, default: 0}
     value_type: int
     application:
       kind: cli_option
@@ -723,6 +750,8 @@ parameters:
     description: "Break contigs at low-coverage positions; works with --m-rate."
 
   break_high_coverage:
+    version_evidence:
+      "0.25.0-r726": {<<: *hifiasm_build, default: -1}
     value_type: int
     application:
       kind: cli_option
@@ -735,6 +764,8 @@ parameters:
     description: "Break contigs at high-coverage positions; works with --m-rate."
 
   break_overlap_rate:
+    version_evidence:
+      "0.25.0-r726": {<<: *hifiasm_build, default: 0.75}
     value_type: float
     application:
       kind: cli_option
@@ -748,6 +779,8 @@ parameters:
     description: "Break contigs with <=FLOAT*coverage exact overlaps."
 
   contig_tip_read_count:
+    version_evidence:
+      "0.25.0-r726": {<<: *hifiasm_build, default: 3}
     value_type: int
     application:
       kind: cli_option
@@ -761,6 +794,8 @@ parameters:
     description: "Remove tip contigs composed of <=INT reads."
 
   trio_lower_frequency:
+    version_evidence:
+      "0.25.0-r726": {<<: *hifiasm_build, default: 2}
     value_type: int
     application:
       kind: cli_option
@@ -774,6 +809,8 @@ parameters:
     description: "Lower bound of binned k-mer frequency."
 
   trio_upper_frequency:
+    version_evidence:
+      "0.25.0-r726": {<<: *hifiasm_build, default: 5}
     value_type: int
     application:
       kind: cli_option
@@ -787,6 +824,8 @@ parameters:
     description: "Upper bound of binned k-mer frequency."
 
   trio_unexpected_occurrence:
+    version_evidence:
+      "0.25.0-r726": {<<: *hifiasm_build, default: 60}
     value_type: int
     application:
       kind: cli_option
@@ -799,6 +838,8 @@ parameters:
     description: "Threshold of unexpected haplotype-specific reads for removing a unitig."
 
   trio_dual:
+    version_evidence:
+      "0.25.0-r726": {<<: *hifiasm_build, default: false}
     value_type: boolean
     application:
       kind: cli_switch
@@ -810,6 +851,8 @@ parameters:
     description: "Use homology information to correct trio phasing errors."
 
   purge_level:
+    version_evidence:
+      "0.25.0-r726": {<<: *hifiasm_build, default: 3}
     value_type: int
     application:
       kind: cli_option
@@ -822,6 +865,11 @@ parameters:
     description: "Purge intensity, from 0 (off) to 3 (strongest)."
 
   purge_similarity:
+    version_evidence:
+      "0.25.0-r726":
+        behavior: configured
+        default_behavior: "0.75 with -l1 or -l2, 0.55 with -l3. Purging is off at -l0."
+        source: "https://github.com/chhylp123/hifiasm/blob/0.25.0/CommandLines.cpp#L162-L164"
     value_type: float
     application:
       kind: cli_option
@@ -835,6 +883,8 @@ parameters:
     description: "Minimum similarity for haplotig purging. Lower admits more divergent matches."
 
   duplicate_overlap_min_reads:
+    version_evidence:
+      "0.25.0-r726": {<<: *hifiasm_build, default: 1}
     value_type: int
     application:
       kind: cli_option
@@ -847,6 +897,11 @@ parameters:
     description: "Minimum overlapped reads for duplicate haplotigs."
 
   purge_max:
+    version_evidence:
+      "0.25.0-r726":
+        behavior: configured
+        default_behavior: "Infer the upper coverage threshold automatically."
+        source: "https://github.com/chhylp123/hifiasm/blob/0.25.0/CommandLines.cpp#L167-L168"
     value_type: int
     application:
       kind: cli_option
@@ -859,6 +914,8 @@ parameters:
     description: "Coverage upper bound of Purge-dups."
 
   homology_base_similarity:
+    version_evidence:
+      "0.25.0-r726": {<<: *hifiasm_build, default: 0.5}
     value_type: float
     application:
       kind: cli_option
@@ -872,6 +929,8 @@ parameters:
     description: "Base similarity cutoff when identifying homologous sequence."
 
   hic_weight_rounds:
+    version_evidence:
+      "0.25.0-r726": {<<: *hifiasm_build, default: 3}
     value_type: int
     application:
       kind: cli_option
@@ -885,6 +944,8 @@ parameters:
     description: "Rounds of reweighting Hi-C links."
 
   hic_perturb_rounds:
+    version_evidence:
+      "0.25.0-r726": {<<: *hifiasm_build, default: 10000}
     value_type: int
     application:
       kind: cli_option
@@ -897,6 +958,8 @@ parameters:
     description: "Number of partition perturbations in Hi-C phasing."
 
   hic_flip_fraction:
+    version_evidence:
+      "0.25.0-r726": {<<: *hifiasm_build, default: 0.1}
     value_type: float
     application:
       kind: cli_option
@@ -910,6 +973,8 @@ parameters:
     description: "Fraction of assignments flipped per Hi-C partition perturbation."
 
   hic_misjoin_length:
+    version_evidence:
+      "0.25.0-r726": {<<: *hifiasm_build, default: 500000}
     value_type: int
     application:
       kind: cli_option
@@ -922,6 +987,8 @@ parameters:
     description: "Detect misjoined unitigs of >=INT bases; 0 disables."
 
   ul_error_rate:
+    version_evidence:
+      "0.25.0-r726": {<<: *hifiasm_build, default: 0.2}
     value_type: float
     application:
       kind: cli_option
@@ -935,6 +1002,8 @@ parameters:
     description: "Error rate of ultra-long reads."
 
   ul_tip_read_count:
+    version_evidence:
+      "0.25.0-r726": {<<: *hifiasm_build, default: 6}
     value_type: int
     application:
       kind: cli_option
@@ -948,6 +1017,8 @@ parameters:
     description: "Remove tip unitigs composed of <=INT reads for UL assembly."
 
   ul_rounds:
+    version_evidence:
+      "0.25.0-r726": {<<: *hifiasm_build, default: 1}
     value_type: int
     application:
       kind: cli_option
@@ -961,6 +1032,8 @@ parameters:
     description: "Cleaning rounds for the ultra-long read graph."
 
   ul_cut:
+    version_evidence:
+      "0.25.0-r726": {<<: *hifiasm_build, default: 0}
     value_type: int
     application:
       kind: cli_option
@@ -1004,6 +1077,8 @@ parameters:
     description: "Initial pruning ratio for paths supported by ultra-long reads."
 
   dual_scaffold:
+    version_evidence:
+      "0.25.0-r726": {<<: *hifiasm_build, default: false}
     value_type: boolean
     application:
       kind: cli_switch
@@ -1015,6 +1090,8 @@ parameters:
     description: "Emit scaffolds built by the assembler."
 
   scaffold_gap:
+    version_evidence:
+      "0.25.0-r726": {<<: *hifiasm_build, default: 3000000}
     value_type: int
     application:
       kind: cli_option
@@ -1028,7 +1105,10 @@ parameters:
 
   somatic_coverage:
     version_evidence:
-      "0.25.0-r726": {<<: *hifiasm_build, default: -1}
+      "0.25.0-r726":
+        behavior: configured
+        default_behavior: "Compute the threshold from homozygous depth and ploidy."
+        source: "https://github.com/chhylp123/hifiasm/blob/0.25.0/Overlaps.cpp#L39121-L39134"
     value_type: int
     application:
       kind: cli_option
@@ -1039,9 +1119,14 @@ parameters:
       l2:
         adjustable: true
     description: "Override the depth threshold for flattening graph bubbles."
-    notes: "Null keeps automatic depth from homozygous coverage and ploidy (-1 internally). Higher admits more bubbles for flattening. Require graph evidence (Overlaps.cpp, flat_soma_v)."
+    notes: "Automatic depth uses homozygous coverage and ploidy. Raising the threshold can flatten more bubbles, including true allelic differences."
 
   telomere_motif:
+    version_evidence:
+      "0.25.0-r726":
+        behavior: configured
+        default_behavior: "No motif supplied. Motif scoring requires a sequence."
+        source: "https://github.com/chhylp123/hifiasm/blob/0.25.0/CommandLines.cpp#L363-L366"
     value_type: string
     application:
       kind: cli_option
@@ -1050,9 +1135,11 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Telomere motif at 5-prime end."
+    description: "5-prime telomere motif, 1 to 32 A/C/G/T bases. Use a known motif for the target species."
 
   telomere_penalty:
+    version_evidence:
+      "0.25.0-r726": {<<: *hifiasm_build, default: 1}
     value_type: int
     application:
       kind: cli_option
@@ -1065,6 +1152,8 @@ parameters:
     description: "Score penalty for non-telomeric sequence in a telomere search."
 
   telomere_drop:
+    version_evidence:
+      "0.25.0-r726": {<<: *hifiasm_build, default: 2000}
     value_type: int
     application:
       kind: cli_option
@@ -1077,6 +1166,8 @@ parameters:
     description: "Allowed score drop from the best telomeric match."
 
   telomere_min_score:
+    version_evidence:
+      "0.25.0-r726": {<<: *hifiasm_build, default: 500}
     value_type: int
     application:
       kind: cli_option
@@ -1089,6 +1180,8 @@ parameters:
     description: "Minimum score for classifying a read as telomeric."
 
   chimeric_support:
+    version_evidence:
+      "0.25.0-r726": {<<: *hifiasm_build, default: 1}
     value_type: int
     application:
       kind: cli_option
@@ -1101,6 +1194,8 @@ parameters:
     description: "Flag possible chimeras with at most this many supporting reads."
 
   chimeric_flank:
+    version_evidence:
+      "0.25.0-r726": {<<: *hifiasm_build, default: 256}
     value_type: int
     application:
       kind: cli_option

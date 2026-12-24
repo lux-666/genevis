@@ -142,7 +142,12 @@ def freeze_genomescope_attempt(state: TopLevelState) -> StateUpdate:
     totals = output.get("survey_read_counts")
     if not totals or totals["reads"] <= 0:
         return update_survey_output(
-            state, {"status": "failed", "reason": "GenomeScope 1 needs read totals"}
+            state,
+            {
+                "status": "failed",
+                "failure_kind": "unsuitable_reads",
+                "reason": "GenomeScope 1 needs read totals",
+            },
         )
     read_length = mean_read_length(totals["bases"], totals["reads"])
     if read_length <= k:
@@ -150,6 +155,7 @@ def freeze_genomescope_attempt(state: TopLevelState) -> StateUpdate:
             state,
             {
                 "status": "failed",
+                "failure_kind": "unsuitable_reads",
                 "reason": "GenomeScope 1 requires mean read length > k",
             },
         )

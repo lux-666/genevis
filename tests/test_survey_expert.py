@@ -43,12 +43,9 @@ MEASUREMENT = {
 MODEL_FACTORY = "app.llm.recommender.build_chat_model"
 
 
-def opinion(verdict="questionable", candidate=None):
+def opinion(size=180_000_000):
     return dict(
-        verdict=verdict,
-        candidate_id=candidate,
-        reason="复核拟合与取样。",
-        missing_evidence=[],
+        genome_size_bp=size, reason="结合主峰、拟合区间与独立测量选择组装大小。"
     )
 
 
@@ -83,7 +80,7 @@ def survey_config(mode="advisor"):
     return stage_seeds_from_run_config(config, shared_parameters=None)
 
 
-def test_real_stage_preserves_fit_and_selects_only_a_local_hypothesis(tmp_path):
+def test_real_stage_preserves_fit_and_adopts_expert_size(tmp_path):
     helper = fixtures.GenomeSurveyStageTests()
     assets = []
     for role in ("maternal", "paternal", "F1"):
@@ -128,7 +125,7 @@ EOF
         }
     }
     model = Mock()
-    model.invoke.return_value = json.dumps(opinion(candidate="measurement_1"))
+    model.invoke.return_value = json.dumps(opinion())
     with patch(MODEL_FACTORY, return_value=model):
         output = build_stage().invoke(state)
     model.invoke.assert_called_once()
@@ -151,13 +148,15 @@ EOF
     assert evidence["measured"]["heterozygosity"] is None
     assert "validation" not in evidence["survey"]
     assert "model_length_unstable" not in str(messages)
-    assert resolve_genome_size(output) is None
+    assert resolve_genome_size(output)["value_bp"] == 180_000_000
     survey = output["stage_outputs"]["genome_survey"]
     assert "model_length_unstable" in survey["notes"]
-    assert survey["survey_assessment"]["expert_verdict"] == "questionable"
+    assert survey["survey_assessment"]["decision_reason"] == "expert_estimate"
     payload = json.loads(Path(survey["result_artifact_ref"]).read_text())
     review = payload["metadata"]["expert_review"]
-    assert review["advisory_candidate"]["lower_bp"] == 169700000
+    assert review["genome_size_bp"] == 180000000
+    assert review["fit_validation"] == "review_required"
+    assert payload["measured_estimates"]["genome_size"] is None
     assert review["ref"] == survey["expert_review_ref"]
     saved = resolve_artifact_ref(output["data_dir"], "s1", review["ref"])
     assert str(saved) in survey["artifact_refs"]
@@ -173,10 +172,10 @@ EOF
         for r in inspected["latest_relevant_artifacts"]
         if r["artifact_type"] == "genome_survey_result"
     )
-    assert decision["expert_status"] == "reviewed"
-    assert decision["expert_verdict"] == "questionable"
-    assert decision["decision_reason"] == "withheld"
-    assert decision["validation"] == "review_required"
+    assert decision["expert_status"] == "estimated"
+    assert decision["genome_size_bp"] == 180_000_000
+    assert decision["decision_reason"] == "expert_estimate"
+    assert decision["validation"] == "usable"
     assert Path(output["data_dir"]) / refs["genome_survey_result"] == Path(
         survey["result_artifact_ref"]
     )
@@ -189,19 +188,18 @@ EOF
 
 
 @pytest.mark.parametrize(
-    "reply,validation,status",
+    "reply,status",
     [
-        (opinion(), "review_required", "reviewed"),
-        (opinion("insufficient"), "review_required", "reviewed"),
-        (opinion("supported"), "usable", "reviewed"),
-        (opinion(candidate="invented"), "usable", "unavailable"),
-        ({**opinion(), "genome_size": 180000000}, "usable", "unavailable"),
-        ("malformed", "usable", "unavailable"),
+        (opinion(), "estimated"),
+        (opinion(0), "unavailable"),
+        (opinion(-1), "unavailable"),
+        (opinion(True), "unavailable"),
+        (opinion("180mb"), "unavailable"),
+        ({"verdict": "questionable", "reason": "uncertain"}, "unavailable"),
+        ("malformed", "unavailable"),
     ],
 )
-def test_replays_once_and_never_executes_a_candidate(
-    tmp_path, reply, validation, status
-):
+def test_replays_once_and_requires_positive_integer_size(tmp_path, reply, status):
     state = fixtures.GenomeSurveyStageTests()._state(str(tmp_path), None)
     seed = survey_config()["genome_survey"]
     summary = GenomeScopeSummary(estimates={"genome_size": 123})
@@ -212,8 +210,9 @@ def test_replays_once_and_never_executes_a_candidate(
             assessment, _ = assess_summary(summary, [], provided=None)
             review = review_survey(state, seed, summary, assessment, {})
             assert review["status"] == status
-            assert assessment["validation"] == validation
-            assert review.get("advisory_candidate") is None
+            assert review.get("genome_size_bp") == (
+                180000000 if status == "estimated" else None
+            )
         with pytest.raises(ValueError, match="evidence or prompt changed"):
             review_survey(
                 state, seed, summary, assessment, {"length": {"estimate": 456}}
@@ -317,28 +316,6 @@ def test_expert_preflight_matches_execution_seed(enabled, local, baseline, expec
     assert required_llm_output_methods(config) == expected
     seed = stage_seeds_from_run_config(config, shared_parameters=None)["genome_survey"]
     assert bool(seed.get("expert_review")) == bool(expected)
-
-
-@pytest.mark.parametrize(
-    "verdict,provided,reason",
-    [
-        ("supported", None, "withheld"),
-        ("questionable", 987, "provided_prior"),
-    ],
-)
-def test_no_model_vote_bypasses_rules_or_explicit_prior(
-    tmp_path, verdict, provided, reason
-):
-    state = fixtures.GenomeSurveyStageTests()._state(str(tmp_path), None)
-    summary = GenomeScopeSummary(estimates={"genome_size": 123})
-    assessment, _ = assess_summary(
-        summary, ["mixed_sample"] if not provided else [], provided=provided
-    )
-    with patch(MODEL_FACTORY) as factory:
-        factory.return_value.invoke.return_value = json.dumps(opinion(verdict))
-        review_survey(state, {"expert_review": True}, summary, assessment, {})
-    assert assessment["validation"] == "review_required"
-    assert assessment["decision_reason"] == reason
 
 
 def test_parameter_and_peak_diagnostics_fail_closed(tmp_path):

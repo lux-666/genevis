@@ -124,15 +124,19 @@ def test_strict_schema_tracks_the_visible_catalog(method):
     }
     schema = parameter_schema({"adjustable_parameters": visible})
     params = schema["properties"]["parameters"]
-    for obj in (schema, params):
+    choices = params["items"]["anyOf"]
+    assert params.get("minItems", 0) == 0 and params["type"] == "array"
+    assert schema["required"] == ["parameters", "summary", "missing_info"]
+    assert schema["properties"]["missing_info"]["items"] == {"type": "string"}
+    for obj in [schema, *choices]:
         assert obj["additionalProperties"] is False
         assert obj["required"] == list(obj["properties"])
-    assert params["required"] == list(visible)
-    assert "threads" not in params["properties"]
-    for k, entry in params["properties"].items():
-        value, null = entry["anyOf"]
-        assert null == {"type": "null"}
-        assert entry["description"] == visible[k]["description"]
+    assert [obj["properties"]["name"]["enum"][0] for obj in choices] == list(visible)
+    assert "threads" not in visible
+    for entry in choices:
+        (k,) = entry["properties"]["name"]["enum"]
+        value = entry["properties"]["value"]
+        assert value["description"] == visible[k]["description"]
         assert value.get("minimum") == visible[k].get("min")
         assert value.get("maximum") == visible[k].get("max")
         assert value.get("exclusiveMinimum") == visible[k].get("exclusive_min")
@@ -167,5 +171,10 @@ def test_invalid_function_submissions_never_reach_approval(values, reason):
     catalog = load_parameter_catalog("assembly.candidate.hifiasm")
     with pytest.raises(ValueError, match=reason):
         parse_parameter_submission(
-            {"parameters": values, "summary": "test"}, _request(), catalog
+            {
+                "parameters": [{"name": k, "value": v} for k, v in values.items()],
+                "summary": "test",
+            },
+            _request(),
+            catalog,
         )

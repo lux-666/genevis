@@ -206,29 +206,40 @@ def test_model_can_review_survey_inputs_but_cannot_invent_a_size(tmp_path):
 
 
 @pytest.mark.parametrize("prior", [None, 80000000])
-def test_expert_veto_reaches_execution_but_preserves_operator_prior(tmp_path, prior):
+def test_expert_estimate_reaches_execution_but_preserves_operator_prior(
+    tmp_path, prior
+):
     with patch("app.llm.recommender.build_chat_model") as factory:
         factory.return_value.invoke.return_value = json.dumps(
-            {
-                "verdict": "questionable",
-                "reason": "Test-only opinion: 999999999.",
-                "candidate_id": None,
-                "missing_evidence": ["independent measurement"],
-            }
+            {"genome_size_bp": 56_000_000, "reason": "Private explanation 999999999."}
         )
         state = survey_state(
             tmp_path, het="0.12%  0.18%", fit="92%  98%", prior=prior, expert=True
         )
-    _, request, argv = project(state, {})
+    _, request, argv = project(state, {"purge_level": 1})
     genome = request["facts"]["genome"]
-    assert genome["survey_assessment"]["validation"] == "review_required"
-    assert genome["survey_assessment"]["expert_verdict"] == "questionable"
-    assert genome.get("effective_genome_size", {}).get("value") == prior
+    size = prior or 56_000_000
+    assert genome["effective_genome_size"]["value"] == size
+    assert resolve_genome_size(state)["value_bp"] == size
     assert "999999999" not in json.dumps(request)
-    assert ("--hg-size" in argv) == bool(prior)
+    assert argv[argv.index("--n-hap") + 1] == "2"
+    assert argv[argv.index("-l") + 1] == "1"
     fixed = request["method_decision"]["fixed_options"]
-    assert fixed.get("--hg-size") == ("80m" if prior else None)
-    assert ("raw_coverage" in request["facts"]["sequencing"]) == bool(prior)
+    assert fixed["--hg-size"] == ("80m" if prior else "56m")
+    assert argv[argv.index("--hg-size") + 1] == fixed["--hg-size"]
+    assert request["facts"]["sequencing"]["raw_coverage"]["value"] == pytest.approx(
+        10000066558 / size
+    )
+
+
+def test_empty_expert_result_cannot_silently_drop_size(tmp_path):
+    with patch("app.llm.recommender.build_chat_model") as factory:
+        factory.return_value.invoke.return_value = '{"reason":"uncertain"}'
+        state = survey_state(tmp_path, het="0.12%  0.18%", expert=True)
+    out = state["stage_outputs"]["genome_survey"]
+    assert out["status"] == "failed"
+    assert out["reason"] == "survey_expert_size_unavailable"
+    assert out["estimates"]["genome_size"] is None
 
 
 @pytest.mark.parametrize(

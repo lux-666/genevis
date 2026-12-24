@@ -76,10 +76,11 @@ def test_renderer_serializes_the_direct_dto_without_a_second_projection() -> Non
 def test_renderer_and_hash_use_the_same_method_bundle(method):
     full_id = "assembly.candidate." + method
     bundle = load_prompt_bundle(parameter_prompt_bundle_name(full_id))
+    system = render_assembly_parameter_messages(_request_dto(full_id))[0]["content"]
     canonical = json.dumps(
         {
             "name": bundle.name,
-            "system": bundle.system,
+            "system": system,
             "user_template": bundle.user_template,
         },
         ensure_ascii=False,
@@ -88,10 +89,11 @@ def test_renderer_and_hash_use_the_same_method_bundle(method):
     ).encode("utf-8")
     assert parameter_prompt_bundle_hash(full_id) == sha256(canonical).hexdigest()
     assert parameter_prompt_bundle_name(full_id) == parameter_prompt_bundle_name(method)
-    assert (
-        render_assembly_parameter_messages(_request_dto(full_id))[0]["content"]
-        == bundle.system
-    )
+    assert system.startswith(bundle.system + "\n\n")
+    assert "Propose-then-Clarify" in system
+    assert system.index("working assumptions") < system.index("missing_info")
+    assert "Do not wait for answers" in system
+    assert "at least one" not in system and "one or more" not in system
 
 
 @pytest.mark.parametrize("method", ["unknown", "", None])
@@ -121,7 +123,11 @@ def test_prompt_is_one_system_user_pair_without_response_example(
     assert "explicit L2 parameters" in messages[0]["content"]
     assert "submit_recommendation once" in messages[0]["content"]
     assert "exploratory configuration" in messages[0]["content"]
-    assert "Use all nulls if no override is justified" in messages[0]["content"]
+    assert "null" not in messages[0]["content"]
+    assert "facts.genome.survey_assessment" in messages[0]["content"]
+    assert "assembly_context.long_read_profiles" in messages[0]["content"]
+    assert "read QC" in messages[0]["content"]
+    assert "Favor quality over speed" in messages[0]["content"]
     assert "Return JSON only" not in messages[0]["content"]
     assert "Do not return observation IDs" in messages[0]["content"]
     assert "cross-method cases" in messages[0]["content"]
@@ -138,7 +144,7 @@ def test_system_prompt_is_compact_and_requires_default_and_conflict_accounting(
     # part of this request.  The ONT prompt is the longest method-specific one.
     assert len(system) <= 1600
     assert "method_decision.fixed_options" in system
-    assert "survey uncertainty or conflicts" in system
+    assert "Prioritize completeness and correct structure" in system
     assert "effective_parameters and observed metrics" in system
     assert "expected benefit, uncertainty and risks" in system
     assert "Leave rerun decisions and evaluation plans to the caller" in system
@@ -172,7 +178,7 @@ def test_retry_context_is_rendered_exactly_from_the_strict_dto() -> None:
 
 
 @pytest.mark.parametrize("method", ["hifiasm", "hifiasm_ont", "flye", "nextdenovo"])
-def test_assembly_forces_one_strict_submission_and_strips_only_nulls(method):
+def test_assembly_forces_one_strict_submission_of_selected_settings(method):
     from unittest.mock import patch
 
     from app.llm.parameters.assembly.recommender import recommend_assembly_parameters
@@ -188,7 +194,14 @@ def test_assembly_forces_one_strict_submission_and_strips_only_nulls(method):
     request["adjustable_parameters"] = {
         k: {"value_type": "boolean" if k == "fast_mode" else "int"} for k in params
     }
-    model = _Model({"parameters": params, "summary": "Test"})
+    model = _Model(
+        {
+            "parameters": [
+                {"name": k, "value": v} for k, v in params.items() if v is not None
+            ],
+            "summary": "Test",
+        }
+    )
     with patch(
         "app.llm.parameters.assembly.recommender.build_chat_model", return_value=model
     ):
@@ -203,9 +216,8 @@ def test_assembly_forces_one_strict_submission_and_strips_only_nulls(method):
     function = tool["function"]
     assert function["name"] == "submit_recommendation"
     assert function["strict"] is True
-    assert function["parameters"]["properties"]["parameters"]["required"] == list(
-        params
-    )
+    choices = function["parameters"]["properties"]["parameters"]["items"]["anyOf"]
+    assert [item["properties"]["name"]["enum"][0] for item in choices] == list(params)
 
 
 def test_rejected_fc_protocol_never_retries_as_text():

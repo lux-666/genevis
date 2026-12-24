@@ -614,9 +614,11 @@ _PARAMETER_APPROVAL_BINDING_FIELDS = (
 )
 
 _PARAMETER_APPROVAL_CONTEXT_FIELDS = (
+    "parameter_decision",
     "recommendation_ref",
     "parameter_diff",
     "rationale",
+    "missing_info",
     "failure_facts",
     "evidence_refs",
 )

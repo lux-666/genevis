@@ -151,6 +151,7 @@ def test_llm_probe_rejects_non_json_connectivity_text() -> None:
 @pytest.mark.parametrize("method", ["json_schema", "function_calling"])
 def test_llm_probe_uses_selected_protocol(method) -> None:
     bindings = []
+    sent_messages = []
     response = SimpleNamespace(content='{"ready":true}')
     if method == "function_calling":
         response.additional_kwargs = {
@@ -163,7 +164,12 @@ def test_llm_probe_uses_selected_protocol(method) -> None:
                 }
             ]
         }
-    model = SimpleNamespace(invoke=lambda _messages: response)
+
+    def invoke(messages):
+        sent_messages.append(messages)
+        return response
+
+    model = SimpleNamespace(invoke=invoke)
     model.bind = lambda **kwargs: bindings.append(kwargs) or model
     with patch("app.llm.factory.build_chat_model", return_value=model):
         probe_llm_endpoint(method)
@@ -171,6 +177,41 @@ def test_llm_probe_uses_selected_protocol(method) -> None:
     assert ("tools" if method == "function_calling" else "response_format") in bindings[
         0
     ]
+    prompt_text = " ".join(text for _role, text in sent_messages[0])
+    if method == "function_calling":
+        assert "submit_recommendation" in prompt_text
+        assert "Reply exactly" not in prompt_text
+    else:
+        assert "Reply exactly" in prompt_text
+
+
+def test_function_calling_probe_failure_reports_redacted_diagnostics() -> None:
+    response = SimpleNamespace(
+        content='{"ready":true} Bearer secret-token-123 sk-supersecret',
+        tool_calls=[],
+        invalid_tool_calls=[],
+        additional_kwargs={
+            "function_call": {"name": "submit_recommendation", "arguments": "{}"},
+            "refusal": "api_key=DO_NOT_LEAK",
+        },
+        response_metadata={"model_name": "astra-model", "finish_reason": "stop"},
+    )
+    model = SimpleNamespace(invoke=lambda _messages: response)
+    model.bind = lambda **_kwargs: model
+    with patch("app.llm.factory.build_chat_model", return_value=model):
+        with pytest.raises(ValueError) as exc_info:
+            probe_llm_endpoint("function_calling")
+    message = str(exc_info.value)
+    assert "expected exactly one recommendation function call" in message
+    assert "model=astra-model" in message
+    assert "finish_reason=stop" in message
+    assert "tool_calls=0" in message
+    assert "legacy_function_call=present" in message
+    assert "content=" in message
+    assert "secret-token-123" not in message
+    assert "supersecret" not in message
+    assert "DO_NOT_LEAK" not in message
+    assert "[redacted]" in message
 
 
 @pytest.mark.parametrize("method", ["json_schema", "function_calling"])

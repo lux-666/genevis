@@ -49,7 +49,11 @@ def test_setting_names_require_token_boundaries(software):
     ],
 )
 def test_hifiasm_notes_follow_explicit_source_mode(software, mode, flags, ont):
-    method = SourceMethod(tool="hifiasm", mode=mode, settings=(f"{flags} --low-het",))
+    method = SourceMethod(
+        tool="hifiasm", mode=mode, settings=(f"{flags} --low-het --rl-cut 1000",)
+    )
     for catalogs in (software, dict(reversed(software.items()))):
-        notes = explain_settings(method, catalogs)["settings"]["--low-het"]["notes"]
-        assert bool(notes) == ont
+        settings = explain_settings(method, catalogs)["settings"]
+        # Both modes document --low-het. Only ONT gives input-length guidance.
+        assert "unconfirmed" in settings["--low-het"]["notes"]
+        assert ("ONT" in (settings["--rl-cut"]["notes"] or "")) == ont

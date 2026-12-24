@@ -219,6 +219,7 @@ def test_initial_builder_returns_only_the_strict_model_dto() -> None:
                 "notes",
                 "flag",
                 "defaults_by_build",
+                "default_behavior_by_build",
             }
         )
 
@@ -415,7 +416,19 @@ def test_initial_request_is_mode_specific_bounded_and_shows_fixed_options(method
     }.isdisjoint(params)
     assert params["minimizer_window"]["max"] == 255
     assert params["fast_mode"]["defaults_by_build"] == {"0.25.0-r726": False}
+    build = "0.25.0-r726"
     assert "ploidy" in params["somatic_coverage"]["notes"]
+    assert params["short_unitig_read_count"]["defaults_by_build"][build] == 3
+    assert params["telomere_penalty"]["defaults_by_build"][build] == 1
+    assert params["telomere_min_score"]["defaults_by_build"][build] == 500
+    assert params["telomere_drop"]["defaults_by_build"][build] == 2000
+    assert "0.55" in params["purge_similarity"]["default_behavior_by_build"][build]
+    assert "defaults_by_build" not in params["hom_cov"]
+    assert all(
+        (build in field.get("defaults_by_build", {}))
+        != (build in field.get("default_behavior_by_build", {}))
+        for field in params.values()
+    )
     assert ("read_length_cutoff" in params) == ont
     assert ("score_cutoff" in params) == ont
     assert params["bloom_filter_bits"]["flag"] == "-f"
@@ -444,8 +457,8 @@ def test_initial_request_is_mode_specific_bounded_and_shows_fixed_options(method
     assert any("score_cutoff" in c["parameters"] for c in guidance) == ont
     assert any("correction_rounds" in c["parameters"] for c in guidance) != ont
     assert not any("previous" in c["guidance"] for c in guidance)
-    # Budget applies to the static advice, independent of sample facts or cases.
-    assert len(json.dumps([params, guidance, fixed], separators=(",", ":"))) < 9500
+    # Includes per-build defaults or behavior for all 42 HiFi / 44 ONT fields.
+    assert len(json.dumps([params, guidance, fixed], separators=(",", ":"))) < 11_000
 
 
 @pytest.mark.parametrize("phase", ["hic", "trio"])
@@ -481,10 +494,14 @@ def test_joint_inputs_expose_only_bound_parameter_groups(phase):
     } <= params.keys()
     assert ("unskew" in params) == (phase == "hic")
     assert ("kpt_rate" in params) == (phase == "trio")
-    fields = parameter_schema(request)["properties"]["parameters"]["properties"]
+    choices = parameter_schema(request)["properties"]["parameters"]["items"]["anyOf"]
+    fields = {
+        c["properties"]["name"]["enum"][0]: c["properties"]["value"] for c in choices
+    }
     levels = [0, 1] if phase == "trio" else [0, 1, 2, 3]
-    assert fields["purge_level"]["anyOf"][0]["enum"] == levels
+    assert fields["purge_level"]["enum"] == levels
     if phase == "trio":
+        assert params["purge_level"]["defaults_by_build"]["0.25.0-r726"] == 0
         assert "unconfirmed" in params["kpt_rate"]["notes"]
         assert (
             args["catalog"]
@@ -495,7 +512,10 @@ def test_joint_inputs_expose_only_bound_parameter_groups(phase):
         )
         with pytest.raises(ValueError, match="allowed_values for current inputs"):
             parse_parameter_submission(
-                {"parameters": {"purge_level": 2}, "summary": "invalid for trio"},
+                {
+                    "parameters": [{"name": "purge_level", "value": 2}],
+                    "summary": "invalid for trio",
+                },
                 request,
                 args["catalog"],
             )

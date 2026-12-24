@@ -19,7 +19,10 @@ from tests.test_parameter_persistence_v2 import _Model, _state
 def _make_request(tmp_path: Path) -> Path:
     state = _state(tmp_path)
     model = _Model(
-        {"parameters": {"purge_level": 1}, "summary": "Use conservative purging."}
+        {
+            "parameters": [{"name": "purge_level", "value": 1}],
+            "summary": "Use conservative purging.",
+        }
     )
     with patch(
         "app.llm.parameters.assembly.recommender.build_chat_model",
@@ -72,7 +75,10 @@ def test_live_smoke_replays_request_without_approval_or_execution(
     with patch(
         "app.llm.parameters.assembly.recommender.build_chat_model",
         return_value=LiveLikeModel(
-            {"parameters": {"purge_level": 1}, "summary": "Fixture"}
+            {
+                "parameters": [{"name": "purge_level", "value": 1}],
+                "summary": "Fixture",
+            }
         ),
     ):
         result, _ = run_probe(
@@ -91,7 +97,10 @@ def test_live_smoke_rejects_unknown_parameter(tmp_path: Path, monkeypatch) -> No
     with patch(
         "app.llm.parameters.assembly.recommender.build_chat_model",
         return_value=_Model(
-            {"parameters": {"not_a_parameter": 1}, "summary": "Fixture"}
+            {
+                "parameters": [{"name": "not_a_parameter", "value": 1}],
+                "summary": "Fixture",
+            }
         ),
     ):
         result, _ = run_probe(
@@ -165,7 +174,7 @@ def test_offline_smoke_reparses_both_saved_fields_without_credentials(
 
     state = _state(tmp_path)
     payload = {
-        "parameters": {"minimizer_window": 41, "purge_level": None},
+        "parameters": [{"name": "minimizer_window", "value": 41}],
         "summary": "Fixture",
     }
     with patch(

@@ -162,6 +162,32 @@ def test_non_diploid_survey_requires_an_explicit_prior_before_freeze(tmp_path):
         prepare_session_inputs(manifest_draft=manifest, run_config_draft=config)
     manifest["genome_size_estimate"] = 500_000_000
     prepare_session_inputs(manifest_draft=manifest, run_config_draft=config)
+    # Non-diploid runs with an explicit size do not need k-mer settings.
+    without_kmer = {k: v for k, v in config.items() if k != "genome_survey"}
+    prepare_session_inputs(manifest_draft=manifest, run_config_draft=without_kmer)
+
+
+@pytest.mark.parametrize("qc_first", [False, True])
+def test_local_diploid_survey_requires_survey_parameters_even_with_explicit_size(
+    tmp_path,
+    qc_first,
+):
+    manifest = _manifest(tmp_path)
+    manifest["genome_size_estimate"] = 500_000_000
+    config = {
+        "requested_stages": [{"stage": "genome_survey", "allow_local_execution": True}],
+        "shared_parameters": {"species_facts": {"ploidy": 2}},
+    }
+    if qc_first:
+        config["requested_stages"].insert(
+            0, {"stage": "read_qc", "allow_local_execution": True}
+        )
+    step_id = "step-002-genome_survey" if qc_first else "step-001-genome_survey"
+    with pytest.raises(
+        FrozenInputValidationError,
+        match=rf"{step_id} requires genome_survey\.survey_parameters",
+    ):
+        prepare_session_inputs(manifest_draft=manifest, run_config_draft=config)
 
 
 def test_selected_fastp_requires_its_own_read_family(tmp_path):

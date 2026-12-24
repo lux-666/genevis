@@ -606,7 +606,7 @@ def _parameter_response(
     **overrides: int | bool | str,
 ) -> dict:
     return {
-        "parameters": dict(overrides),
+        "parameters": [{"name": k, "value": v} for k, v in overrides.items()],
         "summary": "Present this parameter recommendation for human review.",
     }
 
@@ -1214,7 +1214,8 @@ class CommandBuilderTests(unittest.TestCase):
             (500_000_000, "500m"),
             (3_100_000_000, "3.1g"),
             (2_000_000, "2m"),
-            (12_345, "12.3k"),
+            (241_470_000, "241.47m"),
+            (12_345, "12.345k"),
             (500, "0.5k"),
         ]
         for genome_size, expected in cases:

@@ -6,7 +6,12 @@ import json
 from hashlib import sha256
 from typing import Any, Mapping
 
-from app.llm.prompts import load_prompt_bundle, render_prompt_messages
+from app.llm.prompts import (
+    PROMPT_ROOT,
+    PromptBundle,
+    load_prompt_bundle,
+    render_prompt_messages,
+)
 
 _BUNDLE_BY_METHOD = {
     "flye": "assembly.parameter_flye",
@@ -23,7 +28,7 @@ def render_assembly_parameter_messages(
 
     method_id = _normalized_method_id(request_dto.get("method_id"))
     return render_prompt_messages(
-        load_prompt_bundle(parameter_prompt_bundle_name(method_id)),
+        _parameter_bundle(method_id),
         {
             "method_id": method_id,
             "parameter_request_json": json.dumps(
@@ -47,10 +52,21 @@ def parameter_prompt_bundle_name(method_id: Any) -> str:
         ) from exc
 
 
+def _parameter_bundle(method_id: Any) -> PromptBundle:
+    """Render and fingerprint the same method guidance and shared decision rules."""
+    bundle = load_prompt_bundle(parameter_prompt_bundle_name(method_id))
+    shared = (PROMPT_ROOT / "assembly" / "parameter_guidance.md").read_text(
+        encoding="utf-8"
+    )
+    return PromptBundle(
+        bundle.name, bundle.system + "\n\n" + shared.strip(), bundle.user_template
+    )
+
+
 def parameter_prompt_bundle_hash(method_id: Any) -> str:
     """Hash the exact immutable prompt templates selected for a method."""
 
-    bundle = load_prompt_bundle(parameter_prompt_bundle_name(method_id))
+    bundle = _parameter_bundle(method_id)
     canonical = json.dumps(
         {
             "name": bundle.name,

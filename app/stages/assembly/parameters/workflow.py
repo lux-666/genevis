@@ -442,6 +442,13 @@ def recommend_assembly_parameters(state: TopLevelState) -> StateUpdate:
         )
 
     recommended_params = dict(parsed.get("parameters") or {}) if decision.valid else {}
+    parameter_decision = (
+        "invalid"
+        if not decision.valid
+        else "explicit"
+        if recommended_params
+        else "defaults"
+    )
     response_parse = {
         "schema_version": 1,
         "parsed": bool(decision.valid),
@@ -500,6 +507,7 @@ def recommend_assembly_parameters(state: TopLevelState) -> StateUpdate:
             summary={
                 "response_parsed": bool(decision.valid),
                 "policy": "advisor",
+                "parameter_decision": parameter_decision,
                 "policy_skipped_model": False,
                 "external_cases_in_request": len(
                     request_dto["knowledge_evidence"]["cases"]
@@ -560,7 +568,9 @@ def recommend_assembly_parameters(state: TopLevelState) -> StateUpdate:
                 "method_id": method_name,
                 "task": task,
                 "parameters": recommended_params,
+                "parameter_decision": parameter_decision,
                 "rationale": parsed.get("summary"),
+                "missing_info": parsed.get("missing_info", []),
                 "response_parse_ref": response_parse_ref.model_dump(mode="json"),
                 "recommendation_ref": recommendation_ref.model_dump(mode="json"),
                 "failure_signal_ref": (
@@ -773,6 +783,7 @@ def _baseline_assembly_parameters(
                 "policy": "deterministic_baseline",
                 "policy_skipped_model": True,
                 "policy_decision_source": "deterministic_baseline",
+                "parameter_decision": "deterministic_baseline",
                 "external_cases_in_request": 0,
             },
         )

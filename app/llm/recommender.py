@@ -22,7 +22,7 @@ T = TypeVar("T")
 OutputMethod = Literal["prompt_json", "json_schema", "function_calling"]
 
 
-def _redact(text: str) -> str:
+def redact_text(text: str) -> str:
     # Keep diagnostics and malformed argument strings replayable, but never
     # retain bearer credentials, API keys or common secret assignments.
     text = re.sub(r"(?i)\b(bearer\s+|sk-)[\w.-]+", r"\1[redacted]", text)
@@ -36,16 +36,24 @@ def _redact(text: str) -> str:
 def _tool_message(response: Any) -> dict[str, Any]:
     """Capture both client representations before attempting to parse either."""
     extra = getattr(response, "additional_kwargs", {})
-    fields = {
+    metadata = getattr(response, "response_metadata", None)
+    kept_extra: Any = (
+        {
+            key: extra[key]
+            for key in ("tool_calls", "function_call", "refusal")
+            if key in extra
+        }
+        if isinstance(extra, Mapping)
+        else extra
+    )
+    fields: dict[str, Any] = {
         "content": getattr(response, "content", ""),
         "tool_calls": getattr(response, "tool_calls", []),
         "invalid_tool_calls": getattr(response, "invalid_tool_calls", []),
-        "additional_kwargs": (
-            {"tool_calls": extra["tool_calls"]} if "tool_calls" in extra else {}
-        )
-        if isinstance(extra, Mapping)
-        else extra,
+        "additional_kwargs": kept_extra,
     }
+    if isinstance(metadata, Mapping) and isinstance(metadata.get("finish_reason"), str):
+        fields["finish_reason"] = metadata["finish_reason"]
 
     def clean(value: Any) -> Any:
         if isinstance(value, dict):
@@ -62,7 +70,7 @@ def _tool_message(response: Any) -> dict[str, Any]:
         if isinstance(value, list):
             return [clean(v) for v in value]
         if isinstance(value, str):
-            return _redact(value)
+            return redact_text(value)
         return value
 
     return {k: clean(v) for k, v in fields.items()}
@@ -227,7 +235,7 @@ class StructuredRecommender(Generic[T]):
             )
         except Exception as exc:
             detail = (
-                _redact(str(exc)) if self.method == "function_calling" else str(exc)
+                redact_text(str(exc)) if self.method == "function_calling" else str(exc)
             )
             return RecommendationResult(
                 raw if isinstance(raw, str) else "",

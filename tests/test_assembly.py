@@ -188,9 +188,12 @@ class _ParameterModel:
             "nextdenovo": {"read_cutoff": 1000},
             "flye": {"min_overlap": 1000},
         }.get(method, {"purge_level": 1})
-        return _Model({"parameters": parameters, "summary": "Offline fixture."}).invoke(
-            _messages
-        )
+        return _Model(
+            {
+                "parameters": [{"name": k, "value": v} for k, v in parameters.items()],
+                "summary": "Offline fixture.",
+            }
+        ).invoke(_messages)
 
 
 class _AssemblyMethodModel:

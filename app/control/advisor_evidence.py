@@ -6,6 +6,7 @@ import json
 from typing import Any
 
 from app.llm.json_response import validate_model_response_record
+from app.llm.parameters.assembly.response import submitted_settings
 from app.schemas.artifacts import (
     ASSEMBLY_METHOD_MODEL_REQUEST,
     ASSEMBLY_METHOD_MODEL_RESPONSE,
@@ -87,6 +88,15 @@ def advisor_calls(index: ArtifactIndexView) -> list[dict[str, Any]]:
                 model_call=envelope["model_call"],
                 response_ref=response_ref.path_ref,
             )
+            if not method and envelope["validity"] == "parsed":
+                submission = json.loads(envelope["raw_response"])
+                if isinstance(submission, dict):
+                    settings = submitted_settings(submission.get("parameters"))
+                    count = sum(value is not None for value in settings.values())
+                    row["parameter_decision"] = "explicit" if count else "defaults"
+                    row["parameter_count"] = count
+                    if "missing_info" in submission:
+                        row["missing_info"] = submission["missing_info"]
         except (OSError, ValueError, KeyError, TypeError, IndexError):
             # A persisted request alone cannot establish that a model returned.
             continue

@@ -58,7 +58,7 @@ def read_fit(
     """Use the same summary, parameter and count checks for all read sets."""
     parsed = parse_genomescope_summary(Path(survey_out["genomescope_summary_ref"]))
     data_dir, session = absolute_data_dir(state), state["session_id"]
-    fit_parameters = {}
+    fit_parameters: dict[str, dict[str, float]] = {}
     if model_ref := survey_out.get("genomescope_model_ref"):
         fit_parameters, warnings = model_parameters(
             resolve_artifact_ref(data_dir, session, dict(model_ref))
@@ -89,6 +89,24 @@ def read_fit(
         survey_out.get("input_warnings", []),
         provided=provided,
     )
+    # Represent single observations alongside ranges *after* the adoption checks.
+    # A point here carries no additional confidence or authority as a size prior.
+    intervals = dict(parsed.intervals)
+    for key, value in parsed.estimates.items():
+        if value is not None and key not in intervals:
+            intervals[key] = {
+                "lower": value,
+                "upper": value,
+                "unit": "bp"
+                if key == "genome_size" or key.endswith("_length")
+                else "fraction",
+            }
+    assessment["intervals"] = intervals
+    if kcov is not None:
+        assessment["model_kcov"] = kcov
+    if audit and "lower_peak" in audit:
+        assessment["lower_peak"] = int(audit["lower_peak"])
+        assessment["dominant_peak"] = int(audit["dominant_peak"])
     input_family = survey_out.get("survey_input_family")
     if input_family:
         assessment["input_family"] = input_family
@@ -103,7 +121,9 @@ def read_fit(
 
 
 def _profile(
-    run: SurveyRunCursor, platform: SurveyPlatform, fit: SurveyFit | None
+    run: SurveyRunCursor,
+    platform: SurveyPlatform,
+    fit: SurveyFit | None,
 ) -> BoundLongReadProfile:
     members = run["resolved_assets"]["long_reads"]
     profile: LongReadProfile = {
@@ -117,22 +137,18 @@ def _profile(
         profile["validation"] = fit.assessment["validation"]
         profile["warnings"] = fit.assessment["warnings"]
         profile["model_fit"] = fit.assessment["model_fit"]
-        # Only the primary Survey may supply genome size. Withheld fits expose
-        # diagnostics but never estimated biological quantities to Assembly.
+        # Advisory ranges stay scoped to this read set, never an execution prior.
+        if profile["validation"] != "unavailable":
+            profile["intervals"] = fit.assessment["intervals"]
         if profile["validation"] == "usable":
-            profile["intervals"] = {
-                key: value
-                for key, value in fit.summary.intervals.items()
-                if key in {"heterozygosity", "repeat_fraction", "read_error_rate"}
-            }
             for name in ("heterozygosity", "repeat_fraction", "read_error_rate"):
                 if (value := fit.summary.estimates.get(name)) is not None:
                     profile[name] = value
-            if (kcov := fitted_coverage(fit.parameters)) is not None:
-                profile["model_kcov"] = kcov
-            if fit.audit and "lower_peak" in fit.audit:
-                profile["lower_peak"] = int(fit.audit["lower_peak"])
-                profile["dominant_peak"] = int(fit.audit["dominant_peak"])
+            if "model_kcov" in fit.assessment:
+                profile["model_kcov"] = fit.assessment["model_kcov"]
+            if "lower_peak" in fit.assessment:
+                profile["lower_peak"] = fit.assessment["lower_peak"]
+                profile["dominant_peak"] = fit.assessment["dominant_peak"]
     return {"member_ids": [m["member_id"] for m in members], "profile": profile}
 
 
@@ -220,22 +236,6 @@ def _replace_run(state: TopLevelState, run: SurveyRunCursor) -> StateUpdate:
     }
 
 
-def _same_sample(primary: SurveyRunCursor, supplement: SurveyRunCursor) -> bool:
-    """Require a shared biological identity before comparing haploid lengths."""
-    left, right = primary.get("input_members"), supplement.get("input_members")
-    if not left or not right:
-        return False
-    members = left + right
-    roles = {survey_role(m.get("sample_role")) for m in members} - {"unknown"}
-    individuals = {m.get("individual_id") for m in members}
-    if len(roles) > 1 or len(individuals - {None}) > 1:
-        return False
-    if None not in individuals:
-        return True
-    samples = {m.get("sample_id") for m in members}
-    return len(samples) == 1 and None not in samples and "" not in samples
-
-
 def next_long_read_profile(state: TopLevelState) -> StateUpdate:
     """Cycle the same two method graphs once per additional assembly platform."""
     current = genome_survey_output(state)
@@ -247,19 +247,10 @@ def next_long_read_profile(state: TopLevelState) -> StateUpdate:
             else None
         )
         primary.setdefault("long_read_profiles", {})[active] = _profile(
-            current, active, fit
+            current,
+            active,
+            fit,
         )
-        if (
-            primary.get("expert_review")
-            and fit
-            and fit.assessment["validation"] == "usable"
-            and _same_sample(primary, current)
-        ):
-            interval = fit.summary.intervals.get("genome_size")
-            if interval is None and (size := fit.summary.estimates.get("genome_size")):
-                interval = {"lower": size, "upper": size, "unit": "bp"}
-            if interval:
-                primary.setdefault("expert_size_intervals", {})[active] = interval
         primary.setdefault("artifact_refs", []).extend(current.get("artifact_refs", []))
 
     reads = primary.get("resolved_assets", {}).get("long_reads", [])

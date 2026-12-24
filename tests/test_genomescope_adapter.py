@@ -7,7 +7,9 @@ from unittest.mock import patch
 
 import pytest
 
+from app.control.stage_seeds import stage_seeds_from_run_config
 from app.domains.genome_size import resolve_genome_size
+from app.schemas.run_config import RunConfig
 from app.stages.genome_survey.builder import build_stage
 from app.stages.genome_survey.diagnostics import count_audit, histogram_bins
 from tests import test_genome_survey as fixtures
@@ -109,7 +111,7 @@ EOF
             "app.stages.genome_survey.diagnostics.histogram_bins", wraps=histogram_bins
         ) as read_hist,
     ):
-        factory.return_value.invoke.return_value = json.dumps(opinion("supported"))
+        factory.return_value.invoke.return_value = json.dumps(opinion(46_000_000))
         result = build_stage().invoke(state)
     read_hist.assert_called_once()
     survey = result["stage_outputs"]["genome_survey"]
@@ -125,12 +127,15 @@ EOF
         evidence = json.loads(model.invoke.call_args.args[0][1]["content"])
         assert evidence["count_audit"] == audit
         assert set(evidence["candidates"]) == {"peak_140", "peak_273"}
-        assert survey["survey_assessment"]["expert_verdict"] == "supported"
+        assert survey["survey_assessment"]["decision_reason"] == "expert_estimate"
     else:
         factory.assert_not_called()
     assert payload["metadata"]["model_parameters"]["r1"]["estimate"] == 0.0015
     if warning:
         assert warning in survey["notes"]
+    if expert:
+        assert resolve_genome_size(result)["value_bp"] == 46_000_000
+    elif warning:
         assert survey["survey_assessment"]["validation"] == "review_required"
         assert resolve_genome_size(result) is None
     else:
@@ -151,6 +156,54 @@ def test_non_diploid_does_not_run_diploid_model(tmp_path, prior):
         assert "genomescope_requires_diploid_input" in survey["notes"]
     else:
         assert result["last_error"] == "genomescope_requires_diploid_input"
+
+
+def test_non_diploid_skips_without_survey_parameters_or_explicit_seed_ploidy(tmp_path):
+    config = RunConfig.model_validate(
+        {
+            "requested_stages": [
+                {"stage": "genome_survey", "allow_local_execution": True}
+            ],
+            "shared_parameters": {"species_facts": {"ploidy": 4}},
+        }
+    )
+    seeds = stage_seeds_from_run_config(config, shared_parameters=None)
+    assert seeds["genome_survey"]["survey_parameters"]["ploidy"] == 4
+
+    seeded_root = tmp_path / "seeded"
+    seeded_root.mkdir()
+    state, tools = survey_input(seeded_root)
+    state["shared_parameters"] = {
+        "estimated_genome_size": 500_000_000,
+        "species_facts": {"ploidy": 4},
+    }
+    state["stage_outputs"]["genome_survey"] = {
+        **seeds["genome_survey"],
+        "execution_mode": "local",
+        "env": state["stage_outputs"]["genome_survey"]["env"],
+    }
+    (tools / "jellyfish").write_text("#!/bin/sh\nexit 42\n")
+    result = build_stage().invoke(state)
+    survey = result["stage_outputs"]["genome_survey"]
+    assert survey["status"] == "completed"
+    assert survey["genome_size_prior"] == 500_000_000
+    assert "genomescope_requires_diploid_input" in survey["notes"]
+
+    # Direct stage calls without survey_parameters.ploidy still honor shared ploidy.
+    direct_root = tmp_path / "direct"
+    direct_root.mkdir()
+    direct, _ = survey_input(direct_root)
+    del direct["stage_outputs"]["genome_survey"]["survey_parameters"]["ploidy"]
+    direct["shared_parameters"] = {
+        "estimated_genome_size": 500_000_000,
+        "species_facts": {"ploidy": 4},
+    }
+    direct_result = build_stage().invoke(direct)
+    assert direct_result["stage_outputs"]["genome_survey"]["status"] == "completed"
+    assert (
+        "genomescope_requires_diploid_input"
+        in direct_result["stage_outputs"]["genome_survey"]["notes"]
+    )
 
 
 def test_accounting_separates_windows_and_tail_loss(tmp_path):

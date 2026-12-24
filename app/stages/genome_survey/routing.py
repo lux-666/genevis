@@ -43,9 +43,11 @@ def route_after_full_plan(state: TopLevelState) -> str:
 
 
 def _profile_failure_route(state: TopLevelState) -> str:
-    """Only a recorded tool failure is optional. Keep integrity failures fatal."""
+    """Unsuitable-read or recorded tool failures are optional; integrity stays fatal."""
     output = _output(state)
     if output.get("profile_platform"):
+        if output.get("failure_kind") == "unsuitable_reads":
+            return "profiles"
         for attempt in output.get("execution_attempts", []):
             ref = attempt.get("frozen_attempt_ref")
             if attempt.get("status") == "execution_failed" and isinstance(ref, dict):

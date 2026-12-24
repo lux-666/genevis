@@ -14,7 +14,6 @@ from app.schemas.state import StateUpdate, TopLevelState
 from app.schemas.survey import (
     BoundLongReadProfile,
     SurveyAssessment,
-    SurveyInterval,
     SurveyPlatform,
 )
 from app.stages.base import (
@@ -152,8 +151,6 @@ class SurveyRunCursor(TypedDict, total=False):
     result_artifact_ref: str
     artifact_refs: list[str]
     long_read_profiles: dict[SurveyPlatform, BoundLongReadProfile]
-    # Transient evidence only. Never commit supplementary sizes to Assembly.
-    expert_size_intervals: dict[SurveyPlatform, SurveyInterval]
 
 
 @with_config(ConfigDict(extra="forbid"))

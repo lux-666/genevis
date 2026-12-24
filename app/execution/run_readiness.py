@@ -21,7 +21,12 @@ from app.execution.env_resolver import (
 )
 from app.execution.method_capabilities import method_version_check
 from app.execution.method_preflight import probe_requirements
-from app.llm.recommender import OutputMethod, StructuredRecommender
+from app.llm.recommender import (
+    OutputMethod,
+    RecommendationResult,
+    StructuredRecommender,
+    redact_text,
+)
 from app.schemas.run_config import RunConfig
 
 
@@ -240,6 +245,49 @@ def _busco_version_warning(
     return detail
 
 
+def _probe_diagnostics(
+    method: OutputMethod, result: RecommendationResult[dict[str, Any]]
+) -> str:
+    """Summarize redacted response fields so endpoint failures are diagnosable."""
+    parts: list[str] = []
+    model = result.model_call.returned_model or result.model_call.configured_model
+    if model:
+        parts.append(f"model={redact_text(model)}")
+    raw_msg = result.raw_message
+    finish_reason = raw_msg.get("finish_reason")
+    if not isinstance(finish_reason, str):
+        meta = raw_msg.get("response_metadata")
+        if isinstance(meta, Mapping) and isinstance(meta.get("finish_reason"), str):
+            finish_reason = meta["finish_reason"]
+    if isinstance(finish_reason, str) and finish_reason:
+        parts.append(f"finish_reason={redact_text(finish_reason)}")
+    if method == "function_calling" and raw_msg:
+        calls = raw_msg.get("tool_calls")
+        invalid = raw_msg.get("invalid_tool_calls")
+        extra = raw_msg.get("additional_kwargs")
+        legacy = extra.get("tool_calls") if isinstance(extra, Mapping) else None
+        count = len(calls) if isinstance(calls, list) else type(calls).__name__
+        parts.append(f"tool_calls={count}")
+        if isinstance(legacy, list):
+            parts.append(f"legacy_tool_calls={len(legacy)}")
+        if isinstance(invalid, list) and invalid:
+            parts.append(f"invalid_tool_calls={len(invalid)}")
+        if isinstance(extra, Mapping) and extra.get("function_call"):
+            parts.append("legacy_function_call=present")
+        if isinstance(extra, Mapping) and extra.get("refusal"):
+            refusal = redact_text(str(extra["refusal"]))[:120]
+            parts.append(f"refusal={refusal!r}")
+        content = raw_msg.get("content")
+    else:
+        content = result.raw_response
+    if content:
+        preview = redact_text(str(content)).replace("\n", " ").strip()
+        if len(preview) > 160:
+            preview = preview[:157] + "..."
+        parts.append(f"content={preview!r}")
+    return f" ({', '.join(parts)})" if parts else ""
+
+
 def probe_llm_endpoint(method: OutputMethod = "prompt_json") -> None:
     """Prove the configured model can return the structured output we consume."""
 
@@ -250,6 +298,25 @@ def probe_llm_endpoint(method: OutputMethod = "prompt_json") -> None:
             raise ValueError("LLM endpoint failed the structured-output probe")
         return payload
 
+    messages = (
+        [
+            (
+                "system",
+                "This is a function-calling readiness probe. "
+                'Call submit_recommendation once with {"ready":true}. '
+                "Do not reply with plain text.",
+            ),
+            ("human", 'Call submit_recommendation with {"ready":true}.'),
+        ]
+        if method == "function_calling"
+        else [
+            (
+                "system",
+                'This is a structured-output probe. Reply exactly {"ready":true}.',
+            ),
+            ("human", "Return the requested JSON object."),
+        ]
+    )
     result = StructuredRecommender(
         parse,
         method=method,
@@ -260,17 +327,15 @@ def probe_llm_endpoint(method: OutputMethod = "prompt_json") -> None:
             "additionalProperties": False,
         },
     ).invoke(
-        [
-            (
-                "system",
-                'This is a structured-output probe. Reply exactly {"ready":true}.',
-            ),
-            ("human", "Return the requested JSON object."),
-        ],
+        messages,
         model_factory=build_chat_model,
     )
     if not result.valid:
-        raise ValueError(f"LLM {method} readiness probe failed: {result.error}")
+        raise ValueError(
+            f"LLM {method} readiness probe failed: "
+            f"{redact_text(str(result.error or 'unknown error'))}"
+            f"{_probe_diagnostics(method, result)}"
+        )
 
 
 def _normalize_selected_methods(

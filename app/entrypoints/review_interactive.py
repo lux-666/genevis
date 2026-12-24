@@ -748,12 +748,22 @@ def render_decision_brief(brief: dict[str, Any]) -> None:
         print(f"  attempt:  {proposal.get('attempt_id')} ({proposal.get('task')})")
         print(f"  previous: {proposal.get('previous_attempt_id')}")
         print(f"  hash:     {proposal.get('recommendation_hash')}")
+        if proposal.get("parameter_decision"):
+            print(f"  decision: {proposal['parameter_decision']}")
+        if proposal.get("recommended_params"):
+            print(f"  L2:       {proposal['recommended_params']}")
+        elif proposal.get("parameter_decision") == "defaults":
+            print("  L2:       可调参数沿用软件默认设置")
         if proposal.get("rationale"):
             print(f"  rationale: {proposal['rationale']}")
         if proposal.get("parameter_diff"):
             print("  changes:")
             for name, change in proposal["parameter_diff"].items():
                 print(f"    {name}: {change}")
+        if proposal.get("missing_info"):
+            print("  待确认项（无需回答即可审批）")
+            for question in proposal["missing_info"]:
+                print(f"    - {question}")
         if proposal.get("failure_facts"):
             print(f"  failure_facts: {proposal['failure_facts']}")
         if proposal.get("evidence_refs"):
@@ -841,7 +851,9 @@ def _brief_parameter_approval(
         "recommendation_manifest_ref",
         "recommendation_ref",
         "parameter_diff",
+        "parameter_decision",
         "rationale",
+        "missing_info",
         "failure_facts",
         "evidence_refs",
     ):

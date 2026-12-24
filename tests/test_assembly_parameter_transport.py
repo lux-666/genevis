@@ -1,6 +1,7 @@
 """Inspect the provider request after LangChain and OpenAI SDK serialization."""
 
 import json
+from contextlib import contextmanager
 
 import httpx
 import pytest
@@ -14,7 +15,8 @@ from app.llm.parameters.assembly import recommender
 from tests.test_assembly_parameter_request import _initial_request
 
 
-def _submit_offline(monkeypatch, dto, args):
+@contextmanager
+def _offline_model(monkeypatch, args):
     sent = []
 
     def respond(request):
@@ -60,7 +62,13 @@ def _submit_offline(monkeypatch, dto, args):
             profile,
             chat_model_cls=lambda **kwargs: ChatOpenAI(**kwargs, http_client=http),
         )
-        monkeypatch.setattr(recommender, "build_chat_model", lambda: model)
+        with monkeypatch.context() as scoped:
+            scoped.setattr(recommender, "build_chat_model", lambda: model)
+            yield sent
+
+
+def _submit_offline(monkeypatch, dto, args):
+    with _offline_model(monkeypatch, args) as sent:
         result = recommender.recommend_assembly_parameters(dto)
 
     (body,) = sent
@@ -71,7 +79,10 @@ def _submit_offline(monkeypatch, dto, args):
     assert body["parallel_tool_calls"] is False
     schema = function["parameters"]
     prompt = json.loads(body["messages"][1]["content"])["adjustable_parameters"]
-    fields = schema["properties"]["parameters"]["properties"]
+    choices = schema["properties"]["parameters"]["items"]["anyOf"]
+    fields = {
+        c["properties"]["name"]["enum"][0]: c["properties"]["value"] for c in choices
+    }
     assert prompt.keys() == fields.keys() == dto["adjustable_parameters"].keys()
     assert all(
         field["description"] == prompt[k]["description"] for k, field in fields.items()
@@ -80,27 +91,33 @@ def _submit_offline(monkeypatch, dto, args):
     return result, Draft202012Validator(schema)
 
 
-@pytest.mark.parametrize("window", [None, -999])
+def _args(values):
+    return {
+        "parameters": [{"name": k, "value": v} for k, v in values.items()],
+        "summary": "Offline test.",
+        "missing_info": [],
+    }
+
+
+@pytest.mark.parametrize("window", [41, -999])
 def test_serialized_hifi_tool_contract(monkeypatch, window):
     _, dto = _initial_request()
-    args = {
-        "parameters": dict.fromkeys(dto["adjustable_parameters"]),
-        "summary": "Keep defaults.",
-    }
-    args["parameters"]["minimizer_window"] = window
+    args = _args({"minimizer_window": window})
     result, validator = _submit_offline(monkeypatch, dto, args)
-    assert validator.is_valid(args) == result.valid == (window is None), result.error
-    if window is not None:
+    assert validator.is_valid(args) == result.valid == (window == 41), result.error
+    if not result.valid:
         assert "below minimum" in result.error
         return
-    assert result.parsed["parameters"] == {}
+    assert result.parsed["parameters"] == {"minimizer_window": 41}
     for override in (
+        {},
         {"minimizer_window": 1},
         {"minimizer_window": 255},
         {"fast_mode": False, "purge_level": 0, "max_overlap_drop_ratio": 0.99},
     ):
-        validator.validate({**args, "parameters": args["parameters"] | override})
+        validator.validate(_args(override))
     for override in (
+        {"minimizer_window": None},
         {"minimizer_window": 256},
         {"minimizer_window": True},
         {"max_overlap_drop_ratio": 0},
@@ -109,9 +126,57 @@ def test_serialized_hifi_tool_contract(monkeypatch, window):
         {"unskew": True},
         {"threads": 4},
     ):
-        assert not validator.is_valid(
-            {**args, "parameters": args["parameters"] | override}
-        )
+        assert not validator.is_valid(_args(override))
+
+
+@pytest.mark.parametrize(
+    "items, expected",
+    [
+        ([], {}),
+        ({}, {}),
+        ([{"name": "purge_level", "value": None}], {}),
+        ({"purge_level": None, "fast_mode": False}, {"fast_mode": False}),
+        ([{"name": "fast_mode", "value": False}], {"fast_mode": False}),
+    ],
+)
+def test_recommendation_does_not_require_overrides(monkeypatch, items, expected):
+    _, dto = _initial_request()
+    question = "确认资源上限，预算变化时重新评估配置。"
+    args = {
+        "parameters": items,
+        "summary": "当前方案可执行。",
+        "missing_info": [question],
+    }
+    result, validator = _submit_offline(monkeypatch, dto, args)
+    assert result.valid, result.error
+    assert result.parsed == {**args, "parameters": expected}
+    validator.validate({**_args(expected), "missing_info": [question]})
+
+
+@pytest.mark.parametrize(
+    "items",
+    [
+        None,
+        [{"name": "purge_level", "value": None}, {"name": "purge_level", "value": 2}],
+        [{"name": "purge_level", "value": 1}] * 2,
+        [{"name": "purge_level", "value": 1, "other": True}],
+    ],
+)
+def test_ambiguous_submissions_are_invalid(monkeypatch, items):
+    _, dto = _initial_request()
+    result, _ = _submit_offline(
+        monkeypatch, dto, {"parameters": items, "summary": "Test"}
+    )
+    assert not result.valid and result.parsed is None
+
+
+@pytest.mark.parametrize("questions", [None, "question", [12], ["   "]])
+def test_missing_info_must_contain_only_questions(monkeypatch, questions):
+    _, dto = _initial_request()
+    result, _ = _submit_offline(
+        monkeypatch, dto, {**_args({}), "missing_info": questions}
+    )
+    assert not result.valid and "missing_info" in result.error
 
 
 @pytest.mark.parametrize(
@@ -142,10 +207,7 @@ def test_other_assembly_tools_use_their_own_limits(
         assert set(visible) == {"read_cutoff"}
         assert visible["read_cutoff"]["defaults_by_build"] == {"2.5.2": 1000}
         assert "seed_cutoff" in visible["read_cutoff"]["notes"]
-    args = {
-        "parameters": dict.fromkeys(visible) | overrides,
-        "summary": "Offline test.",
-    }
+    args = _args(overrides)
     result, validator = _submit_offline(monkeypatch, dto, args)
     assert result.valid == validator.is_valid(args) == valid, result.error
     if valid:

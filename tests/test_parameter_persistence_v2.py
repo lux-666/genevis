@@ -159,8 +159,9 @@ def _response(**overrides: int) -> dict:
         }
     )
     return {
-        "parameters": dict(overrides),
+        "parameters": [{"name": k, "value": v} for k, v in overrides.items()],
         "summary": "Apply the recommended parameters.",
+        "missing_info": [],
     }
 
 
@@ -365,6 +366,7 @@ def test_recommendation_persists_exact_request_and_keeps_checkpoint_compact(
     ):
         assert internal_field not in user_message
     assert chain.model_response["model_call"]["output_method"] == "function_calling"
+    assert chain.manifest.summary["parameter_decision"] == "explicit"
     assert chain.model_response["raw_message"]["tool_calls"][0]["args"] == model.payload
     assert chain.recommendation["recommendation"]["parameters"] == {
         "purge_level": 1,
@@ -415,7 +417,15 @@ def test_fasta_quality_none_reaches_real_parameter_model_boundary(
     assert update["stage_outputs"]["assembly"]["status"] == "blocked_human"
 
 
-@pytest.mark.parametrize("params", [{"purge_level": 1}, {"purge_level": None}, {}])
+@pytest.mark.parametrize(
+    "params",
+    [
+        {},
+        {"purge_level": 1},
+        {"purge_level": 0},
+        {"purge_level": 1, "minimizer_window": 41},
+    ],
+)
 def test_approval_creates_compact_attempt_but_rejection_does_not(
     tmp_path: Path,
     params: dict,
@@ -428,6 +438,15 @@ def test_approval_creates_compact_attempt_but_rejection_does_not(
         update = recommend_assembly_parameters(state)
     assert update["stage_outputs"]["assembly"]["status"] == "blocked_human"
     blocked = _blocked_state(state, update)
+
+    from app.control.advisor_evidence import advisor_calls
+    from app.storage.artifacts import read_artifact_index_view
+
+    (call,) = advisor_calls(
+        read_artifact_index_view(Path(state["data_dir"]), state["session_id"])
+    )
+    assert call["parameter_decision"] == ("explicit" if params else "defaults")
+    assert call["parameter_count"] == len(params)
 
     approved, _application = _apply_review_application(
         blocked, _decision_request(blocked, "approve_parameters")
@@ -779,7 +798,72 @@ def test_model_request_is_durable_before_invoke_failure(tmp_path: Path) -> None:
         request_validator=validate_recorded_parameter_request,
     )
     assert chain.model_response["validity"] == "invalid"
+    assert chain.manifest.summary["parameter_decision"] == "invalid"
     assert "model unavailable" in chain.model_response["error"]
+
+
+@pytest.mark.parametrize(
+    "submission",
+    [
+        {"parameters": {"purge_level": None}, "summary": "Use defaults."},
+        {
+            "parameters": [],
+            "summary": "本轮沿用默认配置。",
+            "missing_info": ["若资源预算改变，重新评估配置。"],
+        },
+    ],
+)
+def test_default_proposals_restore_and_reach_review_without_extra_questions(
+    tmp_path,
+    submission,
+    capsys,
+):
+    from app.control.advisor_evidence import advisor_calls
+    from app.entrypoints.review_interactive import (
+        build_decision_brief,
+        render_decision_brief,
+    )
+    from app.llm.parameters.assembly.recommender import (
+        restore_assembly_parameter_decision,
+    )
+    from app.storage.artifacts import read_artifact_index_view
+
+    state = _state(tmp_path)
+    with patch(
+        "app.llm.parameters.assembly.recommender.build_chat_model",
+        return_value=_Model(submission),
+    ):
+        update = recommend_assembly_parameters(state)
+    assembly = update["stage_outputs"]["assembly"]
+    assert assembly["status"] == "blocked_human"
+    blocked = _blocked_state(state, update)
+    summary = inspect_state(blocked)
+    requirements = summary["decision_requirements"]
+    assert requirements["parameter_decision"] == "defaults"
+    assert requirements["missing_info"] == submission.get("missing_info", [])
+    assert "missing_info" not in requirements["resume_metadata"]
+    brief = build_decision_brief(summary, state["data_dir"])
+    render_decision_brief(brief)
+    rendered = capsys.readouterr().out
+    assert "可调参数沿用软件默认设置" in rendered
+    assert ("待确认项" in rendered) == bool(requirements["missing_info"])
+    (call,) = advisor_calls(
+        read_artifact_index_view(Path(state["data_dir"]), state["session_id"])
+    )
+    assert call["status"] == "parsed" and call["parameter_decision"] == "defaults"
+    assert call["parameter_count"] == 0
+    assert call.get("missing_info", []) == requirements["missing_info"]
+    (path,) = Path(state["data_dir"]).rglob("model_request.json")
+    request = json.loads(json.loads(path.read_text())["messages"][1]["content"])
+    response = json.loads(path.with_name("model_response.json").read_text())
+    restored = restore_assembly_parameter_decision(response, request)
+    assert restored.valid and restored.parsed == {**submission, "parameters": {}}
+    saved = json.loads(path.with_name("recommendation.json").read_text())
+    assert saved["recommendation"] == restored.parsed
+    approved, _ = _apply_review_application(
+        blocked, _decision_request(blocked, "approve_parameters")
+    )
+    assert approved["stage_outputs"]["assembly"]["status"] == "parameters_approved"
 
 
 def test_deterministic_baseline_persists_policy_decision_without_model_call(
@@ -827,6 +911,10 @@ def test_deterministic_baseline_persists_policy_decision_without_model_call(
     )
     assert isinstance(approved_bundle, ApprovedParameterBundleV3)
     assert approved_bundle.chain.manifest.summary["policy"] == "deterministic_baseline"
+    assert (
+        approved_bundle.chain.manifest.summary["parameter_decision"]
+        == "deterministic_baseline"
+    )
     assert approved_bundle.chain.manifest.summary["policy_skipped_model"] is True
     assert approved_bundle.approved_l2 == {}
     from app.control.advisor_evidence import advisor_calls

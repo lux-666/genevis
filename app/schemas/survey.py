@@ -57,12 +57,20 @@ class SurveyAssessment(TypedDict):
     sample_roles: NotRequired[list[SurveyRole]]
     kmer_size: NotRequired[int]
     model_ploidy: NotRequired[int]
+    model_kcov: NotRequired[float]
+    lower_peak: NotRequired[int]
+    dominant_peak: NotRequired[int]
     expert_verdict: NotRequired[SurveyVerdict]
     intervals: dict[str, SurveyInterval]
     model_fit: dict[Literal["all", "full"], float]
     validation: Literal["usable", "review_required", "unavailable"]
     decision_reason: Literal[
-        "provided_prior", "survey_point", "interval_midpoint", "withheld", "unavailable"
+        "provided_prior",
+        "survey_point",
+        "interval_midpoint",
+        "expert_estimate",
+        "withheld",
+        "unavailable",
     ]
     warnings: list[str]
 

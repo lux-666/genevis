@@ -60,22 +60,22 @@ def stage_seeds_from_run_config(
         if read_qc_seed:
             seeds["read_qc"] = read_qc_seed
 
-    if (
-        "genome_survey" in requested
-        and run_config.genome_survey
-        and run_config.genome_survey.survey_parameters
-    ):
-        survey_parameters = run_config.genome_survey.survey_parameters.model_dump(
-            exclude_none=True
-        )
-        survey_parameters["ploidy"] = survey_ploidy(run_config.shared_parameters)
-        seeds["genome_survey"] = {"survey_parameters": survey_parameters}
-        if run_config.survey_expert_enabled():
-            seeds["genome_survey"]["expert_review"] = True
-            seeds["genome_survey"]["size_evidence"] = [
-                item.model_dump(mode="json")
-                for item in run_config.genome_survey.size_evidence
-            ]
+    if "genome_survey" in requested:
+        ploidy = survey_ploidy(run_config.shared_parameters)
+        if run_config.genome_survey and run_config.genome_survey.survey_parameters:
+            survey_parameters = run_config.genome_survey.survey_parameters.model_dump(
+                exclude_none=True
+            )
+            survey_parameters["ploidy"] = ploidy
+            seeds["genome_survey"] = {"survey_parameters": survey_parameters}
+            if run_config.survey_expert_enabled():
+                seeds["genome_survey"]["expert_review"] = True
+                seeds["genome_survey"]["size_evidence"] = [
+                    item.model_dump(mode="json")
+                    for item in run_config.genome_survey.size_evidence
+                ]
+        elif ploidy != 2:
+            seeds["genome_survey"] = {"survey_parameters": {"ploidy": ploidy}}
 
     if "assembly" in requested and run_config.assembly:
         assembly_seed: dict[str, Any] = {}

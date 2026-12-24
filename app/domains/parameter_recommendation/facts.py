@@ -165,6 +165,8 @@ class _GenomeSurveyRecommendationSource:
                 "genome_survey.estimate_sources.genome_size must be "
                 "'survey' or 'provided'"
             )
+        if assessment and assessment["decision_reason"] == "expert_estimate":
+            self.estimate_confidence = None
         if assessment and assessment["validation"] != "usable":
             survey_effective = survey_provided
             self.heterozygosity = None
@@ -184,7 +186,9 @@ class _GenomeSurveyRecommendationSource:
         if raw_source == "survey":
             self.genome_size_origin = (
                 "derived"
-                if assessment and assessment["decision_reason"] == "interval_midpoint"
+                if assessment
+                and assessment["decision_reason"]
+                in {"interval_midpoint", "expert_estimate"}
                 else "measured"
             )
         elif raw_source == "provided":
@@ -469,6 +473,33 @@ def _build_genome_facts(
         else None
     )
 
+    # Keep primary-fit summaries separate from the expert's working size.
+    # In particular, a HiFi-informed size must not be the denominator for
+    # a short-read fit's repeat length.
+    if src.assessment and src.assessment["decision_reason"] == "expert_estimate":
+        ranges = src.assessment["intervals"]
+        derived = QuantityOrigin(kind="derived", producer="genome_survey")
+
+        def midpoint(name: str) -> float | None:
+            interval = ranges.get(name)
+            if not interval:
+                return None
+            lo, hi = interval["lower"], interval["upper"]
+            if interval["unit"] == "fraction" and lo == 0 and hi == 1:
+                return None
+            return (lo + hi) / 2
+
+        het = midpoint("heterozygosity")
+        if het_fact is None and het is not None:
+            het_fact = QuantityFact(value=het, unit="fraction", origin=derived)
+        repeat = midpoint("repeat_fraction")
+        if "repeat_fraction" not in ranges:
+            length, size = midpoint("repeat_length"), midpoint("genome_size")
+            if length is not None and size and length <= size:
+                repeat = length / size
+        if repeat_fact is None and repeat is not None:
+            repeat_fact = QuantityFact(value=repeat, unit="fraction", origin=derived)
+
     return CanonicalGenomeFacts(
         effective_genome_size=_bp_fact(
             src.effective_genome_size_bp,
@@ -568,15 +599,15 @@ def apply_fact_transform(transform: str, value: Any) -> Any:
     if transform == "identity":
         return value
     if transform == "hifiasm_hg_size":
-        # Convert bp integer to a hifiasm-style size string, e.g. 250000000 -> "250m"
+        # Keep the selected bp precision when converting to hifiasm's unit syntax.
         if value is None:
             return None
         bp = int(value)
-        if bp >= 1_000_000_000:
-            return f"{bp / 1_000_000_000:.3g}g"
-        if bp >= 1_000_000:
-            return f"{bp / 1_000_000:.3g}m"
-        return f"{bp / 1_000:.3g}k"
+        power, suffix = (
+            (9, "g") if bp >= 10**9 else (6, "m") if bp >= 10**6 else (3, "k")
+        )
+        whole, fraction = divmod(bp, 10**power)
+        return f"{whole}.{fraction:0{power}d}".rstrip("0").rstrip(".") + suffix
     raise ValueError(f"Unknown fact transform: {transform!r}")
 
 

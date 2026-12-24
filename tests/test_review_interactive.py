@@ -1070,7 +1070,7 @@ class DecisionBriefTests(unittest.TestCase):
                         "schema_version": 2,
                         "method_id": "hifiasm",
                         "task": "retry_after_execution_failure",
-                        "recommendation": {"params": {"purge_level": 2}},
+                        "recommendation": {"parameters": {"purge_level": 2}},
                     }
                 ),
                 encoding="utf-8",
@@ -1102,8 +1102,10 @@ class DecisionBriefTests(unittest.TestCase):
                     },
                     "recommendation_manifest_ref": {"path_ref": str(manifest_path)},
                     "recommendation_ref": {"path_ref": str(recommendation_path)},
+                    "parameter_decision": "explicit",
                     "parameter_diff": {"purge_level": {"from": 1, "to": 2}},
                     "rationale": "retry after OOM",
+                    "missing_info": ["确认内存上限，预算变化时重新评估方案。"],
                     "failure_facts": {"signals": {"return_code": 137}},
                     "evidence_refs": {"basis_snapshot_ref": str(basis_path)},
                 },
@@ -1118,6 +1120,12 @@ class DecisionBriefTests(unittest.TestCase):
 
         proposal = brief["parameter_proposal"]
         self.assertEqual(proposal["parameter_diff"]["purge_level"]["to"], 2)
+        self.assertIn("decision: explicit", out.getvalue())
+        self.assertIn("L2:       {'purge_level': 2}", out.getvalue())
+        self.assertLess(
+            out.getvalue().index("retry after OOM"), out.getvalue().index("待确认项")
+        )
+        self.assertIn(proposal["missing_info"][0], out.getvalue())
         self.assertEqual(proposal["failure_facts"]["signals"]["return_code"], 137)
         self.assertEqual(len(proposal["reference_cases"]), 5)
         rendered = out.getvalue()

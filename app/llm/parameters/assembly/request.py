@@ -184,6 +184,13 @@ def _parameter_description(spec: ParameterSpec) -> dict[str, Any]:
     }
     if defaults:
         view["defaults_by_build"] = defaults
+    behaviors = {
+        build: evidence.default_behavior
+        for build, evidence in spec.version_evidence.items()
+        if evidence.default_behavior
+    }
+    if behaviors:
+        view["default_behavior_by_build"] = behaviors
     return view
 
 
@@ -245,7 +252,8 @@ def build_parameter_request_dto(
         purge = adjustable["purge_level"]
         purge["allowed_values"] = [v for v in purge["allowed_values"] if v in (0, 1)]
         purge["description"] = "Trio purging (0 off, 1 remove contained haplotigs)."
-        purge.pop("defaults_by_build", None)  # Primary-mode defaults do not apply.
+        if "0.25.0-r726" in purge.get("defaults_by_build", {}):
+            purge["defaults_by_build"]["0.25.0-r726"] = 0
     decision = deepcopy(basis_snapshot["method_decision"])
     decision["fixed_options"] = _fixed_options(catalog, facts, context)
     guidance = [

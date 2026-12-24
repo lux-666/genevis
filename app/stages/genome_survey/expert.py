@@ -1,4 +1,4 @@
-"""Persist and replay an advisory interpretation of local Survey evidence."""
+"""Persist and replay a working genome-size estimate from local Survey evidence."""
 
 from __future__ import annotations
 
@@ -87,24 +87,30 @@ def _review_once(
     )
     if response["validity"] != "parsed":
         return ref, None
-    return ref, expert.parse_opinion(parse_json_object(response["raw_response"]))
+    return ref, SurveyOpinion.model_validate(
+        parse_json_object(response["raw_response"])
+    )
 
 
 def _long_read_comparisons(survey: GenomeSurveyCursor) -> dict[str, Any]:
     """Only expose successful supplementary fits, without read IDs or verdicts."""
     comparisons: dict[str, Any] = {}
-    for platform, size in survey.get("expert_size_intervals", {}).items():
-        bound = survey.get("long_read_profiles", {}).get(platform)
-        if not bound or bound["profile"]["validation"] != "usable":
+    for platform, bound in survey.get("long_read_profiles", {}).items():
+        profile = bound["profile"]
+        # Compare independent platform measurements even across individuals.
+        if profile["validation"] == "unavailable":
+            continue
+        intervals = dict(profile.get("intervals", {}))
+        size = intervals.pop("genome_size", None)
+        if size is None:
             continue
         comparisons[platform] = {
             key: value
-            for key, value in bound["profile"].items()
+            for key, value in profile.items()
             if key
             in {
                 "kmer_size",
                 "model_fit",
-                "intervals",
                 "read_error_rate",
                 "heterozygosity",
                 "repeat_fraction",
@@ -113,6 +119,7 @@ def _long_read_comparisons(survey: GenomeSurveyCursor) -> dict[str, Any]:
                 "dominant_peak",
             }
         }
+        comparisons[platform]["intervals"] = intervals
         comparisons[platform]["genome_size_interval"] = size
         comparisons[platform]["overlaps_primary"] = (
             survey.get("survey_input_family") == "long_reads"
@@ -130,7 +137,7 @@ def review_survey(
     audit: dict[str, int | float] | None = None,
     peaks: list[dict[str, int]] | None = None,
 ) -> dict[str, Any]:
-    """A review can withhold a measurement but cannot promote a candidate."""
+    """Ask once for a size and retain the input measurements independently."""
     if assembly_parameter_policy(state) == "deterministic_baseline":
         return {"status": "deterministic_baseline"}
     if not survey.get("expert_review"):
@@ -177,7 +184,6 @@ def review_survey(
                 "model_fit",
             }
         },
-        "input_warnings": survey.get("input_warnings", []),
         "model_parameters": parameters,
         "count_audit": audit,
         "read_counts_source": counts["source"] if counts else None,
@@ -190,20 +196,8 @@ def review_survey(
     if opinion is None:
         assessment["warnings"].append("expert_review_unavailable")
         return {**review, "status": "unavailable"}
-    assessment["expert_verdict"] = opinion.verdict
-    if opinion.verdict != "supported":
-        assessment["warnings"].append(
-            "expert_disputes_survey"
-            if opinion.verdict == "questionable"
-            else "expert_evidence_insufficient"
-        )
-        if assessment["validation"] == "usable":
-            assessment["validation"] = "review_required"
-            if assessment["decision_reason"] != "provided_prior":
-                assessment["decision_reason"] = "withheld"
     return {
         **review,
-        "status": "reviewed",
+        "status": "estimated",
         **opinion.model_dump(mode="json"),
-        "advisory_candidate": candidates.get(opinion.candidate_id or ""),
     }

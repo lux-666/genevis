@@ -18,7 +18,7 @@ Search `DATA_ROOT/runs/SESSION/artifacts/index.jsonl` by `artifact_type` across 
 | --- | --- |
 | Inputs and read lengths | Use `asset_registry` for raw files. For filtered reads, open `read_qc.read_set_manifest` (long), `read_qc.cleaned_short_reads.read_set_manifest` or `read_qc.cleaned_hic_reads.read_set_manifest`. Resolve each `members[].output_ref` through the index. Follow `source_registry_ref` and join `members[].source_asset_id` to `assets[].asset_id` for the original `sample_id` and `path`. Measure lengths in the selected files. |
 | Read quality and totals | `read_qc.long_read_summary` contains `summary.num_seqs`, `summary.total_bases` and `summary.n50`. Check `read_set=post_filter` and follow `aggregate_stats_artifact_ref` for the SeqKit TSV. Paired reads may have `read_qc.fastp.json`. |
-| k-mer counts and genome size | `genome_survey.kmer_hist`, `genome_survey.model_summary` and [survey measurements and adopted estimates](#survey-results). |
+| k-mer counts and genome size | `genome_survey_result`, `genome_survey.kmer_hist`, `genome_survey.kmer_stats`, `genome_survey.read_stats`, `genome_survey.model_summary`, `genome_survey.model_parameters`, `genome_survey.expert_review` and [survey measurements and adopted estimates](#survey-results). |
 | Assembly sequences, graphs and haplotypes | [Executed candidate](#viewing-an-assembly) (`draft_assembly.candidate`, `status=executed`), its `primary_output` and `native_outputs`. A draft FASTA has type `assembly.draft_assembly`. |
 | Duplicated regions and retained sequences | `assembly_dedup.dups_bed`, `assembly_dedup.haplotigs` and optional `assembly_dedup.quast_report`. Check the delivery before attributing a change. |
 | Candidate quality | Match `assembly_review.review_packet` → `candidates[].primary_output_ref.artifact_id` to the requested FASTA. Read that candidate's `metrics`, `signals` and `metric_refs_by_signal`. Reports include `assembly_review.quast_summary` and `assembly_review.busco_short_summary`. |
@@ -37,9 +37,13 @@ Read the FASTA directly for record lengths and counts. State any length cutoff. 
 
 ## Survey results
 
-In `genome_survey_result`, check `input_asset_refs` for the source inputs. Distinguish `measured_estimates` and `survey_assessment` from the adopted `genome_size_prior` and `genome_size_source`. A `review_required` measurement may be withheld even after success. An explicit prior can still apply. Never promote `advisory_candidate` or treat missing values as zero.
+In `genome_survey_result`, check `input_asset_refs` for the source inputs. Distinguish `measured_estimates` and `survey_assessment` (`producer`, `validation`, `decision_reason`, `warnings`, `model_fit`, `intervals`) from the adopted `genome_size_prior` and `genome_size_source`. A `review_required` measurement may be withheld even after stage completion, while an explicit manifest prior can still apply. Non-diploid runs with an explicit prior skip GenomeScope 1 (`genomescope_requires_diploid_input`, `metadata.result_kind=provided_only`). Keep the original measurements separate from the expert estimate.
 
-For expert review, compare `execution.survey_expert_enabled` with `metadata.expert_review`. Distinguish configured policy, actual review and usable opinion. Avoid quoting raw prompts or responses.
+To explain fit reliability or warnings, inspect `metadata.read_counts`, `metadata.count_audit` (expected k-mer windows, Jellyfish `Total`, histogram mass, tail loss, detected peak pair) and `metadata.model_parameters` (fitted `kmercov`, `r1`, `length` and standard errors). `metadata.long_read_profiles` holds optional per-platform HiFi/ONT profiles bound to Assembly reads by exact member IDs. Compare their size, repeat and heterozygosity intervals with the primary survey even across individuals. Keep these advisory ranges separate from adopted genome size and read depth.
+
+For expert review, compare `execution.survey_expert_enabled` with the published `genome_survey_result` provenance and `metadata.expert_review`. The expert returns a positive integer `genome_size_bp` and rationale. An adopted estimate has `decision_reason=expert_estimate`. Operator size takes precedence. For a diploid, use the size of one haplotype and pass the ploidy separately. Missing or invalid expert output without an operator size fails the stage. Check `notes` and `metadata.expert_review.fit_validation` for the original fit diagnostics.
+
+For Assembly parameter calls, check `assembly_advisors.parameters.calls[]` in `inspect --json`. A parsed proposal reports `parameter_decision=explicit` for specified settings or `defaults` for zero overrides. Read `summary` for the working assumptions and rationale, then report any `missing_info` as optional follow-up questions. Both proposals use the existing approval process. Report `failed` and `not_called` separately.
 
 ## Related-species comparisons only
 

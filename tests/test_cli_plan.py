@@ -488,3 +488,36 @@ def test_jellyfish_reference_warning_keeps_fixed_survey_available(cli):
     assert (
         row["reason"] in plan["warnings"] and "kmer-jellyfish 2.2.10" in row["reason"]
     )
+
+
+def test_plan_checks_diploid_survey_settings_and_non_diploid_preconditions(cli):
+    diploid_missing = {
+        "requested_stages": [
+            {"stage": s, "allow_local_execution": True}
+            for s in ("read_qc", "genome_survey")
+        ],
+        "shared_parameters": {"species_facts": {"ploidy": 2}},
+        "review_policy": {"max_blocked_seconds": 0},
+    }
+    reply = cli(through="genome_survey", size=500_000_000, config=diploid_missing)
+    codes = {q["code"] for q in reply["decisions_required"]}
+    assert "survey_settings" in codes
+
+    polyploid = {
+        "requested_stages": [
+            {"stage": s, "allow_local_execution": True}
+            for s in ("read_qc", "genome_survey")
+        ],
+        "shared_parameters": {"species_facts": {"ploidy": 4}},
+        "genome_survey": {"expert_review": True},
+        "review_policy": {"max_blocked_seconds": 0},
+    }
+    non_diploid = cli(through="genome_survey", config=polyploid)
+    non_diploid_codes = {q["code"] for q in non_diploid["decisions_required"]}
+    assert "survey_settings" not in non_diploid_codes
+    assert any(
+        "GenomeScope 1 requires diploid input" in q["message"]
+        for q in non_diploid["decisions_required"]
+    )
+    assert any("expert_review will be skipped" in w for w in non_diploid["warnings"])
+    assert non_diploid["draft"]["survey_expert_enabled"] is False

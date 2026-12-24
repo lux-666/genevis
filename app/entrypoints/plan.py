@@ -20,6 +20,7 @@ from app.schemas.run_config import (
     RunConfig,
     load_run_config,
 )
+from app.schemas.survey import NON_DIPLOID_SIZE_REQUIRED
 from app.storage.frozen_inputs import prepare_session_inputs
 from app.workflow import stages_through
 
@@ -205,13 +206,17 @@ def plan(args: argparse.Namespace, *, tty: bool) -> dict[str, Any]:
                     "Never change waits without consent.",
                 )
             )
-    if "genome_survey" in stages and not manifest.genome_size_estimate:
+    if "genome_survey" in stages:
         facts = (
             draft.shared_parameters.species_facts
             if draft and draft.shared_parameters
             else None
         )
-        if not facts or not facts.ploidy:
+        ploidy = facts.ploidy if facts else None
+        local_survey = draft is None or draft.any_occurrence_allows_local_execution(
+            "genome_survey"
+        )
+        if not ploidy and (not manifest.genome_size_estimate or local_survey):
             questions.append(
                 issue(
                     "ploidy_required",
@@ -220,7 +225,10 @@ def plan(args: argparse.Namespace, *, tty: bool) -> dict[str, Any]:
                     field="shared_parameters.species_facts.ploidy",
                 )
             )
-        if (
+        if ploidy is not None and ploidy != 2:
+            if not manifest.genome_size_estimate:
+                conflict = NON_DIPLOID_SIZE_REQUIRED
+        elif local_survey and (
             not draft
             or not draft.genome_survey
             or not draft.genome_survey.survey_parameters
@@ -418,6 +426,17 @@ def plan(args: argparse.Namespace, *, tty: bool) -> dict[str, Any]:
         "blockers": blockers,
         "warnings": [
             *inputs.declarations.manifest_report["warnings"],
+            *(
+                [
+                    "genome_survey.expert_review will be skipped. It requires a local "
+                    "diploid Survey and is disabled by the Assembly parameter baseline."
+                ]
+                if draft
+                and draft.genome_survey
+                and draft.genome_survey.expert_review
+                and not draft.survey_expert_enabled()
+                else []
+            ),
             *(
                 row["reason"]
                 for row in methods
