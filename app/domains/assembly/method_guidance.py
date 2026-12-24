@@ -32,6 +32,7 @@ class MethodGuidance(BaseModel):
     relevant_metrics: tuple[str, ...] = Field(min_length=1)
     guidance: str = Field(min_length=1)
     caveats: tuple[str, ...] = ()
+    sources: tuple[str, ...] = ()
 
     @field_validator("guidance_id", "guidance")
     @classmethod
@@ -41,7 +42,7 @@ class MethodGuidance(BaseModel):
             raise ValueError("must not be blank")
         return value
 
-    @field_validator("methods", "parameters", "relevant_metrics", "caveats")
+    @field_validator("methods", "parameters", "relevant_metrics", "caveats", "sources")
     @classmethod
     def _unique_nonblank_items(cls, values: tuple[str, ...]) -> tuple[str, ...]:
         cleaned = tuple(value.strip() for value in values)
@@ -62,7 +63,7 @@ class MethodGuidance(BaseModel):
     def model_card(self) -> dict[str, Any]:
         """Return the stable JSON-shaped card shown to the model."""
 
-        return self.model_dump(mode="json")
+        return self.model_dump(mode="json", exclude={"sources"})
 
 
 class _GuidanceDocument(BaseModel):

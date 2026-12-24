@@ -31,7 +31,11 @@ from pydantic import (
     model_validator,
 )
 
-from app.domains.assembly.inputs import HifiasmInputConfig
+from app.domains.assembly.inputs import (
+    AssemblyOutputGoal,
+    AssemblySampleEvidence,
+    HifiasmInputConfig,
+)
 from app.domains.assembly.selection import NormalizedReadType, SelectedAssemblyRoute
 from app.review.gates import registered_review_stages
 from app.schemas.manifest import Platform
@@ -284,6 +288,11 @@ class AssemblyRunConfig(BaseModel):
         return self
 
     threads: int = Field(default=32, gt=0)
+    memory_gb: float | None = Field(
+        default=None, gt=0, allow_inf_nan=False, strict=True
+    )
+    output_goal: AssemblyOutputGoal | None = None
+    sample_evidence: AssemblySampleEvidence | None = None
     hifi_reads_ref: str | None = None
     hifiasm_inputs: HifiasmInputConfig | None = None
     target_level: Literal["draft", "near_t2t", "strict_t2t"] = "draft"

@@ -5,6 +5,8 @@ from __future__ import annotations
 import math
 from pathlib import Path
 
+from app.schemas.survey import KmerSpectrum
+
 
 def mean_read_length(bases: int, reads: int) -> int:
     """Round the observed mean to the integer supplied to GenomeScope 1."""
@@ -130,8 +132,55 @@ def diploid_peak_pair(
     return None
 
 
+def summarize_spectrum(
+    bins: dict[int, int], peaks: list[dict[str, int]], k: int
+) -> KmerSpectrum | None:
+    """Sample the dominant interior mode; exclude the terminal overflow bin."""
+    if not peaks:
+        return None
+    main = peaks[0]["multiplicity"]
+    height = bins[main]
+    end = max(bins)
+    low = high = main
+    while bins.get(low - 1, 0) * 2 >= height:
+        low -= 1
+    while high + 1 < end and bins.get(high + 1, 0) * 2 >= height:
+        high += 1
+    half = main // 2
+    depths = {half - 10, half, half + 10}
+    depths.update(
+        round(main * n / 10)
+        for n in (7, 8, 9, 10, 11, 12, 13, 15, 18, 20, 25, 30, 40, 50, 100)
+    )
+    result: KmerSpectrum = {
+        "k": k,
+        "main_depth": main,
+        "main_height": height,
+        "contiguous_half_max_depth_interval": [low, high],
+        "height_over_main_by_depth": {
+            str(d): round(bins[d] / height, 6)
+            for d in sorted(depths)
+            if d in bins and d < end
+        },
+    }
+    # Do not infer unreported counts from sparse or truncated histograms.
+    if 1 in bins:
+        result["singleton_distinct"] = bins[1]
+    if end > 5 and all(d in bins for d in range(2, 6)):
+        result["distinct_at_depth_2_to_5"] = sum(bins[d] for d in range(2, 6))
+    valley = [d for d in bins if 2 <= d <= half]
+    if valley:
+        d = min(valley, key=lambda x: (bins[x], x))
+        result["min_height_between_2_and_half_depth"] = [d, bins[d]]
+    window = [d for d in bins if d < end and 18 * main <= 10 * d <= 22 * main]
+    if window:
+        d = max(window, key=lambda x: (bins[x], -abs(x - 2 * main), -x))
+        result["nearest_2x_window_max"] = [d, bins[d]]
+    return result
+
+
 def count_audit(
-    hist: Path,
+    hist: Path | dict[int, int],
     stats: Path | None,
     *,
     depth: float | None,
@@ -141,7 +190,7 @@ def count_audit(
     ploidy: int,
 ) -> tuple[dict[str, int | float], list[str], list[dict[str, int]]]:
     """Compare multiplicities, never distinct counts or bases divided by kcov."""
-    bins = histogram_bins(hist)
+    bins = histogram_bins(hist) if isinstance(hist, Path) else hist
     peaks = histogram_peaks(bins)
     mass = sum(x * n for x, n in bins.items())
     audit: dict[str, int | float] = {"histogram_total": mass}

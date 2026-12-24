@@ -44,6 +44,15 @@ class SeqkitSummaryJson(TypedDict, total=False):
     q20_percent: float | None
     q30_percent: float | None
     avg_qual: float | None
+    length_p25: float | None
+    length_p50: float | None
+    length_p75: float | None
+    reads_lt_1000_fraction: float | None
+    reads_lt_5000_fraction: float | None
+    read_mean_phred_p25: float | None
+    read_mean_phred_p50: float | None
+    read_mean_phred_p75: float | None
+    q40_percent: float | None
 
 
 @with_config(ConfigDict(extra="forbid"))

@@ -169,9 +169,8 @@ def test_uninformative_survey_is_withheld_from_both_policies(tmp_path):
         o["name"] for o in query["observations"]
     )
     facts = request["facts"]
-    assert facts["reads"]["shortest_read"] == dict(
-        value=122878, unit="bp", origin=dict(producer="read_qc", kind="measured")
-    )
+    assert facts["reads"]["shortest_read"] == {"value": 122878, "unit": "bp"}
+    assert facts["reads"]["origin"] == {"producer": "read_qc", "kind": "measured"}
     assert "raw_coverage" not in facts["sequencing"]
     g = facts["genome"]
     assert "effective_genome_size" not in g and "heterozygosity" not in g

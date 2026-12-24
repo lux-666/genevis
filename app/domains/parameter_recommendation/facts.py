@@ -24,6 +24,7 @@ from app.schemas.parameter_recommendation import (
     CanonicalSpeciesFacts,
     QuantityFact,
     QuantityOrigin,
+    QuantityUnit,
 )
 from app.schemas.survey import SurveyAssessment
 
@@ -33,56 +34,6 @@ from app.schemas.survey import SurveyAssessment
 
 
 _SURVEY_ASSESSMENT = TypeAdapter(SurveyAssessment)
-
-
-class _ReadQCRecommendationSource:
-    """Validated projection of the Read-QC summary mapping."""
-
-    __slots__ = (
-        "read_count",
-        "total_bases_bp",
-        "read_n50_bp",
-        "mean_read_length_bp",
-        "shortest_read_bp",
-        "longest_read_bp",
-        "q20_fraction",
-        "mean_quality",
-    )
-
-    def __init__(self, summary: dict[str, Any]) -> None:
-        self.read_count: int | None = _pos_int_or_none(
-            summary.get("num_seqs"),
-            "read_qc.summary.num_seqs",
-        )
-        self.total_bases_bp: int | None = _pos_int_or_none(
-            summary.get("total_bases"),
-            "read_qc.summary.total_bases",
-        )
-        self.read_n50_bp: int | None = _pos_int_or_none(
-            summary.get("n50"),
-            "read_qc.summary.n50",
-        )
-        self.mean_read_length_bp: float | None = _pos_float_or_none(
-            summary.get("avg_len"),
-            "read_qc.summary.avg_len",
-        )
-        self.shortest_read_bp = _pos_int_or_none(
-            summary.get("min_len"),
-            "read_qc.summary.min_len",
-        )
-        self.longest_read_bp: int | None = _pos_int_or_none(
-            summary.get("max_len"),
-            "read_qc.summary.max_len",
-        )
-        self.q20_fraction: float | None = _percent_to_fraction(
-            summary.get("q20_percent"),
-            "read_qc.summary.q20_percent",
-        )
-        self.mean_quality: float | None = _pos_float_or_none(
-            summary.get("avg_qual"),
-            "read_qc.summary.avg_qual",
-            allow_zero=True,
-        )
 
 
 class _GenomeSurveyRecommendationSource:
@@ -234,9 +185,8 @@ def build_canonical_facts(
             "summary",
             "read_qc.summary",
         )
-    rqc_source = _ReadQCRecommendationSource(rqc_summary)
     reads = _build_read_facts(
-        rqc_source,
+        rqc_summary,
         read_type=shared.get("read_type"),
     )
 
@@ -284,7 +234,7 @@ def build_canonical_facts(
     genome = _build_genome_facts(gs_source)
 
     # --- Sequencing facts: raw_coverage derived exactly once ---
-    sequencing = _build_sequencing_facts(rqc_source, gs_source)
+    sequencing = _build_sequencing_facts(reads, gs_source)
 
     # --- Asset presence ---
     asset_presence = _build_asset_presence(
@@ -361,58 +311,48 @@ def _build_species_facts(shared: dict[str, Any]) -> CanonicalSpeciesFacts:
     )
 
 
-def _build_read_facts(
-    src: _ReadQCRecommendationSource,
-    *,
-    read_type: Any,
-) -> CanonicalReadFacts:
-    def _bp_fact(v: int | float | None, kind: str = "measured") -> QuantityFact | None:
-        if v is None:
-            return None
-        return QuantityFact(
-            value=int(v),
-            unit="bp",
-            origin=QuantityOrigin(kind=kind, producer="read_qc"),  # type: ignore[arg-type]
-        )
+def _build_read_facts(summary: dict[str, Any], *, read_type: Any) -> CanonicalReadFacts:
+    """Validate the whole-set summary in one place, retaining zero qualities."""
+    origin = QuantityOrigin(kind="measured", producer="read_qc")
 
-    read_count_fact = (
-        QuantityFact(
-            value=src.read_count,
-            unit="count",
-            origin=QuantityOrigin(kind="measured", producer="read_qc"),
+    def measured(key: str, unit: QuantityUnit) -> QuantityFact | None:
+        raw, field = summary.get(key), f"read_qc.summary.{key}"
+        value: float | int | None
+        if unit == "fraction":
+            convert = (
+                _percent_to_fraction if key.endswith("_percent") else _fraction_or_none
+            )
+            value = convert(raw, field)
+        elif unit == "phred" or key.startswith("length_p") or key == "avg_len":
+            value = _pos_float_or_none(raw, field, allow_zero=unit == "phred")
+        else:
+            value = _pos_int_or_none(raw, field)
+        return (
+            QuantityFact(value=value, unit=unit, origin=origin)
+            if value is not None
+            else None
         )
-        if src.read_count is not None
-        else None
-    )
-    q20_fact = (
-        QuantityFact(
-            value=src.q20_fraction,
-            unit="fraction",
-            origin=QuantityOrigin(kind="measured", producer="read_qc"),
-        )
-        if src.q20_fraction is not None
-        else None
-    )
-    quality_fact = (
-        QuantityFact(
-            value=src.mean_quality,
-            unit="phred",
-            origin=QuantityOrigin(kind="measured", producer="read_qc"),
-        )
-        if src.mean_quality is not None
-        else None
-    )
 
     return CanonicalReadFacts(
         read_type=read_type,
-        read_count=read_count_fact,
-        total_bases=_bp_fact(src.total_bases_bp),
-        read_n50=_bp_fact(src.read_n50_bp),
-        mean_read_length=_bp_fact(src.mean_read_length_bp),
-        shortest_read=_bp_fact(src.shortest_read_bp),
-        longest_read=_bp_fact(src.longest_read_bp),
-        q20_fraction=q20_fact,
-        mean_quality=quality_fact,
+        read_count=measured("num_seqs", "count"),
+        total_bases=measured("total_bases", "bp"),
+        read_n50=measured("n50", "bp"),
+        mean_read_length=measured("avg_len", "bp"),
+        shortest_read=measured("min_len", "bp"),
+        longest_read=measured("max_len", "bp"),
+        length_p25=measured("length_p25", "bp"),
+        length_p50=measured("length_p50", "bp"),
+        length_p75=measured("length_p75", "bp"),
+        reads_lt_1000_fraction=measured("reads_lt_1000_fraction", "fraction"),
+        reads_lt_5000_fraction=measured("reads_lt_5000_fraction", "fraction"),
+        q20_fraction=measured("q20_percent", "fraction"),
+        q30_fraction=measured("q30_percent", "fraction"),
+        q40_fraction=measured("q40_percent", "fraction"),
+        mean_quality=measured("avg_qual", "phred"),
+        read_mean_phred_p25=measured("read_mean_phred_p25", "phred"),
+        read_mean_phred_p50=measured("read_mean_phred_p50", "phred"),
+        read_mean_phred_p75=measured("read_mean_phred_p75", "phred"),
     )
 
 
@@ -525,18 +465,18 @@ def _build_genome_facts(
 
 
 def _build_sequencing_facts(
-    rqc: _ReadQCRecommendationSource,
+    reads: CanonicalReadFacts,
     gs: _GenomeSurveyRecommendationSource | None,
 ) -> CanonicalSequencingFacts:
     """Derive raw_coverage exactly once as total_bases / effective_genome_size."""
 
     if (
-        rqc.total_bases_bp is not None
+        reads.total_bases is not None
         and gs is not None
         and gs.effective_genome_size_bp is not None
         and gs.effective_genome_size_bp > 0
     ):
-        coverage = float(rqc.total_bases_bp) / float(gs.effective_genome_size_bp)
+        coverage = float(reads.total_bases.value) / float(gs.effective_genome_size_bp)
         return CanonicalSequencingFacts(
             raw_coverage=QuantityFact(
                 value=coverage,

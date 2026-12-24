@@ -112,17 +112,14 @@ def test_summary_is_optional_but_never_synthesized() -> None:
 
 @pytest.mark.parametrize("method", ["hifiasm", "hifiasm_ont", "flye", "nextdenovo"])
 def test_strict_schema_tracks_the_visible_catalog(method):
-    from app.llm.parameters.assembly.request import _parameter_description
     from app.llm.parameters.assembly.response import parameter_schema
     from app.stages.assembly.parameters.catalog import load_parameter_catalog
 
     catalog = load_parameter_catalog("assembly.candidate." + method)
     visible = {
-        k: _parameter_description(spec)
-        for k, spec in catalog.parameters.items()
-        if spec.layers.l2 is not None
+        k: {} for k, spec in catalog.parameters.items() if spec.layers.l2 is not None
     }
-    schema = parameter_schema({"adjustable_parameters": visible})
+    schema = parameter_schema({"adjustable_parameters": visible}, catalog)
     params = schema["properties"]["parameters"]
     choices = params["items"]["anyOf"]
     assert params.get("minItems", 0) == 0 and params["type"] == "array"
@@ -131,17 +128,20 @@ def test_strict_schema_tracks_the_visible_catalog(method):
     for obj in [schema, *choices]:
         assert obj["additionalProperties"] is False
         assert obj["required"] == list(obj["properties"])
-    assert [obj["properties"]["name"]["enum"][0] for obj in choices] == list(visible)
+    names = [k for obj in choices for k in obj["properties"]["name"]["enum"]]
+    assert sorted(names) == sorted(visible)
+    assert params["maxItems"] == len(visible)
     assert "threads" not in visible
     for entry in choices:
-        (k,) = entry["properties"]["name"]["enum"]
         value = entry["properties"]["value"]
-        assert value["description"] == visible[k]["description"]
-        assert value.get("minimum") == visible[k].get("min")
-        assert value.get("maximum") == visible[k].get("max")
-        assert value.get("exclusiveMinimum") == visible[k].get("exclusive_min")
-        assert value.get("exclusiveMaximum") == visible[k].get("exclusive_max")
-        assert value.get("enum") == visible[k].get("allowed_values")
+        assert "description" not in value
+        for k in entry["properties"]["name"]["enum"]:
+            spec = catalog.parameters[k]
+            assert value.get("minimum") == spec.min
+            assert value.get("maximum") == spec.max
+            assert value.get("exclusiveMinimum") == spec.exclusive_min
+            assert value.get("exclusiveMaximum") == spec.exclusive_max
+            assert value.get("enum") == spec.allowed_values
 
 
 @pytest.mark.parametrize(

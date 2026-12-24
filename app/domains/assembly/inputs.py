@@ -2,7 +2,31 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from typing import Literal
+
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    field_validator,
+    model_validator,
+)
+
+
+class AssemblySampleEvidence(BaseModel):
+    """Optional caller observations about the selected primary reads and sample."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+
+    inbred: StrictBool | None = None
+    adapter_status: Literal["untrimmed", "trimmed", "screened"] | None = None
+    adapter_positive_read_fraction: float | None = Field(default=None, ge=0, le=1)
+    organelle_read_fraction: float | None = Field(default=None, ge=0, le=1)
+    contamination_read_fraction: float | None = Field(default=None, ge=0, le=1)
+
+
+AssemblyOutputGoal = Literal["collapsed_primary", "phased_haplotypes"]
 
 
 class HifiasmInputConfig(BaseModel):

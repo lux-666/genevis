@@ -58,6 +58,8 @@ def main() -> None:
                 "version_check",
                 "version_mismatch",
                 "survey_expert_enabled",
+                "assembly.threads",
+                "assembly.memory_gb",
             )
         )
         mapping = root / "envs.yaml"
@@ -156,7 +158,11 @@ def main() -> None:
             ]
             if start == "reads":
                 del config["genome_survey"], config["shared_parameters"]
-                config["assembly"] = {"disable_cases": True}
+                config["assembly"] = {
+                    "disable_cases": True,
+                    "threads": 8,
+                    "memory_gb": 48,
+                }
             config["assembly_dedup"].update(
                 automatic_purge_approved=True,
                 coverage_mode="read_depth",

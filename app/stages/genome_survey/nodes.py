@@ -85,6 +85,7 @@ COMMITTED_CURSOR_KEYS = frozenset(
         "kmer_hist_artifact_ref",
         "kmer_stats_ref",
         "long_read_profiles",
+        "short_read_spectrum",
         "method_name",
         "missing_tools",
         "mode",
@@ -551,6 +552,7 @@ def write_full_survey_result(state: TopLevelState) -> StateUpdate:
     if provided_overrides:
         notes.append("provided_values_override_corresponding_survey_estimates")
 
+    short_spectrum = fit.spectrum if input_family == "short_reads" else None
     result = GenomeSurveyResult(
         session_id=state["session_id"],
         mode="full",
@@ -574,6 +576,7 @@ def write_full_survey_result(state: TopLevelState) -> StateUpdate:
             "expert_review": review,
             "model_parameters": fit_parameters,
             "long_read_profiles": profiles,
+            "short_read_spectrum": short_spectrum,
             "kmer_stats_ref": stats_ref,
             "count_audit": audit,
             "read_counts": totals,
@@ -612,6 +615,7 @@ def write_full_survey_result(state: TopLevelState) -> StateUpdate:
             "candidate_methods": result.candidate_methods,
             "executed_methods": FULL_SURVEY_METHODS,
             "long_read_profiles": profiles,
+            "short_read_spectrum": short_spectrum,
             "survey_assessment": assessment,
             "estimates": result.estimates,
             "measured_estimates": result.measured_estimates,

@@ -148,7 +148,7 @@ def test_system_prompt_is_compact_and_requires_default_and_conflict_accounting(
     assert "effective_parameters and observed metrics" in system
     assert "expected benefit, uncertainty and risks" in system
     assert "Leave rerun decisions and evaluation plans to the caller" in system
-    assert "defaults_by_build" in system and "adjustable_parameters" in system
+    assert "defaults_build" in system and "adjustable_parameters" in system
     assert "even without an exact precedent" in system
 
 
@@ -217,7 +217,9 @@ def test_assembly_forces_one_strict_submission_of_selected_settings(method):
     assert function["name"] == "submit_recommendation"
     assert function["strict"] is True
     choices = function["parameters"]["properties"]["parameters"]["items"]["anyOf"]
-    assert [item["properties"]["name"]["enum"][0] for item in choices] == list(params)
+    assert {
+        name for item in choices for name in item["properties"]["name"]["enum"]
+    } == set(params)
 
 
 def test_rejected_fc_protocol_never_retries_as_text():

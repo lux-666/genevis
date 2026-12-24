@@ -615,6 +615,7 @@ _PARAMETER_APPROVAL_BINDING_FIELDS = (
 
 _PARAMETER_APPROVAL_CONTEXT_FIELDS = (
     "parameter_decision",
+    "selected_track",
     "recommendation_ref",
     "parameter_diff",
     "rationale",

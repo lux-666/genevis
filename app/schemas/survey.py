@@ -51,6 +51,12 @@ class SurveyInterval(TypedDict):
 
 
 @with_config(ConfigDict(extra="forbid"))
+class ObservedKmerPeak(TypedDict):
+    multiplicity: int
+    distinct_kmers: int
+
+
+@with_config(ConfigDict(extra="forbid"))
 class SurveyAssessment(TypedDict):
     producer: Literal["genomescope1", "genomescope2"]
     input_family: NotRequired[Literal["short_reads", "long_reads"]]
@@ -58,6 +64,8 @@ class SurveyAssessment(TypedDict):
     kmer_size: NotRequired[int]
     model_ploidy: NotRequired[int]
     model_kcov: NotRequired[float]
+    observed_peaks: NotRequired[list[ObservedKmerPeak]]
+    lower_to_dominant_height_ratio: NotRequired[float]
     lower_peak: NotRequired[int]
     dominant_peak: NotRequired[int]
     expert_verdict: NotRequired[SurveyVerdict]
@@ -92,11 +100,29 @@ class LongReadProfile(TypedDict):
     repeat_fraction: NotRequired[float]
     read_error_rate: NotRequired[float]
     model_kcov: NotRequired[float]
+    observed_peaks: NotRequired[list[ObservedKmerPeak]]
+    lower_to_dominant_height_ratio: NotRequired[float]
     lower_peak: NotRequired[int]
     dominant_peak: NotRequired[int]
+
+
+@with_config(ConfigDict(extra="forbid"))
+class KmerSpectrum(TypedDict):
+    """Bounded observations from one Jellyfish histogram, without peak labels."""
+
+    k: int
+    main_depth: int
+    main_height: int
+    contiguous_half_max_depth_interval: list[int]
+    min_height_between_2_and_half_depth: NotRequired[list[int]]
+    nearest_2x_window_max: NotRequired[list[int]]
+    height_over_main_by_depth: dict[str, float]
+    singleton_distinct: NotRequired[int]
+    distinct_at_depth_2_to_5: NotRequired[int]
 
 
 @with_config(ConfigDict(extra="forbid"))
 class BoundLongReadProfile(TypedDict):
     member_ids: list[str]
     profile: LongReadProfile
+    spectrum: NotRequired[KmerSpectrum]

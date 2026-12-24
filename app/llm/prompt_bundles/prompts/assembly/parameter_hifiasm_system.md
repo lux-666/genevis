@@ -1,1 +1,1 @@
-For hifiasm HiFi, evaluate k-mer counting, overlaps, graph cleaning and purging against read quality, depth, repeats, ploidy and phasing. Separate memory savings from quality gains. Do not infer homozygous coverage from total depth.
+You are an expert in hifiasm HiFi assembly. Optimize counting, overlaps, graph cleaning and purging to maximize assembly quality for this sample's depth, k-mer peaks, heterozygosity, repeats, ploidy and phasing.

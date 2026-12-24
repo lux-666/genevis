@@ -12,6 +12,7 @@ from __future__ import annotations
 from copy import deepcopy
 from typing import Any, Mapping
 
+from app.domains.assembly.constants import HIFIASM_METHOD
 from app.domains.parameter_recommendation.resolution import validate_l2_parameters
 from app.schemas.parameter_catalog import MethodParameterCatalog
 
@@ -69,7 +70,9 @@ def normalize_parameter_recommendation(
     return result
 
 
-def parameter_schema(request: Mapping[str, Any]) -> dict[str, Any]:
+def parameter_schema(
+    request: Mapping[str, Any], catalog: MethodParameterCatalog
+) -> dict[str, Any]:
     """Each list item selects one named parameter with its own value domain."""
     types = {
         "int": "integer",
@@ -79,9 +82,10 @@ def parameter_schema(request: Mapping[str, Any]) -> dict[str, Any]:
         "path": "string",
         "path_list": "array",
     }
-    choices = []
-    for name, spec in request["adjustable_parameters"].items():
-        value: dict[str, Any] = {"type": types[spec["value_type"]]}
+    choices: list[dict[str, Any]] = []
+    for name, visible in request["adjustable_parameters"].items():
+        spec = catalog.parameters[name]
+        value: dict[str, Any] = {"type": types[spec.value_type]}
         if value["type"] == "array":
             value["items"] = {"type": "string"}
         for source, key in (
@@ -91,10 +95,17 @@ def parameter_schema(request: Mapping[str, Any]) -> dict[str, Any]:
             ("exclusive_min", "exclusiveMinimum"),
             ("exclusive_max", "exclusiveMaximum"),
         ):
-            if spec.get(source) is not None:
-                value[key] = spec[source]
-        if spec.get("description"):
-            value["description"] = spec["description"]
+            constraint = visible.get(source, getattr(spec, source))
+            if constraint is not None:
+                value[key] = constraint
+        # A shared name enum is exact only when every value constraint agrees.
+        group = next(
+            (c["properties"] for c in choices if c["properties"]["value"] == value),
+            None,
+        )
+        if group is not None:
+            group["name"]["enum"].append(name)
+            continue
         choices.append(
             {
                 "type": "object",
@@ -106,7 +117,7 @@ def parameter_schema(request: Mapping[str, Any]) -> dict[str, Any]:
                 },
             }
         )
-    return {
+    proposal = {
         "type": "object",
         "additionalProperties": False,
         "required": ["parameters", "summary", "missing_info"],
@@ -114,7 +125,7 @@ def parameter_schema(request: Mapping[str, Any]) -> dict[str, Any]:
             "parameters": {
                 "type": "array",
                 "description": "One configuration. List each selected setting once.",
-                "maxItems": len(choices),
+                "maxItems": len(request["adjustable_parameters"]),
                 "items": {"anyOf": choices},
             },
             "summary": {
@@ -134,6 +145,15 @@ def parameter_schema(request: Mapping[str, Any]) -> dict[str, Any]:
             },
         },
     }
+
+    if request.get("proposal_mode") == "pqf_v5_1":
+        return {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["recommended", "exploratory"],
+            "properties": {"recommended": proposal, "exploratory": deepcopy(proposal)},
+        }
+    return proposal
 
 
 def submitted_settings(items: Any) -> dict[str, Any]:
@@ -162,6 +182,44 @@ def parse_parameter_submission(
     catalog: MethodParameterCatalog,
 ) -> dict[str, Any]:
     """Validate the selected settings, including a proposal with no overrides."""
+    if request.get("proposal_mode") != "pqf_v5_1":
+        return _parse_configuration(payload, request, catalog)
+    if catalog.method_id != HIFIASM_METHOD or set(payload) != {
+        "recommended",
+        "exploratory",
+    }:
+        raise ValueError("PQF V5.1 requires recommended and exploratory")
+    tracks = {}
+    for name in ("recommended", "exploratory"):
+        raw = payload[name]
+        if not isinstance(raw, dict) or set(raw) != {
+            "parameters",
+            "summary",
+            "missing_info",
+        }:
+            raise ValueError(f"{name} requires parameters, summary and missing_info")
+        if not isinstance(raw["parameters"], list) or any(
+            not isinstance(item, dict) or item.get("value") is None
+            for item in raw["parameters"]
+        ):
+            raise ValueError(f"{name} requires a list of non-null settings")
+        try:
+            tracks[name] = _parse_configuration(raw, request, catalog)
+        except ValueError as exc:
+            raise ValueError(f"{name}: {exc}") from exc
+    # Only the independent exploratory mapping enters the normal approval chain.
+    return {
+        **tracks["exploratory"],
+        "selected_track": "exploratory",
+        "recommended": tracks["recommended"],
+    }
+
+
+def _parse_configuration(
+    payload: dict[str, Any],
+    request: Mapping[str, Any],
+    catalog: MethodParameterCatalog,
+) -> dict[str, Any]:
     parameters = submitted_settings(payload.get("parameters"))
     result = normalize_parameter_recommendation(
         {**payload, "parameters": parameters}, dict(request)
@@ -179,5 +237,18 @@ def parse_parameter_submission(
         allowed = request["adjustable_parameters"][name].get("allowed_values")
         if allowed is not None and value not in allowed:
             raise ValueError(f"{name} outside allowed_values for current inputs")
+    if request.get("proposal_mode") == "pqf_v5_1":
+        # Check one-sided overrides against known companion defaults. Do not
+        # materialize defaults into the sparse mapping used by the executor.
+        bounds = {key for r in catalog.l2_comparisons for key in (r.left, r.right)}
+        visible = request["adjustable_parameters"]
+        validate_l2_parameters(
+            catalog,
+            {
+                k: sparse.get(k, visible[k].get("default"))
+                for k in bounds & visible.keys()
+                if k in sparse or "default" in visible[k]
+            },
+        )
     result["parameters"] = sparse
     return result

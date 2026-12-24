@@ -72,7 +72,12 @@ def explain_settings(method: SourceMethod, software: dict[str, Any]) -> dict[str
         for native, spec in entry["parameters"].items():
             if native in explanations:
                 continue
-            if any(_setting_mentions_native_flag(s, native) for s in method.settings):
+            if any(
+                _setting_mentions_native_flag(
+                    s, native, numeric=spec["value_type"] in {"int", "float"}
+                )
+                for s in method.settings
+            ):
                 explanations[native] = {
                     "meaning": spec["meaning"],
                     "notes": spec["notes"],
@@ -89,13 +94,15 @@ def explain_settings(method: SourceMethod, software: dict[str, Any]) -> dict[str
     }
 
 
-def _setting_mentions_native_flag(setting: str, native: str) -> bool:
+def _setting_mentions_native_flag(
+    setting: str, native: str, *, numeric: bool = False
+) -> bool:
     """Recognize paper typography and attached numbers without matching prefixes."""
     token = re.escape(native)
     if native.startswith("--"):
         # A single typeset dash sometimes replaces the double hyphen.
         token = r"(?:--|[‐‑‒–—−])" + re.escape(native[2:])
-    elif native.startswith("-") and len(native) == 2:
+    elif numeric and native.startswith("-") and len(native) == 2:
         token += r"(?:[+-]?(?:\d+(?:\.\d+)?|\.\d+))?"
     elif not native.startswith("-") and "_" in native:
         # Only treat a prose label like "read cutoff" as a key in an assignment.

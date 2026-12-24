@@ -238,11 +238,13 @@ class ReadQCSeqKitStageTests(unittest.TestCase):
             "  shift 3\n"
             '  for input in "$@"; do\n'
             '    if [ "$input" = "-" ]; then\n'
-            "      reads=$(awk '/^[@>]/ { count += 1 } END { print count + 0 }')\n"
-            "      bases=$((reads * 4))\n"
+            "      totals=$(awk '/^[@>]/ { count++; fastq=($0 ~ /^@/); "
+            "getline; bases+=length($0); if (fastq) { getline; getline } } "
+            "END { print count+0, bases+0, count ? bases/count : 0 }')\n"
+            "      set -- $totals; reads=$1; bases=$2; avg=$3\n"
             '      if [ "$reads" -eq 0 ]; then min=0; avg=0.0; max=0; n50=0; '
             "q20=0.0; q30=0.0; avgqual=0.0; format=; seq_type=; else min=4; "
-            "avg=4.0; max=4; n50=4; q20=75.0; q30=50.0; avgqual=18.5; "
+            "max=4; n50=4; q20=75.0; q30=50.0; avgqual=18.5; "
             "format=FASTQ; seq_type=DNA; fi\n"
             "      printf '%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s"
             '\\t%s\\t%s\\t%s\\n\' "$input" "$format" "$seq_type" "$reads" '
@@ -928,6 +930,12 @@ class ReadQCSeqKitStageTests(unittest.TestCase):
                     "Q20(%)": "75",
                     "Q30(%)": "50",
                     "AvgQual": "18.5",
+                    "reads_lt_1000_fraction": "1.0",
+                    "reads_lt_5000_fraction": "1.0",
+                    "q40_percent": "0.0",
+                    "read_mean_phred_p25": "0.0",
+                    "read_mean_phred_p50": "0.0",
+                    "read_mean_phred_p75": "0.0",
                 }
             ],
         )
@@ -2254,7 +2262,43 @@ class Phase4ReadQCRealSmokeTests(unittest.TestCase):
             self.assertIn("num_seqs", stats_text)
             summary_payload = json.loads(summary.read_text(encoding="utf-8"))
             self.assertEqual(summary_payload["summary"]["num_seqs"], 3)
+            self.assertEqual(summary_payload["summary"]["sum_len"], 120)
+            self.assertEqual(summary_payload["summary"]["q40_percent"], 100.0)
+            self.assertEqual(summary_payload["summary"]["read_mean_phred_p50"], 40)
 
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_streaming_distribution_uses_read_counts_and_phred33():
+    from io import BytesIO
+
+    from app.stages.read_qc.distribution import measure
+
+    fastq = b"".join(
+        b"@read\n" + b"A" * n + b"\n+\n" + q * n + b"\n"
+        for n, q in [(90, b"!"), (1000, b"+"), (4999, b"@"), (5000, b"I")]
+    )
+    sink = BytesIO()
+    dist = measure(BytesIO(fastq), sink)
+    assert sink.getvalue() == fastq
+    assert dist["reads_lt_1000_fraction"] == 0.25
+    assert dist["reads_lt_5000_fraction"] == 0.75
+    assert dist["read_mean_phred_p25"] == 0
+    assert dist["read_mean_phred_p50"] == 10
+    assert dist["read_mean_phred_p75"] == 31
+    assert dist["q40_percent"] == 100 * 5000 / 11089
+    mixed_hifi = b"@hifi\n" + b"A" * 100 + b"\n+\n" + b"~" * 95 + b"+" * 5 + b"\n"
+    mixed_dist = measure(BytesIO(mixed_hifi), BytesIO())
+    assert mixed_dist["read_mean_phred_p50"] == 23.0
+    fasta = b">a\n" + b"A" * 500 + b"\n" + b"C" * 500 + b"\n>b\nTT\n"
+    sink = BytesIO()
+    assert measure(BytesIO(fasta), sink) == {
+        "num_seqs": 2,
+        "sum_len": 1002,
+        "reads_lt_1000_fraction": 0.5,
+        "reads_lt_5000_fraction": 1,
+    }
+    assert sink.getvalue() == fasta
+    assert measure(BytesIO(), BytesIO()) == {"num_seqs": 0, "sum_len": 0}

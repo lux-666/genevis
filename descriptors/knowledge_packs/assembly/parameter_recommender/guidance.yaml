@@ -11,6 +11,7 @@ guidance:
     caveats:
       - Nominal coverage does not establish uniform coverage or read quality.
       - Low estimated depth or uncertain genome size weakens the case for downsampling.
+    sources:
       - "Flye 2.9.6 https://github.com/mikolmogorov/Flye/blob/2.9.6/flye/config/configurator.py#L84-L101"
 
   - guidance_id: flye.overlaps.connectivity.v1
@@ -25,6 +26,7 @@ guidance:
     caveats:
       - The selected nano-raw, nano-hq, pacbio-raw or pacbio-hifi mode is frozen input identity, not an adjustable recommendation.
       - N50 alone cannot reconstruct the N90 used for automatic selection.
+    sources:
       - "Flye 2.9.6 https://github.com/mikolmogorov/Flye/blob/2.9.6/docs/USAGE.md#minimum-overlap-length"
 
   - guidance_id: nextdenovo.reads.cutoff.v1
@@ -43,6 +45,7 @@ guidance:
       - A cutoff at or below the shortest bound input read removes no reads.
       - The executor freezes read_type and input FOFN; recommendations cannot change either.
       - Corrected input is not supported by this adapter; behavior in other allowed tool versions requires verification.
+    sources:
       - "Source: https://github.com/Nextomics/NextDenovo/blob/v2.5.2/nextDenovo ; https://github.com/Nextomics/NextDenovo/blob/v2.5.2/doc/OPTION.rst ; version equivalence is not established."
 
   - guidance_id: hifiasm.hifi.counting.v1
@@ -50,11 +53,12 @@ guidance:
     parameters: [bloom_filter_bits, kmer_length, minimizer_window, correction_rounds]
     relevant_metrics: [read_qc.total_bases, read_qc.read_n50, genome_survey.genome_size]
     guidance: >-
-      Check read quality before adding correction rounds. For small HiFi inputs
-      compare Bloom allocation with retaining singleton k-mers. Memory savings
-      alone do not imply better assembly.
+      For small-to-moderate HiFi genomes, consider -f 0 for exact k-mer counting
+      so singleton k-mers are retained without Bloom-filter false positives.
+      Higher read error favors shorter seeds or extra correction rounds.
     caveats:
-      - Size alone does not establish the memory budget or number of distinct k-mers.
+      - Clean HiFi reads rarely benefit from extra correction rounds; excessive rounds risk overcorrection.
+    sources:
       - "Source: https://hifiasm.readthedocs.io/en/latest/parameter-reference.html"
 
   - guidance_id: hifiasm.ont.filtering.v1
@@ -65,7 +69,7 @@ guidance:
       Account for prior filtering. N50 and mean quality cannot establish
       retained depth at a new cutoff. Compare divergence limits with the ONT
       preset and preserve the correction/final bound ordering.
-    caveats:
+    sources:
       - "Source: https://github.com/chhylp123/hifiasm/blob/0.25.0/CommandLines.cpp"
 
   - guidance_id: hifiasm.connectivity.low_coverage.v1
@@ -79,11 +83,12 @@ guidance:
       - read_qc.raw_coverage
       - read_qc.read_n50
     guidance: >-
-      Cleaning raises the relative overlap cutoff from -y to -x over -a rounds.
-      Higher cutoffs prune more short alternatives but can fragment low-depth regions.
-      Lower cutoffs may retain ambiguous edges. Check 0 <= -y < -x < 1 including defaults.
+      At low or uneven depth, lower -y or -x to keep marginal overlaps. With
+      deep coverage and short ambiguous branches, raise pruning cutoffs or
+      spread cleaning over more -a rounds.
     caveats:
-      - Depth depends on size. Check final divergence <= correction divergence.
+      - Keep 0 <= -y < -x < 1 and final divergence <= correction divergence, including defaults.
+    sources:
       - "hifiasm 0.25.0-r726: CommandLines.cpp, gfa_ut.cpp. https://hifiasm.readthedocs.io/en/latest/parameter-reference.html"
 
   - guidance_id: hifiasm.purging.heterozygosity.v1
@@ -96,11 +101,13 @@ guidance:
       - genome_survey.heterozygosity
       - genome_survey.repeat_fraction
     guidance: >-
-      Check ploidy, phasing and target output. Stronger purging can reduce
-      duplicate haplotigs but discard real divergence. Check purge_level before
-      changing similarity or depth cutoffs.
+      Match purging to heterozygosity, ploidy and output_mode. Near-homozygous
+      or inbred samples favor -l 0 (off) or -l 1 (contained only) to protect
+      recent paralogs; moderate heterozygosity favors -l 2 or raising -s above
+      0.55 (or -O at high depth) under -l 3. Anchor --hom-cov to the homozygous
+      k-mer peak when raw_coverage is biased or peaks compete.
     caveats:
-      - A broad interval cannot establish low heterozygosity.
+      - Interpret depth via ploidy and peak spacing; -s defaults to 0.75 at -l 1/2 and 0.55 at -l 3.
 
   - guidance_id: hifiasm.repeats.graph_handling.v1
     methods: [assembly.candidate.hifiasm, assembly.candidate.hifiasm_ont]
@@ -117,12 +124,13 @@ guidance:
       - read_qc.raw_coverage
       - read_qc.read_n50
     guidance: >-
-      Larger windows generally sample fewer seeds and can miss weak overlaps.
-      Smaller windows increase work and repetitive hits. Check depth and read quality.
-      Only tune dp_error_rate with fast_mode. Benchmark indexing cost and connectivity
-      before assuming faster or better assembly.
+      With high repeats and ample depth, raise -D, --max-kocc, or -N above
+      -D*coverage. Larger windows sample fewer seeds; smaller windows add
+      denser anchors for short or repeat-edge overlaps at higher cost. Longer
+      seeds aid specificity on clean reads.
     caveats:
-      - Repeat fraction does not measure repeat length.
+      - Weigh denser/frequent seeds against extra repeat hits; tune --dp-er only with --fast.
+    sources:
       - "0.25.0-r726: sketch.cpp (ha_sketch, refine_sketch), htab.cpp (ha_pt_gen_dp)."
 
   - guidance_id: hifiasm.retry.over_purging.v1

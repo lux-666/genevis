@@ -9,6 +9,7 @@ from pydantic import ConfigDict, TypeAdapter, with_config
 from pydantic import JsonValue as PydanticJsonValue
 from typing_extensions import Required, TypedDict
 
+from app.domains.assembly.inputs import AssemblyOutputGoal
 from app.domains.assembly.selection import (
     AssemblySelectionSource,
     NormalizedReadType,
@@ -206,6 +207,9 @@ class AssemblyStageCursor(TypedDict, total=False):
     env_target: str
     missing_tools: list[str]
     threads: int
+    memory_gb: float
+    output_goal: AssemblyOutputGoal
+    sample_evidence: JsonObject
     read_profile: JsonObject
 
     current_parameter_recommendation: JsonObject

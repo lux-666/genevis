@@ -122,11 +122,26 @@ def _request(result, assembly):
         catalog=load_parameter_catalog(method),
         facts=CanonicalRecommendationFacts.model_validate(query["facts"]),
     )
-    basis = build_parameter_basis_snapshot(**args, material_query=query)
+    basis = build_parameter_basis_snapshot(**args, material_query=query, state=result)
     dto = build_parameter_request_dto(
         **args, task="recommend_initial", basis_snapshot=basis
     )
     return json.loads(render_assembly_parameter_messages(dto)[1]["content"])
+
+
+@pytest.mark.parametrize("phase", ["hic", "trio"])
+def test_output_mode_tracks_the_bound_route_separately_from_requested_goal(phase):
+    assembly = _assembly()
+    assembly.update(
+        use_hic_phasing=phase == "hic",
+        trio_enabled=phase == "trio",
+        output_goal="collapsed_primary",
+    )
+    request = _request({}, assembly)
+    context = request["assembly_context"]
+    assert context["output_mode"] == "phased_haplotypes"
+    assert context["output_goal"] == "collapsed_primary"
+    assert "output_mode" not in request["method_decision"]
 
 
 def _run_strawberry(tmp_path, monkeypatch, args):
@@ -155,7 +170,16 @@ def _run_strawberry(tmp_path, monkeypatch, args):
                 "expert_review": True,
                 "survey_parameters": {"kmer_size": 21, "hash_size": "1M", "threads": 1},
             },
-            "assembly": {"parameter_advisor": "advisor"},
+            "assembly": {
+                "parameter_advisor": "advisor",
+                "threads": 8,
+                "memory_gb": 48,
+                "output_goal": "collapsed_primary",
+                "sample_evidence": {
+                    "inbred": False,
+                    "adapter_positive_read_fraction": 0,
+                },
+            },
         }
     )
     state["workflow_steps"] = workflow_steps_from_run_config(config)
@@ -170,6 +194,11 @@ def _run_strawberry(tmp_path, monkeypatch, args):
         "n50": 12716,
         "avg_qual": 27.98,
         "q20_percent": 99,
+        "q30_percent": 53,
+        "q40_percent": 12,
+        "length_p25": 10201,
+        "read_mean_phred_p50": 28,
+        "reads_lt_1000_fraction": 0.001,
     }
     qc_ref = publish_parameter_json(
         state,
@@ -194,6 +223,21 @@ def _run_strawberry(tmp_path, monkeypatch, args):
     )
     state["stage_outputs"]["genome_survey"].update(
         state["stage_seeds"]["genome_survey"]
+    )
+    # One 1,340-base synthetic read contributes 1,320 windows at k=21.
+    seqkit = tmp_path / "bin" / "seqkit"
+    seqkit.write_text(seqkit.read_text().replace(r"\t40\n", r"\t1340\n"))
+    jellyfish = tmp_path / "bin" / "jellyfish"
+    jellyfish.write_text(
+        jellyfish.read_text()
+        .replace("Total: 20", "Total: 1320")
+        .replace(
+            r"printf '1\t10\n2\t5\n'",
+            r"""case "$*" in
+  *pacbio_hifi*) printf '1 79\n124 8\n249 1\n' ;;
+  *) printf '1 209\n111 8\n223 1\n' ;;
+esac""",
+        )
     )
     (tmp_path / "bin" / "genomescope.R").write_text("""#!/bin/sh
 case "$4" in
@@ -269,7 +313,16 @@ def strawberry_recommendation(tmp_path, monkeypatch):
 
     from tests.test_assembly_parameter_transport import _args
 
-    args = _args({"minimizer_window": 41, "purge_level": 2})
+    args = {
+        "recommended": {
+            **_args({"hom_cov": 124, "purge_level": 1, "bloom_filter_bits": 0}),
+            "summary": "对照",
+        },
+        "exploratory": {
+            **_args({"minimizer_window": 41, "purge_level": 2}),
+            "summary": "探索",
+        },
+    }
     blocked, body, comparison = _run_strawberry(tmp_path, monkeypatch, args)
     assert blocked["active_interrupt"]["gate_id"] == "parameter_approval"
     Draft202012Validator(body["tools"][0]["function"]["parameters"]).validate(args)
@@ -277,37 +330,33 @@ def strawberry_recommendation(tmp_path, monkeypatch):
     return blocked, request, comparison
 
 
-@pytest.mark.parametrize("legacy", [False, True], ids=["empty-list", "all-null-object"])
-def test_strawberry_defaults_reach_approval_and_freeze_with_fixed_options(
-    tmp_path, monkeypatch, legacy
-):
-    from jsonschema import Draft202012Validator
-
-    from tests.test_assembly_parameter_request import _initial_request
+def test_strawberry_empty_exploratory_never_inherits_recommended(tmp_path, monkeypatch):
+    from tests.test_assembly_parameter_transport import _args
     from tests.test_route_selection_timeout import _request_payload
 
-    _, dto = _initial_request()
-    nulls = dict.fromkeys(dto["adjustable_parameters"])
-    question = "确认资源预算是否变化，变化时重新评估配置。"
-    args = {
-        "parameters": nulls if legacy else [],
-        "summary": "沿用当前版本的默认设置。",
-    }
-    if not legacy:
-        args["missing_info"] = [question]
-    outcome, body, _ = _run_strawberry(tmp_path, monkeypatch, args)
-    request = json.loads(body["messages"][1]["content"])
-    assert nulls.keys() == request["adjustable_parameters"].keys()
-    if not legacy:
-        Draft202012Validator(body["tools"][0]["function"]["parameters"]).validate(args)
-    assert outcome["active_interrupt"]["gate_id"] == "parameter_approval"
+    args = {"recommended": _args({"purge_level": 2}), "exploratory": _args({})}
+    outcome, _, _ = _run_strawberry(tmp_path, monkeypatch, args)
     payload = _request_payload(outcome)
+    assert payload["selected_track"] == "exploratory"
     assert payload["parameter_decision"] == "defaults"
     assert payload["parameters"] == {}
-    assert payload["missing_info"] == args.get("missing_info", [])
     argv = _approve_and_freeze(outcome)
     assert "-w" not in argv and "-l" not in argv
-    assert question not in argv
+    assert "--hom-cov" not in argv and "-f" not in argv
+
+
+def test_invalid_exploratory_stops_before_approval(tmp_path, monkeypatch):
+    from tests.test_assembly_parameter_transport import _args
+
+    args = {
+        "recommended": _args({"purge_level": 2}),
+        "exploratory": _args({"minimizer_window": 256}),
+    }
+    outcome, _, _ = _run_strawberry(tmp_path, monkeypatch, args)
+    assembly = outcome["stage_outputs"]["assembly"]
+    assert assembly["status"] == "parameter_response_invalid"
+    assert "exploratory" in assembly["reason"]
+    assert not assembly.get("parameter_attempts")
 
 
 def test_strawberry_surveys_qc_and_case_reach_one_request_across_individuals(
@@ -317,6 +366,25 @@ def test_strawberry_surveys_qc_and_case_reach_one_request_across_individuals(
     genome = request["facts"]["genome"]
     short = genome["survey_assessment"]
     long = request["assembly_context"]["long_read_profiles"]["primary"]
+    ctx = request["assembly_context"]
+    assert request["proposal_mode"] == "pqf_v5_1"
+    assert request["kmer_spectrum"]["short_reads"]["main_depth"] == 111
+    assert request["kmer_spectrum"]["pacbio_hifi"]["main_depth"] == 124
+    assert (ctx["threads"], ctx["memory_gb"]) == (8, 48)
+    assert ctx["output_goal"] == "collapsed_primary"
+    assert ctx["output_mode"] == "collapsed_primary"
+    assert ctx["sample_evidence"] == {
+        "inbred": False,
+        "adapter_positive_read_fraction": 0,
+    }
+    assert "read_error_rate" not in long["intervals"]
+    assert long["read_error_rate"] == pytest.approx(0.0016595)
+    reads = request["facts"]["reads"]
+    assert reads["q30_fraction"]["value"] == 0.53
+    assert reads["q40_fraction"]["value"] == 0.12
+    assert reads["reads_lt_1000_fraction"]["value"] == 0.001
+    assert reads["length_p25"]["value"] == 10201
+    assert reads["read_mean_phred_p50"]["value"] == 28
     assert short["decision_reason"] == "expert_estimate"
     assert short["intervals"]["genome_size"]["upper"] == 241490000
     assert short["intervals"]["read_error_rate"]["lower"] == pytest.approx(0.00152415)
@@ -349,12 +417,63 @@ def test_strawberry_expert_size_ploidy_and_sparse_settings_render_together(
 
     blocked, request, _ = strawberry_recommendation
     payload = _request_payload(blocked)
+    assert payload["selected_track"] == "exploratory"
+    assert payload["rationale"] == "探索"
+    from app.control.advisor_evidence import advisor_calls
+    from app.storage.artifacts import read_artifact_index_view
+
+    calls = advisor_calls(
+        read_artifact_index_view(Path(blocked["data_dir"]), blocked["session_id"])
+    )
+    assert calls[-1]["selected_track"] == "exploratory"
+    assert calls[-1]["parameter_count"] == 2
+    assert calls[-1]["recommended_parameter_count"] == 3
+    from app.llm.parameters.assembly.recommender import (
+        restore_assembly_parameter_decision,
+    )
+    from tests.test_assembly import _ref_json
+
+    manifest = _ref_json(blocked, payload["recommendation_manifest_ref"])
+    refs = manifest["refs"]
+    recorded = _ref_json(blocked, refs["recommendation_ref"])["recommendation"]
+    assert recorded["recommended"]["parameters"]["hom_cov"] == 124
+    response = _ref_json(blocked, refs["model_response_ref"])
+    assert restore_assembly_parameter_decision(response, request).parsed == recorded
     assert payload["parameter_decision"] == "explicit"
     assert payload["parameters"] == {"minimizer_window": 41, "purge_level": 2}
     assert request["facts"]["genome"]["effective_genome_size"]["value"] == 241470000
     argv = _approve_and_freeze(blocked)
+    assert "--hom-cov" not in argv and "-f" not in argv
     for option, expected in (("-w", "41"), ("-l", "2")):
         assert argv.count(option) == 1 and argv[argv.index(option) + 1] == expected
+
+
+def test_b2_exploratory_combination_reaches_frozen_command(tmp_path, monkeypatch):
+    from tests.test_assembly_parameter_transport import _args
+    from tests.test_route_selection_timeout import _request_payload
+
+    common = dict(
+        bloom_filter_bits=0, hom_cov=124, purge_level=1, duplicate_overlap_min_reads=3
+    )
+    settings = dict(**common, kmer_length=61, minimizer_window=41)
+    blocked, body, _ = _run_strawberry(
+        tmp_path,
+        monkeypatch,
+        {"recommended": _args(common), "exploratory": _args(settings)},
+    )
+    assert "free of the low-risk constraint" in body["messages"][0]["content"]
+    assert "Propose one exploratory configuration" not in body["messages"][0]["content"]
+    assert _request_payload(blocked)["parameters"] == settings
+    argv = _approve_and_freeze(blocked)
+    for flag, value in (
+        ("-f", "0"),
+        ("--hom-cov", "124"),
+        ("-k", "61"),
+        ("-w", "41"),
+        ("-l", "1"),
+        ("-O", "3"),
+    ):
+        assert argv.count(flag) == 1 and argv[argv.index(flag) + 1] == value
 
 
 def _approve_and_freeze(blocked):
@@ -407,7 +526,6 @@ def _approve_and_freeze(blocked):
         ("--n-hap", "2"),
     ):
         assert argv.count(option) == 1 and argv[argv.index(option) + 1] == expected
-    assert "--hom-cov" not in argv
     return argv
 
 

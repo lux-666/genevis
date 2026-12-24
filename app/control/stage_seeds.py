@@ -78,26 +78,9 @@ def stage_seeds_from_run_config(
             seeds["genome_survey"] = {"survey_parameters": {"ploidy": ploidy}}
 
     if "assembly" in requested and run_config.assembly:
-        assembly_seed: dict[str, Any] = {}
-        for key in (
-            "case_source",
-            "threads",
-            "hifi_reads_ref",
-            "hifiasm_inputs",
-            "target_level",
-            "assembly_route",
-            "method_route_advisor",
-            "parameter_advisor",
-        ):
-            value = getattr(run_config.assembly, key)
-            if value is not None:
-                assembly_seed[key] = (
-                    value.model_dump(mode="json", exclude_none=True)
-                    if key == "hifiasm_inputs"
-                    else value
-                )
-        if assembly_seed:
-            seeds["assembly"] = assembly_seed
+        seeds["assembly"] = run_config.assembly.model_dump(
+            mode="json", exclude_none=True, exclude={"disable_cases"}
+        )
 
     if "assembly_dedup" in requested and run_config.assembly_dedup:
         seeds["assembly_dedup"] = run_config.assembly_dedup.model_dump(mode="json")

@@ -184,7 +184,9 @@ def test_initial_builder_returns_only_the_strict_model_dto() -> None:
     assert request["recommendation_contract"] == PARAMETER_RECOMMENDATION_CONTRACT
     assert request["knowledge_evidence"]["cases"] == []
     assert request["method_guidance"]
+    assert request["proposal_mode"] == "pqf_v5_1"
     assert set(request) == {
+        "proposal_mode",
         "schema_version",
         "recommendation_contract",
         "method_id",
@@ -192,6 +194,7 @@ def test_initial_builder_returns_only_the_strict_model_dto() -> None:
         "facts",
         "assembly_context",
         "method_guidance",
+        "defaults_build",
         "adjustable_parameters",
         "knowledge_evidence",
         "material_context",
@@ -209,17 +212,11 @@ def test_initial_builder_returns_only_the_strict_model_dto() -> None:
     for spec in parameter_specs:
         assert set(spec).issubset(
             {
-                "value_type",
-                "allowed_values",
-                "min",
-                "max",
-                "exclusive_min",
-                "exclusive_max",
                 "description",
                 "notes",
                 "flag",
-                "defaults_by_build",
-                "default_behavior_by_build",
+                "default",
+                "default_behavior",
             }
         )
 
@@ -414,31 +411,29 @@ def test_initial_request_is_mode_specific_bounded_and_shows_fixed_options(method
         "exact_list",
         "exact_iterations",
     }.isdisjoint(params)
-    assert params["minimizer_window"]["max"] == 255
-    assert params["fast_mode"]["defaults_by_build"] == {"0.25.0-r726": False}
-    build = "0.25.0-r726"
+    assert not any(k.startswith("telomere_") for k in params)
+    assert {
+        "dual_scaffold",
+        "scaffold_gap",
+        "low_heterozygosity_mode",
+        "low_quality_bed_threshold",
+    }.isdisjoint(params)
+    assert request["defaults_build"] == "0.25.0-r726"
+    assert params["fast_mode"]["default"] is False
     assert "ploidy" in params["somatic_coverage"]["notes"]
-    assert params["short_unitig_read_count"]["defaults_by_build"][build] == 3
-    assert params["telomere_penalty"]["defaults_by_build"][build] == 1
-    assert params["telomere_min_score"]["defaults_by_build"][build] == 500
-    assert params["telomere_drop"]["defaults_by_build"][build] == 2000
-    assert "0.55" in params["purge_similarity"]["default_behavior_by_build"][build]
-    assert "defaults_by_build" not in params["hom_cov"]
+    assert params["short_unitig_read_count"]["default"] == 3
+    assert "0.55" in params["purge_similarity"]["default_behavior"]
+    assert "default" not in params["hom_cov"]
     assert all(
-        (build in field.get("defaults_by_build", {}))
-        != (build in field.get("default_behavior_by_build", {}))
+        ("default" in field) != ("default_behavior" in field)
         for field in params.values()
     )
     assert ("read_length_cutoff" in params) == ont
     assert ("score_cutoff" in params) == ont
     assert params["bloom_filter_bits"]["flag"] == "-f"
-    assert params["max_overlap_diff_ec"]["defaults_by_build"] == {
-        "0.25.0-r726": 0.07 if ont else 0.04
-    }
+    assert params["max_overlap_diff_ec"]["default"] == (0.07 if ont else 0.04)
     if ont:
-        assert params["read_length_cutoff"]["defaults_by_build"] == {
-            "0.25.0-r726": 1000
-        }
+        assert params["read_length_cutoff"]["default"] == 1000
     fixed = request["method_decision"]["fixed_options"]
     assert fixed == {
         "--hg-size": "1g",
@@ -452,13 +447,13 @@ def test_initial_request_is_mode_specific_bounded_and_shows_fixed_options(method
     seed_card = next(c for c in guidance if "fast_mode" in c["parameters"])
     assert "minimizer_window" in seed_card["parameters"]
     assert "fewer seeds" in seed_card["guidance"]
-    assert "0.25.0-r726" in str(seed_card["caveats"])
+    assert "https://" not in str(guidance) and ".cpp" not in str(guidance)
+    assert json.dumps(request).count("0.25.0-r726") == 1
     assert all(set(c["parameters"]) <= params.keys() for c in guidance)
     assert any("score_cutoff" in c["parameters"] for c in guidance) == ont
     assert any("correction_rounds" in c["parameters"] for c in guidance) != ont
     assert not any("previous" in c["guidance"] for c in guidance)
-    # Includes per-build defaults or behavior for all 42 HiFi / 44 ONT fields.
-    assert len(json.dumps([params, guidance, fixed], separators=(",", ":"))) < 11_000
+    assert len(json.dumps([params, guidance, fixed], separators=(",", ":"))) < 7_500
 
 
 @pytest.mark.parametrize("phase", ["hic", "trio"])
@@ -493,16 +488,20 @@ def test_joint_inputs_expose_only_bound_parameter_groups(phase):
         "path_max_drop_ratio",
     } <= params.keys()
     assert ("unskew" in params) == (phase == "hic")
-    assert ("kpt_rate" in params) == (phase == "trio")
-    choices = parameter_schema(request)["properties"]["parameters"]["items"]["anyOf"]
+    assert "kpt_rate" not in params
+    assert {"dual_scaffold", "scaffold_gap"} <= params.keys()
+    schema = parameter_schema(request, args["catalog"])["properties"]
+    assert schema["recommended"] == schema["exploratory"]
+    choices = schema["exploratory"]["properties"]["parameters"]["items"]["anyOf"]
     fields = {
-        c["properties"]["name"]["enum"][0]: c["properties"]["value"] for c in choices
+        name: c["properties"]["value"]
+        for c in choices
+        for name in c["properties"]["name"]["enum"]
     }
     levels = [0, 1] if phase == "trio" else [0, 1, 2, 3]
     assert fields["purge_level"]["enum"] == levels
     if phase == "trio":
-        assert params["purge_level"]["defaults_by_build"]["0.25.0-r726"] == 0
-        assert "unconfirmed" in params["kpt_rate"]["notes"]
+        assert params["purge_level"]["default"] == 0
         assert (
             args["catalog"]
             .parameters["kpt_rate"]
@@ -513,8 +512,16 @@ def test_joint_inputs_expose_only_bound_parameter_groups(phase):
         with pytest.raises(ValueError, match="allowed_values for current inputs"):
             parse_parameter_submission(
                 {
-                    "parameters": [{"name": "purge_level", "value": 2}],
-                    "summary": "invalid for trio",
+                    "recommended": {
+                        "parameters": [],
+                        "summary": "ok",
+                        "missing_info": [],
+                    },
+                    "exploratory": {
+                        "parameters": [{"name": "purge_level", "value": 2}],
+                        "summary": "invalid for trio",
+                        "missing_info": [],
+                    },
                 },
                 request,
                 args["catalog"],
@@ -522,7 +529,7 @@ def test_joint_inputs_expose_only_bound_parameter_groups(phase):
         assert args["catalog"].parameters["purge_level"].allowed_values == [0, 1, 2, 3]
     assert ("hic_weight_rounds" in params) == (phase == "hic")
     assert ("trio_dual" in params) == (phase == "trio")
-    assert ("skip_triobin" in params) == (phase == "trio")
+    assert "skip_triobin" not in params
 
 
 def test_only_supplied_review_context_exposes_prior_configuration_and_metrics():
@@ -562,3 +569,40 @@ def test_only_supplied_review_context_exposes_prior_configuration_and_metrics():
     assert attempt["effective_parameters"] == {"purge_level": 1, "threads": 4}
     assert attempt["review"]["contig_count"] == 11
     assert "threads" not in request["adjustable_parameters"]
+
+
+def test_compact_facts_round_trip_and_keep_distinct_origins():
+    _, request = _initial_request()
+    assert request["facts"]["reads"]["origin"]["producer"] == "read_qc"
+    assert "origin" not in request["facts"]["reads"]["total_bases"]
+    assert "origin" not in request["facts"]["genome"]
+    assert AssemblyParameterRequestDTO.model_validate(request).facts == _facts()
+    legacy = {**request, "facts": _facts().model_dump(mode="json", exclude_none=True)}
+    legacy.pop("defaults_build")
+    assert AssemblyParameterRequestDTO.model_validate(legacy).facts == _facts()
+    legacy["facts"]["reads"]["origin"] = request["facts"]["reads"]["origin"]
+    with pytest.raises(ValueError, match="shared origin"):
+        AssemblyParameterRequestDTO.model_validate(legacy)
+    request["facts"]["asset_presence"]["origin"] = request["facts"]["reads"]["origin"]
+    with pytest.raises(ValueError, match="shared origin"):
+        AssemblyParameterRequestDTO.model_validate(request)
+
+
+@pytest.mark.parametrize("target", ["near_t2t", "strict_t2t"])
+def test_telomere_settings_available_for_terminal_assembly_goals(target):
+    args = dict(
+        method_id=HIFIASM_METHOD,
+        catalog=load_parameter_catalog(HIFIASM_METHOD),
+        facts=_facts(),
+        context=_context().model_copy(update={"target_level": target}),
+    )
+    request = build_parameter_request_dto(
+        **args,
+        task="recommend_initial",
+        basis_snapshot=build_parameter_basis_snapshot(**args),
+    )
+    params = request["adjustable_parameters"]
+    assert "telomere_motif" in params
+    assert params["telomere_penalty"]["default"] == 1
+    assert params["telomere_min_score"]["default"] == 500
+    assert params["telomere_drop"]["default"] == 2000

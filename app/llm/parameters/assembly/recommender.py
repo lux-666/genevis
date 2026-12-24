@@ -51,7 +51,7 @@ def recommend_assembly_parameters(
     catalog = catalog or load_method_parameter_catalog(request_dto["method_id"])
     result = StructuredRecommender(
         lambda payload: parse_parameter_submission(payload, request_dto, catalog),
-        schema=parameter_schema(request_dto),
+        schema=parameter_schema(request_dto, catalog),
         method="function_calling",
     ).invoke(invocation_messages, model_factory=build_chat_model)
     return AssemblyParameterDecision(
@@ -94,6 +94,8 @@ def restore_assembly_parameter_decision(
                 catalog or load_method_parameter_catalog(request_dto["method_id"]),
             )
         else:
+            if request_dto.get("proposal_mode") == "pqf_v5_1":
+                raise ValueError("PQF V5.1 requires a dual-track function call")
             # Legacy prompt JSON allowed empty mappings and optional summaries.
             parsed = normalize_parameter_recommendation(payload, dict(request_dto))
     return AssemblyParameterDecision(

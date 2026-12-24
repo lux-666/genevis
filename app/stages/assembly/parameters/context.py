@@ -6,6 +6,8 @@ from typing import Literal, cast
 
 from pydantic import TypeAdapter
 
+from app.domains.assembly.constants import HIFIASM_METHOD
+from app.domains.assembly.inputs import AssemblySampleEvidence
 from app.domains.assembly.material_query import (
     prior_material_output,
     resolved_material_context,
@@ -49,12 +51,28 @@ def build_assembly_recommendation_context(
     )
     target_level = _require_target_level(assembly_out.get("target_level"))
 
+    # Invalid legacy bindings still go through the executor's blocked_param path.
+    threads = assembly_out.get("threads")
+    material = resolved_material_context(assembly_out)
+    phased = selection.primary_method == HIFIASM_METHOD and material.phasing_mode in {
+        "hic",
+        "trio",
+    }
     return AssemblyRecommendationContext(
         stage="assembly",
         assembly_route=assembly_route,
         read_type=selection.read_type,
         target_level=target_level,
-        material_inputs=resolved_material_context(assembly_out),
+        threads=threads if threads is not None and threads > 0 else None,
+        memory_gb=assembly_out.get("memory_gb"),
+        output_mode="phased_haplotypes" if phased else "collapsed_primary",
+        output_goal=assembly_out.get("output_goal"),
+        sample_evidence=AssemblySampleEvidence.model_validate(
+            assembly_out["sample_evidence"]
+        )
+        if assembly_out.get("sample_evidence")
+        else None,
+        material_inputs=material,
         long_read_profiles=_bound_long_read_profiles(state, assembly_out, selection),
         retry=retry_context,
     )
@@ -108,6 +126,12 @@ def _bound_long_read_profiles(
                     "unverified_sample_merge",
                 }
             ]
+            if "intervals" in profile:
+                profile["intervals"] = {
+                    name: interval
+                    for name, interval in profile["intervals"].items()
+                    if not (interval["lower"] == interval["upper"] == profile.get(name))
+                }
             bound[role] = profile
     return bound or None
 

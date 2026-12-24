@@ -57,3 +57,10 @@ def test_hifiasm_notes_follow_explicit_source_mode(software, mode, flags, ont):
         # Both modes document --low-het. Only ONT gives input-length guidance.
         assert "unconfirmed" in settings["--low-het"]["notes"]
         assert ("ONT" in (settings["--rl-cut"]["notes"] or "")) == ont
+
+
+def test_numeric_suffixes_only_apply_to_numeric_options(software):
+    method = SourceMethod(tool="hifiasm", settings=("-h1 R1.fq -h2 R2.fq -l0 -t32",))
+    assert set(explain_settings(method, software)["settings"]) == {"-l", "-t"}
+    help_only = SourceMethod(tool="hifiasm", settings=("-h",))
+    assert set(explain_settings(help_only, software)["settings"]) == {"-h"}

@@ -1,4 +1,4 @@
-"""Material and lexical retrieval with source diversity, not method filtering."""
+"""Shared retrieval with separate method-choice and parameter evidence views."""
 
 from __future__ import annotations
 
@@ -62,6 +62,85 @@ def _measurement_groups(
     return groups
 
 
+def _case_observations(case: dict[str, Any]) -> list[dict[str, Any]]:
+    comparisons = case["match"]["comparisons"]
+    # Each scalar appears once. Comparisons carry the case value plus the
+    # state fallback, while unpaired observations retain their source scope.
+    compared = {
+        (
+            c["name"],
+            c["unit"],
+            c["platform"],
+            c.get("case_state", c["state"]),
+            c["case_value"],
+        )
+        for c in comparisons
+    }
+    return [
+        {
+            key: o[key]
+            for key in (
+                "name",
+                "value",
+                "unit",
+                "platform",
+                "state",
+                "origin",
+                "object_id",
+            )
+            if o.get(key) is not None
+        }
+        for o in case["observations"]
+        if (o["name"], o["unit"], o["platform"], o["state"], o["value"]) not in compared
+    ]
+
+
+def _case_match(case: dict[str, Any]) -> dict[str, Any]:
+    """The current values are already in facts, and differences in comparisons."""
+    match = case["match"]
+    return {
+        "comparisons": [
+            {
+                k: c[k]
+                for k in (
+                    "name",
+                    "case_value",
+                    "unit",
+                    "platform",
+                    "state",
+                    "case_state",
+                    "state_weight",
+                    "similarity",
+                )
+                if c.get(k) is not None
+            }
+            for c in match["comparisons"]
+        ],
+        "platform_differences": list(match["platform_differences"]),
+    }
+
+
+def _case_limitations(case: dict[str, Any]) -> list[str]:
+    """Keep scientific qualifications for method choice, excluding audit logs."""
+    content = case["content"]
+    limitations = list(content.get("normalization_notes", {}).values())
+    for gap in content.get("gaps", []):
+        kind = gap.get("kind")
+        if kind in {"conflict", "ambiguous_link", "missing_link"} and gap.get("issue"):
+            limitations.append(gap["issue"])
+        elif kind in {
+            "scope_limit",
+            "missing_source",
+            "missing_fact",
+        }:
+            limitations.append(
+                "Extraction has explicit scope limits; unreported facts remain unknown."
+            )
+    if reason := case["match"].get("transfer_limit"):
+        limitations.append(reason)
+    return list(dict.fromkeys(limitations))
+
+
 def project_method_choice_case(case: dict[str, Any]) -> dict[str, Any]:
     """Project an audit case for method choice; never forward its content blob."""
     content = case["content"]
@@ -75,39 +154,9 @@ def project_method_choice_case(case: dict[str, Any]) -> dict[str, Any]:
         traits.append(content["sample_context"])
     reported = content.get("reported_measurements", [])
     observations = _measurement_groups(reported, sample_names)
-    # Source groups can be unnormalizable. Index observations separately retain
-    # their units/platform/state; the case contract does not guarantee a bijection.
-    observations.extend(
-        {
-            key: deepcopy(o[key])
-            for key in (
-                "name",
-                "value",
-                "unit",
-                "object_id",
-                "platform",
-                "state",
-                "origin",
-                "basis",
-            )
-            if key in o
-        }
-        for o in case["observations"]
-    )
+    # Method choice also needs unnormalized groups (e.g. combined coverage).
+    observations.extend(_case_observations(case))
     roles = case["route_roles"]
-    limitations = [
-        case["evidence_scope"],
-        *content.get("normalization_notes", {}).values(),
-        *(
-            "Extraction has explicit scope limits; unreported facts remain unknown."
-            if g.get("kind") == "scope_limit"
-            else g["issue"]
-            for g in content.get("gaps", [])
-            if g.get("issue")
-        ),
-        *content.get("notes", []),
-        *content.get("source_limits", []),
-    ]
     return {
         "case_id": case["case_id"],
         "method": {
@@ -131,17 +180,8 @@ def project_method_choice_case(case: dict[str, Any]) -> dict[str, Any]:
             [{"attribution": "unknown", **m} for m in content.get("outcomes", [])],
             sample_names,
         ),
-        "match": {
-            key: deepcopy(case["match"].get(key, []))
-            for key in (
-                "matched_features",
-                "differing_features",
-                "comparisons",
-                "missing",
-                "platform_differences",
-            )
-        },
-        "limitations": list(dict.fromkeys(v for v in limitations if v)),
+        "match": {**_case_match(case), "missing": list(case["match"]["missing"])},
+        "limitations": _case_limitations(case),
     }
 
 
@@ -151,29 +191,54 @@ def project_parameter_case(
     """Keep source-native settings as context, never translate them to L2 keys."""
     if not target_method:
         raise ValueError("parameter projection requires a target tool")
-    view = project_method_choice_case(case)
-    view["source_method"] = {
-        **view.pop("method"),
-        "settings": list(case["method"]["settings"]),
-        "setting_explanations": {
+    content = case["content"]
+    method = case["method"]
+    same_tool = canonical_tool(method["tool"]) == canonical_tool(target_method)
+    source = {k: method[k] for k in ("tool", "version", "mode") if method.get(k)}
+    source["settings"] = list(method["settings"])
+    if not same_tool and case["setting_explanations"]["settings"]:
+        source["setting_explanations"] = {
             "settings": {
                 native: {
-                    key: deepcopy(spec[key])
+                    key: spec[key]
                     for key in ("meaning", "notes", "value_type")
-                    if key in spec and spec[key] is not None
+                    if spec.get(key)
                 }
                 for native, spec in case["setting_explanations"]["settings"].items()
             },
             "scope": case["setting_explanations"]["scope"],
-        },
-    }
-    view["target_method"] = target_method
-    view["relation"] = (
-        "same_tool"
-        if canonical_tool(case["method"]["tool"]) == canonical_tool(target_method)
-        else "cross_method"
+        }
+
+    samples = list(dict.fromkeys(s["name"] for s in content.get("samples", [])))
+    # Preserve evaluated objects and attribution. Downstream polishing or
+    # scaffolding metrics cannot be attributed to the assembler settings.
+    outcomes = _measurement_groups(
+        [
+            {
+                key: m[key]
+                for key in ("metric", "value", "objects", "basis", "attribution")
+                if key in m
+            }
+            for m in content.get("outcomes", [])
+            if m.get("attribution") == "direct_output"
+        ],
+        set(samples),
     )
-    return view
+    return {
+        "case_id": case["case_id"],
+        "source_method": source,
+        "target_method": target_method,
+        "relation": "same_tool" if same_tool else "cross_method",
+        "execution_status": case["execution_status"],
+        "route_roles": list(case["route_roles"]),
+        "material": {
+            "samples": samples,
+            "platforms": list(case["input_platforms"]),
+            "observations": _case_observations(case),
+        },
+        "outcomes": outcomes,
+        "match": _case_match(case),
+    }
 
 
 def project_assembly_evidence(evidence: dict[str, Any]) -> dict[str, Any]:
@@ -184,15 +249,20 @@ def project_assembly_evidence(evidence: dict[str, Any]) -> dict[str, Any]:
             project_parameter_case(case, target_method=evidence["target_method"])
             for case in evidence["cases"]
         ]
-    elif purpose == "method_choice":
-        cases = [project_method_choice_case(case) for case in evidence["cases"]]
-    else:
+        view: dict[str, Any] = {"cases": cases}
+        if any(case["relation"] == "cross_method" for case in cases):
+            view["limitations"] = [
+                "Cross-method settings are references only. Please do not directly map "
+                "source names or values to the target tool."
+            ]
+        return view
+    if purpose != "method_choice":
         raise ValueError("unknown evidence purpose")
     return {
         "purpose": purpose,
         "stage": evidence["stage"],
         "task": evidence["task"],
-        "cases": cases,
+        "cases": [project_method_choice_case(case) for case in evidence["cases"]],
         "limitations": list(evidence["limitations"]),
     }
 
@@ -270,6 +340,33 @@ def _matches(
     return result
 
 
+def _parameter_transfer_limit(
+    matches: list[dict[str, Any]],
+    *,
+    direct: bool,
+    species_match: bool,
+    same_inputs: bool,
+) -> str | None:
+    """Qualify imperfect analogies without setting a quota for them."""
+    for match in matches:
+        if (
+            match["name"] in {"ploidy", "coverage", "heterozygosity", "genome_size"}
+            and match["similarity"] < 0.25
+        ):
+            return f"Large {match['name']} mismatch. Do not transfer settings directly."
+    if not same_inputs:
+        return "Input combination differs. Treat settings as context only."
+    if species_match:
+        return None
+    if not matches:
+        return "Text match only. No comparable measurements."
+    if all(m["name"] == "total_bases" for m in matches):
+        return "Only total bases comparable. Depth and genome similarity unknown."
+    if not direct and all("case_state" in m for m in matches):
+        return "Cross-method read statistics with unknown preprocessing."
+    return None
+
+
 def retrieve_assembly_cases(
     knowledge: AssemblyKnowledge,
     query: dict[str, Any],
@@ -277,6 +374,7 @@ def retrieve_assembly_cases(
     purpose: Literal["method_choice", "parameters"],
     selected_method: str | None = None,
     selected_platforms: set[str] | None = None,
+    adjustable_names: set[str] | None = None,
     limit: int = 5,
     max_chars: int = 32000,
 ) -> dict[str, Any]:
@@ -301,6 +399,17 @@ def retrieve_assembly_cases(
     target = knowledge.software.get(selected_method or "", {}).get("tool", "")
     if purpose == "parameters" and not target:
         raise ValueError("parameter retrieval requires a known target method")
+    target_specs = (
+        knowledge.software.get(selected_method or "", {}).get("parameters", {})
+        if purpose == "parameters"
+        else {}
+    )
+    tunable = {
+        key
+        for key, spec in target_specs.items()
+        if spec["adjustable_here"]
+        and (adjustable_names is None or spec["name"] in adjustable_names)
+    }
     rows: list[dict[str, Any]] = []
     for paper in knowledge.papers:
         for case in paper.cases:
@@ -316,7 +425,18 @@ def retrieve_assembly_cases(
                 if observations
                 else 0.0
             )
-            tokens = _tokens(str(case.content) + " " + str(case.method))
+            # Access logs, source citations and downstream annotations are
+            # irrelevant to the sample identity of a parameter precedent.
+            text = (
+                case.content
+                if purpose == "method_choice"
+                else {
+                    k: case.content[k]
+                    for k in ("action", "samples", "sample_context", "method_label")
+                    if k in case.content
+                }
+            )
+            tokens = _tokens(str(text) + " " + str(case.method))
             lexical = len(words & tokens) / math.sqrt(max(1, len(words) * len(tokens)))
             direct = bool(
                 target and canonical_tool(case.method.tool) == canonical_tool(target)
@@ -336,6 +456,22 @@ def retrieve_assembly_cases(
             platform_overlap = len(platforms & case_platforms) / max(
                 1, len(platforms | case_platforms)
             )
+            exclusion = None
+            explanations = None
+            transfer_limit = None
+            if purpose == "parameters":
+                if direct and target_specs:
+                    # Ignore known fixed-only commands, but retain prose-only settings.
+                    explanations = explain_settings(case.method, knowledge.software)
+                    flags = explanations["settings"]
+                    if flags and tunable.isdisjoint(flags):
+                        exclusion = "no_applicable_setting"
+                transfer_limit = _parameter_transfer_limit(
+                    list(matches.values()),
+                    direct=direct,
+                    species_match=species_match,
+                    same_inputs=not platforms or case_platforms == platforms,
+                )
             rows.append(
                 {
                     "paper": paper,
@@ -344,6 +480,9 @@ def retrieve_assembly_cases(
                     "material": material,
                     "lexical": lexical,
                     "direct": direct,
+                    "transfer_limit": transfer_limit,
+                    "explanations": explanations,
+                    "exclusion": exclusion,
                     "species_match": species_match,
                     "platform_overlap": platform_overlap,
                     "weak_size_only": weak_size_only,
@@ -353,7 +492,7 @@ def retrieve_assembly_cases(
         row["score"] = 0.0
     for metric in ("material", "lexical"):
         ranked = sorted(
-            (r for r in rows if r[metric] > 0),
+            (r for r in rows if not r["exclusion"] and r[metric] > 0),
             key=lambda r: (-r[metric], r["case"].case_id),
         )
         # Equal component scores receive equal reciprocal ranks.
@@ -369,6 +508,8 @@ def retrieve_assembly_cases(
         if row["species_match"]:
             row["score"] += 1 / 11  # one first-place lexical match
         row["score"] *= 1 + 0.25 * row["platform_overlap"]
+        if purpose == "parameters" and row["direct"]:
+            row["score"] *= 1 + row["platform_overlap"]
     result: dict[str, Any] = {
         "purpose": purpose,
         "stage": "assembly",
@@ -381,11 +522,6 @@ def retrieve_assembly_cases(
     }
     if purpose == "parameters":
         result["target_method"] = target
-        result["limitations"].append(
-            "Cross-method settings are references only: do not directly map source "
-            "parameter names or values to target parameters. Emit only the target "
-            "adjustable_parameters keys; missing settings do not imply defaults."
-        )
     trace: list[dict[str, Any]] = []
     groups: set[tuple[str, str]] = set()
     counts: Counter[str] = Counter()
@@ -397,14 +533,19 @@ def retrieve_assembly_cases(
         row = max(
             remaining,
             key=lambda r: (
+                not r["exclusion"],
                 not r["weak_size_only"],
                 r["weak_size_only"] and r["platform_overlap"] > 0,
+                not r["transfer_limit"],
+                r["transfer_limit"] is not None
+                and r["direct"]
+                and r["platform_overlap"] == 1,
+                purpose == "parameters" and r["direct"] and r["platform_overlap"] > 0,
                 r["score"]
-                / (1 + 0.15 * tool_counts[canonical_tool(r["case"].method.tool)])
-                + (
-                    0.002 * r["platform_overlap"]
-                    if r["direct"] and purpose == "parameters"
-                    else 0
+                / (
+                    1
+                    if purpose == "parameters" and r["direct"]
+                    else 1 + 0.15 * tool_counts[canonical_tool(r["case"].method.tool)]
                 ),
                 r["material"],
                 r["case"].case_id,
@@ -415,9 +556,13 @@ def retrieve_assembly_cases(
         group = (paper.paper_id, case.configuration_id)
         source = paper.independence_group or paper.paper_id
         decision = "selected"
-        if len(result["cases"]) >= limit:
+        if row["exclusion"]:
+            decision = row["exclusion"]
+        elif len(result["cases"]) >= limit:
             decision = "limit"
-        elif row["weak_size_only"] and weak_size_selected:
+        elif (
+            purpose == "method_choice" and row["weak_size_only"] and weak_size_selected
+        ):
             decision = "weak_size_only_limit"
         elif group in groups or counts[source] >= 2:
             decision = "shared_configuration_or_source_limit"
@@ -428,9 +573,8 @@ def retrieve_assembly_cases(
                 "paper": dict(paper.paper),
                 "evidence_scope": paper.evidence_scope,
                 "independence_group": paper.independence_group,
-                "setting_explanations": explain_settings(
-                    case.method, knowledge.software
-                ),
+                "setting_explanations": row["explanations"]
+                or explain_settings(case.method, knowledge.software),
                 "match": {
                     "matched_features": [
                         m["name"]
@@ -453,6 +597,8 @@ def retrieve_assembly_cases(
                     ),
                 },
             }
+            if row["transfer_limit"]:
+                card["match"]["transfer_limit"] = row["transfer_limit"]
             tentative = {
                 **result,
                 "cases": [*result["cases"], card],
@@ -476,6 +622,11 @@ def retrieve_assembly_cases(
                 "weak_size_only": row["weak_size_only"],
                 "score": row["score"],
                 "decision": decision,
+                **(
+                    {"transfer_limit": row["transfer_limit"]}
+                    if row["transfer_limit"]
+                    else {}
+                ),
             }
         )
     return {"evidence": result, "trace": trace, "query": query}

@@ -16,15 +16,18 @@ from app.schemas.shared_parameters import SharedParameters
 from app.schemas.state import StateUpdate, TopLevelState, validate_stage_outputs
 from app.schemas.survey import (
     BoundLongReadProfile,
+    KmerSpectrum,
     LongReadProfile,
     SurveyAssessment,
     SurveyPlatform,
 )
 from app.stages.base import absolute_data_dir
+from app.stages.genome_survey import diagnostics
 from app.stages.genome_survey.diagnostics import (
     count_audit,
     fitted_coverage,
     model_parameters,
+    summarize_spectrum,
 )
 from app.stages.genome_survey.inputs import survey_members, survey_role
 from app.stages.genome_survey.state import (
@@ -50,6 +53,7 @@ class SurveyFit:
     assessment: SurveyAssessment
     selected: int | None
     peaks: list[dict[str, int]]
+    spectrum: KmerSpectrum | None
 
 
 def read_fit(
@@ -71,9 +75,13 @@ def read_fit(
     peaks: list[dict[str, int]] = []
     totals = survey_out.get("survey_read_counts")
     hist_ref = survey_out.get("kmer_hist_artifact_ref")
+    spectrum = None
     if hist_ref:
+        bins = diagnostics.histogram_bins(
+            resolve_artifact_ref(data_dir, session, dict(hist_ref))
+        )
         audit, warnings, peaks = count_audit(
-            resolve_artifact_ref(data_dir, session, dict(hist_ref)),
+            bins,
             resolve_artifact_ref(data_dir, session, dict(stats_ref))
             if stats_ref
             else None,
@@ -83,6 +91,7 @@ def read_fit(
             k=parameters["kmer_size"],
             error_rate=parsed.estimates.get("read_error_rate"),
         )
+        spectrum = summarize_spectrum(bins, peaks, parameters["kmer_size"])
         parsed.notes.extend(warnings)
     assessment, selected = assess_summary(
         parsed,
@@ -104,9 +113,19 @@ def read_fit(
     assessment["intervals"] = intervals
     if kcov is not None:
         assessment["model_kcov"] = kcov
+    if peaks:
+        # Retain the observed modes even when no diploid pair is supported.
+        assessment["observed_peaks"] = [
+            {"multiplicity": p["multiplicity"], "distinct_kmers": p["distinct_kmers"]}
+            for p in peaks
+        ]
     if audit and "lower_peak" in audit:
         assessment["lower_peak"] = int(audit["lower_peak"])
         assessment["dominant_peak"] = int(audit["dominant_peak"])
+        heights = {p["multiplicity"]: p["distinct_kmers"] for p in peaks}
+        assessment["lower_to_dominant_height_ratio"] = (
+            heights[assessment["lower_peak"]] / heights[assessment["dominant_peak"]]
+        )
     input_family = survey_out.get("survey_input_family")
     if input_family:
         assessment["input_family"] = input_family
@@ -117,7 +136,9 @@ def read_fit(
         assessment["kmer_size"] = parameters["kmer_size"]
     if "ploidy" in parameters:
         assessment["model_ploidy"] = parameters["ploidy"]
-    return SurveyFit(parsed, fit_parameters, audit, assessment, selected, peaks)
+    return SurveyFit(
+        parsed, fit_parameters, audit, assessment, selected, peaks, spectrum
+    )
 
 
 def _profile(
@@ -140,6 +161,8 @@ def _profile(
         # Advisory ranges stay scoped to this read set, never an execution prior.
         if profile["validation"] != "unavailable":
             profile["intervals"] = fit.assessment["intervals"]
+            if "observed_peaks" in fit.assessment:
+                profile["observed_peaks"] = fit.assessment["observed_peaks"]
         if profile["validation"] == "usable":
             for name in ("heterozygosity", "repeat_fraction", "read_error_rate"):
                 if (value := fit.summary.estimates.get(name)) is not None:
@@ -149,7 +172,17 @@ def _profile(
             if "lower_peak" in fit.assessment:
                 profile["lower_peak"] = fit.assessment["lower_peak"]
                 profile["dominant_peak"] = fit.assessment["dominant_peak"]
-    return {"member_ids": [m["member_id"] for m in members], "profile": profile}
+                if "lower_to_dominant_height_ratio" in fit.assessment:
+                    profile["lower_to_dominant_height_ratio"] = fit.assessment[
+                        "lower_to_dominant_height_ratio"
+                    ]
+    record: BoundLongReadProfile = {
+        "member_ids": [m["member_id"] for m in members],
+        "profile": profile,
+    }
+    if fit and fit.spectrum and profile["validation"] != "unavailable":
+        record["spectrum"] = fit.spectrum
+    return record
 
 
 def primary_profiles(

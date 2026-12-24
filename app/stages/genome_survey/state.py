@@ -13,6 +13,7 @@ from app.schemas.manifest import Compression
 from app.schemas.state import StateUpdate, TopLevelState
 from app.schemas.survey import (
     BoundLongReadProfile,
+    KmerSpectrum,
     SurveyAssessment,
     SurveyPlatform,
 )
@@ -115,6 +116,7 @@ class SurveyRunCursor(TypedDict, total=False):
     input_members: list[dict[str, str | int | None]]
     input_warnings: list[str]
     survey_assessment: SurveyAssessment
+    short_read_spectrum: KmerSpectrum | None
     expert_review: bool
     size_evidence: list[dict[str, str | int]]
     expert_review_ref: ArtifactRefJson

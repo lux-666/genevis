@@ -748,6 +748,8 @@ def render_decision_brief(brief: dict[str, Any]) -> None:
         print(f"  attempt:  {proposal.get('attempt_id')} ({proposal.get('task')})")
         print(f"  previous: {proposal.get('previous_attempt_id')}")
         print(f"  hash:     {proposal.get('recommendation_hash')}")
+        if proposal.get("selected_track") == "exploratory":
+            print("  本次审批和执行使用 exploratory，recommended 仅供对照。")
         if proposal.get("parameter_decision"):
             print(f"  decision: {proposal['parameter_decision']}")
         if proposal.get("recommended_params"):
@@ -852,6 +854,7 @@ def _brief_parameter_approval(
         "recommendation_ref",
         "parameter_diff",
         "parameter_decision",
+        "selected_track",
         "rationale",
         "missing_info",
         "failure_facts",

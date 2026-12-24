@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import math
 import shlex
+import sys
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
@@ -12,6 +13,7 @@ from app.schemas.artifacts import READ_QC_LONG_READ_STATS, ArtifactMeta
 from app.schemas.execution import ArtifactInputDependency, InputDependency
 from app.schemas.manifest import _detect_format
 from app.schemas.state import StateUpdate, TopLevelState
+from app.stages.read_qc import distribution
 from app.stages.read_qc.constants import METHOD_NAME
 from app.stages.read_qc.state import (
     ReadQCStageCursor,
@@ -145,7 +147,13 @@ def seqkit_aggregate_length_commands(
     """
 
     quoted_aggregate = shlex.quote(str(aggregate_stats_path))
-    return f"seqkit seq {input_args} | seqkit stats -a -T - > {quoted_aggregate}\n"
+    # Freeze the worker alongside the command so recovery uses the original
+    # implementation. The stream is consumed once, without a second FASTQ scan.
+    worker = Path(distribution.__file__).read_text(encoding="utf-8")
+    return (
+        f"seqkit seq {input_args} | {shlex.quote(sys.executable)} -I -c "
+        f"{shlex.quote(worker)} seqkit stats -a -T - > {quoted_aggregate}\n"
+    )
 
 
 def collect_legacy_seqkit_stats(
@@ -221,6 +229,19 @@ def parse_seqkit_summary(
         "avg_len": avg_len,
         "max_len": parse_int(aggregate_row.get("max_len")),
         "n50": parse_int(row_value(aggregate_row, "N50", "n50")),
+        "length_p25": parse_float(aggregate_row.get("Q1")),
+        "length_p50": parse_float(aggregate_row.get("Q2")),
+        "length_p75": parse_float(aggregate_row.get("Q3")),
+        "reads_lt_1000_fraction": parse_float(
+            aggregate_row.get("reads_lt_1000_fraction")
+        ),
+        "reads_lt_5000_fraction": parse_float(
+            aggregate_row.get("reads_lt_5000_fraction")
+        ),
+        "read_mean_phred_p25": parse_float(aggregate_row.get("read_mean_phred_p25")),
+        "read_mean_phred_p50": parse_float(aggregate_row.get("read_mean_phred_p50")),
+        "read_mean_phred_p75": parse_float(aggregate_row.get("read_mean_phred_p75")),
+        "q40_percent": parse_float(aggregate_row.get("q40_percent")),
         "q20_percent": quality_value(
             aggregate_row,
             "Q20(%)",

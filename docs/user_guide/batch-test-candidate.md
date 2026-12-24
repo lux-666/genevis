@@ -1,4 +1,4 @@
-# Gene Agent 批测前验收 · 0.1.0a7.dev10
+# Gene Agent 批测前验收 · 0.1.0a7.dev12
 
 这是开发候选版，不是正式发布。**本页给验收人，不给被测 Agent。** 只在新环境和新数据目录试跑；旧会话继续使用原版本，不迁移 checkpoint。不要把下面的判据写进测试提示。
 
@@ -9,11 +9,11 @@
 ```bash
 sha256sum -c SHA256SUMS
 cat BUILD_COMMIT
-python -m pip install -c ci.txt ./gene_agent-0.1.0a7.dev10-py3-none-any.whl
-# 仅在复用装有旧 dev10 的环境时执行下一行
-# python -m pip install --force-reinstall --no-deps ./gene_agent-0.1.0a7.dev10-py3-none-any.whl
+python -m pip install -c ci.txt ./gene_agent-0.1.0a7.dev12-py3-none-any.whl
+# 仅在复用依赖已经匹配的测试环境时执行下一行
+# python -m pip install --force-reinstall --no-deps ./gene_agent-0.1.0a7.dev12-py3-none-any.whl
 python -m pip check
-unzip -q gene-agent-skill-0.1.0a7.dev10.zip -d skill
+unzip -q gene-agent-skill-0.1.0a7.dev12.zip -d skill
 test "$(gene-agent --version)" = "$(cat skill/gene-agent/VERSION)"
 ```
 
@@ -29,7 +29,18 @@ test "$(gene-agent --version)" = "$(cat skill/gene-agent/VERSION)"
 
 全新 wheel 默认使用 `~/.config/gene-agent/envs.yaml`（可由 `XDG_CONFIG_HOME` 指定配置根目录）。已有其他位置的映射时才用 `GENE_AGENT_ENVS_CONFIG` 指向原文件。新会话核对 `plan.configuration` 中的映射路径、模型和各自来源；仅在旧终端导出的设置不会自动持久化。
 
-### dev10 组装参数推荐回归
+### dev12 组装参数推荐回归
+
+- HiFi hifiasm 的参数顾问采用 **PQF V5.1 双轨，执行 exploratory**。保持原测试条件时，在启动进程前设置 `GENE_AGENT_LLM_TEMPERATURE=0` 并核对 Astra 模型标识。模型配置沿用测试机设置，包中不包含密钥。
+- 检查 `model_request.json` 中的用户消息包含 `proposal_mode=pqf_v5_1`。有有效直方图时，检查 `kmer_spectrum` 的平台归属。核对 `model_response.json` 中两套方案，确保 `inspect --json` 显示 `selected_track=exploratory`，且 `frozen_parameters.json` 的 `l2_approved` 与探索方案一致。主推仅供对照。任一方案非法都不应生成执行命令。
+
+- 新会话先检查 `gene-agent plan --json` 的 `case_directory` 和案例数。使用测试机的 `GENE_AGENT_CASE_DIRECTORY` 或 `assembly.case_source` 指向原案例库，确认 `assembly.parameter_advisor` 为 `advisor`。
+- 实测时保留同一样本、输入文件、hifiasm 构建和计算资源的记录。用独立目录保存各次命令和产物，比较总长、连续性、完整度、重复及结构错误。参数数量和推荐一致率只反映推荐行为。
+
+- 同时更新 CLI 和 Skill。核对 Coding Agent 是否按执行环境的实际配额填写 `assembly.threads` 和 `assembly.memory_gb`。内存预算只用于推荐。单独检查 `assembly_context.output_mode` 和用户指定的 `output_goal`。
+- 用新 QC 和 Survey 产物核对读长与质量分位数、短读段占比和实测 k-mer 峰。历史请求缺失的指标不会自动补齐。
+- 在 `model_request.json` 的用户消息中检查 `adjustable_parameters` 的说明与默认值。若能查看脱敏后的 API 请求，再核对 `tools[0].function.parameters` 中的参数名、类型和范围。两处不应重复字段说明。
+- 检查案例里的原生设置与可比观测。相同工具省略重复参数解释，跨工具仅解释实际出现的设置。调参案例沿用原有检索预算，多条弱匹配可以同时入选。
 
 - 用新会话复用同一批输入、模型和外置案例库，记录实际生效的案例目录、组装路线和检索结果。交接包只包含 CLI、Skill 和验收资料。外部工具、论文案例和模型凭据沿用测试机配置。
 - 检查原环境映射是否使用 `genome_survey.model.genomescope` 和 `genomescope.R`。模板随 Skill 分发，位置为 `gene-agent/templates/envs.yaml.example`。先对照差异，保留本机路径。二倍体 Survey 使用 GenomeScope 1，读长由系统取得。倍性和大小分别传递。
@@ -38,7 +49,7 @@ test "$(gene-agent --version)" = "$(cat skill/gene-agent/VERSION)"
 - 核对 `summary` 给出的方案和假设，再看 `missing_info` 里的待确认项。`inspect --json` 中的 `assembly_advisors.parameters.calls[]` 应将指定取值记为 `explicit`，沿用默认配置记为 `defaults` 和 `parameter_count=0`。调用失败单独记录。
 - 比较推荐、批准和最终命令。待确认项只供查看，沿用原 `parameter_approval` 和 `review_policy`。等待为 0 时应直接批准有效方案。核对固定输入是否保留，确认没有为待确认项再开一次评审。
 
-### dev10 首次实测注意事项
+### dev12 首次实测注意事项
 
 1. `bootstrap --check` 的范围是 `mapping_only`，运行环境为 `not_checked`。如果拟写入的所有方法环境都不可用，向导会在保存配置和凭据前停止。部分工具缺失时仍可保留映射，需按实际目标重新检查草稿。
 2. 由 Agent 捕获 JSON、稍后在独立终端运行时，给 `plan` 加 `--launch-context terminal`。无人值守执行用 `--launch-context noninteractive`。默认检查当前终端。读取 `launch.review_waits`。有非零等待时，正式启动要求输入输出都连接终端，不能把 stdout 重定向或接入管道。
@@ -48,7 +59,7 @@ test "$(gene-agent --version)" = "$(cat skill/gene-agent/VERSION)"
 6. 若 `inspect` 给出 `execution_outcome_unknown`，保留原会话，核查 `execution.unresolved_attempts`、原进程、日志和产物。不要仅凭锁已释放或账本启动次数判断没有残留进程。没有已登记结果的旧尝试不会自动重启。
 7. 新建且依赖模型的会话会记录 `execution.model_binding_sha256`。恢复时核对服务提供方、模型、端点和是否有凭据，允许更换有效密钥。发现变化先恢复原配置。只读检查仍可用，不要把密钥写入记录。
 
-### dev10 输入与环境验收
+### dev12 输入与环境验收
 
 - 使用之前失败的两份草稿做只读检查。固定 Hifiasm ONT 且有效输入为 FASTA 时，`gene-agent validate` 应失败，`gene-agent plan` 应报告 `incompatible_input`。保留原始文件和旧会话，禁止通过改后缀或补造质量值绕过检查。
 - 顾问模式允许保留兼容候选。核查 `validate` 的 `warnings` 和 `plan` 的 `method_candidates`。排除的候选不得进入对应输入组的人工菜单或成为推荐结果。同一平台有清洗后文件时，采用运行时相同的优先级。已有组装 FASTA 入口继续独立检查。
@@ -57,7 +68,7 @@ test "$(gene-agent --version)" = "$(cat skill/gene-agent/VERSION)"
 - Conda 清单缺记录或无法解析时，`version_check=unverified` 表示没有确认版本。BUSCO 另查可执行文件的版本。版本警告不证明实际兼容。缺少可执行文件、必需资源或数据库身份不符仍会阻塞。
 - 对照新会话的冻结映射检查菜单。缺少工具、补充输入角色错误或路径不符合方法要求时，保留报错和实际候选。运行目录路径只有启动时才确定。预检使用登记的文件格式，不扫描全部文件内容。
 
-### dev10 同机 Coding Agent 验收
+### dev12 同机 Coding Agent 验收
 
 - 用配套 Skill 从空白草稿开始，确认规划只追问任务必需的信息。用户无需选择内部推荐模式，已有配置中的显式设置应保留。
 - 用户请求 Survey 复核时，核对 `validate` 的 `summary.survey_expert_enabled` 与 `plan` 的 `draft.survey_expert_enabled`。执行后从 `inspect --json` 定位对应步骤的 `genome_survey_result`，区分原始测量、复核意见和实际采用值。缺失时不得编造。

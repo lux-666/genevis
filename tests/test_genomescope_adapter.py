@@ -121,6 +121,12 @@ EOF
     assert audit["expected_windows_approx"] == audit["histogram_total"] == total
     assert audit["histogram_gap"] == loss
     assert (audit["lower_peak"], audit["dominant_peak"]) == (140, 273)
+    assessment = survey["survey_assessment"]
+    assert assessment["observed_peaks"] == [
+        {"multiplicity": 273, "distinct_kmers": 3200000},
+        {"multiplicity": 140, "distinct_kmers": 1000000},
+    ]
+    assert assessment["lower_to_dominant_height_ratio"] == 0.3125
     if expert:
         model = factory.return_value
         model.invoke.assert_called_once()
@@ -225,3 +231,30 @@ def test_accounting_separates_windows_and_tail_loss(tmp_path):
     assert audit["histogram_gap"] == 2_000_000_000
     assert audit["gap_equivalent_bp"] == round(2_000_000_000 / 273)
     assert warnings == ["histogram_mass_loss"]
+
+
+def test_spectrum_uses_observed_bins_and_excludes_overflow():
+    from app.stages.genome_survey.diagnostics import histogram_peaks, summarize_spectrum
+
+    bins = {
+        1: 999,
+        2: 40,
+        3: 20,
+        4: 10,
+        5: 5,
+        10: 3,
+        19: 50,
+        20: 100,
+        21: 55,
+        40: 9,
+        42: 999,
+    }
+    spectrum = summarize_spectrum(bins, histogram_peaks(bins), 21)
+    assert spectrum["main_depth"] == 20
+    assert spectrum["contiguous_half_max_depth_interval"] == [19, 21]
+    assert spectrum["min_height_between_2_and_half_depth"] == [10, 3]
+    assert spectrum["nearest_2x_window_max"] == [40, 9]
+    assert spectrum["singleton_distinct"] == 999
+    assert spectrum["distinct_at_depth_2_to_5"] == 75
+    assert spectrum["height_over_main_by_depth"] == {"10": 0.03, "20": 1.0, "40": 0.09}
+    assert summarize_spectrum({1: 40}, [], 21) is None

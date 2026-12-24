@@ -79,13 +79,25 @@ def _submit_offline(monkeypatch, dto, args):
     assert body["parallel_tool_calls"] is False
     schema = function["parameters"]
     prompt = json.loads(body["messages"][1]["content"])["adjustable_parameters"]
+    if dto.get("proposal_mode"):
+        assert schema["required"] == ["recommended", "exploratory"]
+        assert (
+            schema["properties"]["recommended"] == schema["properties"]["exploratory"]
+        )
+        Draft202012Validator.check_schema(schema)
+        schema = schema["properties"]["exploratory"]
     choices = schema["properties"]["parameters"]["items"]["anyOf"]
     fields = {
-        c["properties"]["name"]["enum"][0]: c["properties"]["value"] for c in choices
+        name: c["properties"]["value"]
+        for c in choices
+        for name in c["properties"]["name"]["enum"]
     }
     assert prompt.keys() == fields.keys() == dto["adjustable_parameters"].keys()
     assert all(
-        field["description"] == prompt[k]["description"] for k, field in fields.items()
+        "description" not in field
+        and prompt[k]["description"]
+        and "value_type" not in prompt[k]
+        for k, field in fields.items()
     )
     Draft202012Validator.check_schema(schema)
     return result, Draft202012Validator(schema)
@@ -103,7 +115,9 @@ def _args(values):
 def test_serialized_hifi_tool_contract(monkeypatch, window):
     _, dto = _initial_request()
     args = _args({"minimizer_window": window})
-    result, validator = _submit_offline(monkeypatch, dto, args)
+    result, validator = _submit_offline(
+        monkeypatch, dto, {"recommended": _args({}), "exploratory": args}
+    )
     assert validator.is_valid(args) == result.valid == (window == 41), result.error
     if not result.valid:
         assert "below minimum" in result.error
@@ -139,8 +153,9 @@ def test_serialized_hifi_tool_contract(monkeypatch, window):
         ([{"name": "fast_mode", "value": False}], {"fast_mode": False}),
     ],
 )
-def test_recommendation_does_not_require_overrides(monkeypatch, items, expected):
+def test_legacy_recommendation_does_not_require_overrides(monkeypatch, items, expected):
     _, dto = _initial_request()
+    dto.pop("proposal_mode")
     question = "确认资源上限，预算变化时重新评估配置。"
     args = {
         "parameters": items,
@@ -165,7 +180,9 @@ def test_recommendation_does_not_require_overrides(monkeypatch, items, expected)
 def test_ambiguous_submissions_are_invalid(monkeypatch, items):
     _, dto = _initial_request()
     result, _ = _submit_offline(
-        monkeypatch, dto, {"parameters": items, "summary": "Test"}
+        monkeypatch,
+        dto,
+        {"recommended": _args({}), "exploratory": {**_args({}), "parameters": items}},
     )
     assert not result.valid and result.parsed is None
 
@@ -174,7 +191,12 @@ def test_ambiguous_submissions_are_invalid(monkeypatch, items):
 def test_missing_info_must_contain_only_questions(monkeypatch, questions):
     _, dto = _initial_request()
     result, _ = _submit_offline(
-        monkeypatch, dto, {**_args({}), "missing_info": questions}
+        monkeypatch,
+        dto,
+        {
+            "recommended": _args({}),
+            "exploratory": {**_args({}), "missing_info": questions},
+        },
     )
     assert not result.valid and "missing_info" in result.error
 
@@ -205,10 +227,35 @@ def test_other_assembly_tools_use_their_own_limits(
         assert "disjointig" in visible["asm_coverage"]["description"]
     else:
         assert set(visible) == {"read_cutoff"}
-        assert visible["read_cutoff"]["defaults_by_build"] == {"2.5.2": 1000}
+        assert dto["defaults_build"] == "2.5.2"
+        assert visible["read_cutoff"]["default"] == 1000
         assert "seed_cutoff" in visible["read_cutoff"]["notes"]
     args = _args(overrides)
     result, validator = _submit_offline(monkeypatch, dto, args)
     assert result.valid == validator.is_valid(args) == valid, result.error
     if valid:
         assert result.parsed["parameters"] == overrides
+
+
+@pytest.mark.parametrize("omitted", ["recommended", "exploratory"])
+def test_dual_request_never_accepts_a_single_track(monkeypatch, omitted):
+    _, dto = _initial_request()
+    args = {"recommended": _args({"purge_level": 1}), "exploratory": _args({})}
+    del args[omitted]
+    result, _ = _submit_offline(monkeypatch, dto, args)
+    assert not result.valid and result.parsed is None
+
+
+def test_dual_replay_rejects_legacy_text_envelope():
+    from app.llm.json_response import model_response_record
+
+    _, dto = _initial_request()
+    record = model_response_record(
+        schema_version=2,
+        raw_response='{"parameters":{"purge_level":1}}',
+        valid=True,
+        error=None,
+        model_id="offline",
+    )
+    with pytest.raises(ValueError, match="dual-track"):
+        recommender.restore_assembly_parameter_decision(record, dto)

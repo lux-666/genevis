@@ -24,7 +24,11 @@ Assembly、AutoHiC 在执行方法确定后可请求稀疏参数，先持久化�
 - 数值是否适合目标读段、物种、基因组目标、资源和重试上下文。
 - 省略值应保持为已提供事实、执行器默认还是工具默认。
 
+HiFi hifiasm 的参数顾问使用 PQF V5.1。每次返回两套独立配置，**审批和执行只使用 `exploratory`**。`recommended` 仅供对照。即使探索方案改动更少或为空，也不会继承对照参数。两套配置都要通过校验，任何一套无效都会停在响应错误状态。可在 `gene-agent inspect --json` 的 `assembly_advisors.parameters.calls[]` 中核对 `selected_track`、`parameter_count` 和 `recommended_parameter_count`。hifiasm ONT、Flye、NextDenovo 沿用单轨。
+
 Assembly 通过一次强制函数调用提交探索候选和依据。Assembly 和 AutoHiC 的空参数提案都按原流程审批，省略的键不会自动继承前次尝试。
+
+使用 `gene-agent` 技能时，Coding Agent 在生成运行配置时填写已知的作业资源。`assembly.threads` 控制执行线程数，`assembly.memory_gb` 是供顾问参考的内存预算（十进制 GB），不强制限制内存。可用 `assembly.output_goal` 表达单套主组装（`collapsed_primary`）或分相单倍型（`phased_haplotypes`）目标。该字段不改变已确认路线。已知的近交、接头处理及污染等信息可填入 `assembly.sample_evidence`，未知项留空。
 
 要离线复查 Assembly 参数调用，请保留同目录的请求、响应、输入快照和依据快照。以下命令使用冻结目录重放解析，无需密钥，不执行组装。省略 `--offline` 会调用已配置的模型。
 

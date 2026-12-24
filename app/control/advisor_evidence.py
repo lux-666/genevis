@@ -91,6 +91,12 @@ def advisor_calls(index: ArtifactIndexView) -> list[dict[str, Any]]:
             if not method and envelope["validity"] == "parsed":
                 submission = json.loads(envelope["raw_response"])
                 if isinstance(submission, dict):
+                    if payload.get("proposal_mode") == "pqf_v5_1":
+                        row["selected_track"] = "exploratory"
+                        row["recommended_parameter_count"] = len(
+                            submitted_settings(submission["recommended"]["parameters"])
+                        )
+                        submission = submission["exploratory"]
                     settings = submitted_settings(submission.get("parameters"))
                     count = sum(value is not None for value in settings.values())
                     row["parameter_decision"] = "explicit" if count else "defaults"

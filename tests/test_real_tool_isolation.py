@@ -34,11 +34,6 @@ def test_read_qc_real_smoke_uses_active_registry(tmp_path: Path, monkeypatch):
     prefix = tmp_path / "registered-seqkit"
     prefix.mkdir()
     ReadQCSeqKitStageTests()._fake_seqkit_bin(str(prefix))
-    # This smoke fixture has three reads, matching the fake stdin aggregate.
-    seqkit = prefix / "bin" / "seqkit"
-    seqkit.write_text(
-        seqkit.read_text().replace("reads=1; bases=4", "reads=3; bases=12")
-    )
     conda = _registry_conda(tmp_path)
     registry = tmp_path / "host-registry.yaml"
     registry.write_text(

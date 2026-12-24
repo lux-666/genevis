@@ -218,7 +218,7 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Override the inferred homozygous read depth. Total bases / size does not measure it."
+    description: "Anchor homozygous depth from long-read k-mer peaks and ploidy when mean depth or competing peaks mislead."
 
   n_hap:
     value_type: int
@@ -251,7 +251,7 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Seed length in bases. Longer exact matches trade error tolerance for specificity."
+    description: "Seed length (bp). Raise for repeat specificity on clean reads; lower to tolerate error."
 
   minimizer_window:
     version_evidence:
@@ -266,7 +266,7 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Select a minimizer per window of this many consecutive k-mers."
+    description: "Minimizer window. Lower for denser anchors in short/repeat overlaps; raise to thin seeds."
 
   bloom_filter_bits:
     version_evidence:
@@ -281,7 +281,7 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Bloom filter size exponent (2^f bits). Zero disables singleton filtering."
+    description: "Bloom size (2^f bits). Set 0 on small-to-moderate genomes for exact k-mer counting without singleton filtering."
 
   high_freq_kmer_drop:
     version_evidence:
@@ -296,7 +296,7 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Drop k-mers occurring above FLOAT*coverage."
+    description: "Drop k-mers >FLOAT*coverage. Raise to keep frequent repeat seeds."
 
   max_overlaps_per_read:
     version_evidence:
@@ -311,7 +311,7 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Consider up to max(-D*coverage, -N) overlaps per oriented read."
+    description: "Floor on overlap cap max(-D*coverage, -N). Raise above -D*coverage to expand."
 
   correction_rounds:
     version_evidence:
@@ -326,7 +326,7 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Rounds of haplotype-aware error correction."
+    description: "Correction rounds. Raise for residual error; lower on clean reads to avoid overcorrection."
 
   adapter_trim_length:
     version_evidence:
@@ -341,7 +341,7 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Trim this many bases from both ends of reads."
+    description: "Trim INT bp from both read ends to remove terminal artifacts."
 
   max_kmer_occurrence:
     version_evidence:
@@ -356,7 +356,7 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Rescue repetitive overlaps with k-mers below this occurrence count."
+    description: "Repeat-rescue ceiling. Raise to admit higher-copy k-mers."
 
   min_hist_count:
     version_evidence:
@@ -371,7 +371,7 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Minimum histogram count used for k-mer peak detection."
+    description: "Histogram threshold for peak detection. Lower to include weaker bins."
 
   max_overlap_diff_ec:
     version_evidence:
@@ -386,7 +386,7 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Correction overlap divergence limit. Must be >= max_overlap_diff_final."
+    description: "Correction divergence cap (>= max_overlap_diff_final). Raise for divergent overlaps."
 
   max_overlap_diff_final:
     version_evidence:
@@ -401,7 +401,7 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Final overlap divergence limit. Must not exceed the correction limit."
+    description: "Final divergence cap (<= max_overlap_diff_ec). Lower to reject noisy overlaps."
 
   exact_list:
     value_type: path
@@ -451,7 +451,7 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Refine minimizer selection before indexing overlap seeds."
+    description: "Enable minimizer refinement before overlap indexing."
 
   dp_error_rate:
     version_evidence:
@@ -466,7 +466,7 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Scale the target seed count by segment length during --fast refinement."
+    description: "With --fast, raise for more target seeds per segment length."
 
   unskew:
     version_evidence:
@@ -547,7 +547,7 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Graph cleaning rounds over the -y to -x pruning schedule."
+    description: "Graph cleaning rounds. Raise for gentler pruning from -y to -x."
 
   contig_bubble_pop_distance:
     version_evidence:
@@ -561,7 +561,7 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Pop bubbles below this size in contig graphs."
+    description: "Contig bubble pop size. Raise to pop larger bubbles; lower to keep branches."
 
   unitig_bubble_pop_distance:
     version_evidence:
@@ -575,7 +575,7 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Pop bubbles below this size in unitig graphs."
+    description: "Unitig bubble pop size. Raise to pop larger unitig bubbles."
 
   short_unitig_read_count:
     version_evidence:
@@ -590,7 +590,7 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Remove tip unitigs composed of <=INT reads."
+    description: "Drop tip unitigs with <=INT reads. Lower to keep thin-coverage tips."
 
   max_overlap_drop_ratio:
     version_evidence:
@@ -605,7 +605,7 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Upper cutoff for pruning shorter overlaps relative to the best overlap."
+    description: "Final overlap pruning ratio. Lower to keep shorter overlaps at low depth."
 
   min_overlap_drop_ratio:
     version_evidence:
@@ -620,7 +620,7 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Initial relative overlap cutoff. Must be below max_overlap_drop_ratio."
+    description: "Initial overlap pruning ratio (< -x). Raise for stronger early pruning."
 
   post_join:
     version_evidence:
@@ -634,7 +634,7 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Try joining contigs after graph cleaning (1 on, 0 off). Check joins if N50 rises."
+    description: "Post-cleaning contig join (1 on; 0 off to avoid suspect joins)."
 
   primary_coverage_range:
     version_evidence:
@@ -650,7 +650,7 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Coverage interval for primary contig selection (min,max)."
+    description: "Primary selection depth min,max. Narrow around homozygous depth to drop outliers."
 
   low_quality_bed_threshold:
     version_evidence:
@@ -679,7 +679,7 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Break contigs at low-coverage positions; works with --m-rate."
+    description: "Low-depth break cutoff with --m-rate to split weak joins."
 
   break_high_coverage:
     version_evidence:
@@ -693,7 +693,7 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Break contigs at high-coverage positions; works with --m-rate."
+    description: "High-depth break cutoff with --m-rate to split collapsed repeats."
 
   break_overlap_rate:
     version_evidence:
@@ -708,7 +708,7 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Break contigs with <=FLOAT*coverage exact overlaps."
+    description: "Break at <=FLOAT*coverage exact overlaps. Raise for stricter join support."
 
   contig_tip_read_count:
     version_evidence:
@@ -723,7 +723,7 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Remove tip contigs composed of <=INT reads."
+    description: "Drop tip contigs with <=INT reads. Raise to prune short tips."
 
   trio_lower_frequency:
     version_evidence:
@@ -797,7 +797,7 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Purge intensity, from 0 (off) to 3 (strongest)."
+    description: "Purge scope: 0 off (inbred), 1 contained only, 2 conservative, 3 aggressive diploid."
 
   purge_similarity:
     version_evidence:
@@ -815,7 +815,7 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Minimum similarity for haplotig purging. Lower admits more divergent matches."
+    description: "Purge similarity cutoff. Lower to purge divergent alleles; raise to protect paralogs."
 
   duplicate_overlap_min_reads:
     version_evidence:
@@ -829,7 +829,7 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Minimum overlapped reads for duplicate haplotigs."
+    description: "Min overlapped reads for duplicate calls. Raise at high depth to filter 1-read noise."
 
   purge_max:
     version_evidence:
@@ -846,7 +846,7 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Coverage upper bound of Purge-dups."
+    description: "Upper purge depth cutoff separating haplotigs from multi-copy repeats."
 
   homology_base_similarity:
     version_evidence:
@@ -861,7 +861,7 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Base similarity cutoff when identifying homologous sequence."
+    description: "Homology base similarity cutoff. Raise for stricter matching."
 
   hic_weight_rounds:
     version_evidence:
@@ -1053,7 +1053,7 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Override the depth threshold for flattening graph bubbles."
+    description: "Bubble-flattening depth cutoff. Raise to flatten more branches; lower to keep alleles."
     notes: "Automatic depth uses homozygous coverage and ploidy. Raising the threshold can flatten more bubbles, including true allelic differences."
 
   telomere_motif:
@@ -1126,7 +1126,7 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Flag possible chimeras with at most this many supporting reads."
+    description: "Flag chimeras with <=INT supporting reads. Raise for stricter screening."
 
   chimeric_flank:
     version_evidence:
@@ -1140,7 +1140,7 @@ parameters:
     layers:
       l2:
         adjustable: true
-    description: "Flank length in bp examined for chimeric reads."
+    description: "Flank bp examined around candidate chimeric breakpoints."
 
   read_length_cutoff:
     notes: "Compare against the minimum length of the actual ONT input set."

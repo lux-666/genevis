@@ -367,9 +367,13 @@ def recommend_assembly_parameters(state: TopLevelState) -> StateUpdate:
                 "model_request.json",
                 {
                     "schema_version": 3,
-                    "prompt_bundle_id": parameter_prompt_bundle_name(catalog.method_id),
+                    "prompt_bundle_id": parameter_prompt_bundle_name(
+                        catalog.method_id, request_dto.get("proposal_mode")
+                    ),
                     "prompt_template_sha256": (
-                        parameter_prompt_bundle_hash(catalog.method_id)
+                        parameter_prompt_bundle_hash(
+                            catalog.method_id, request_dto.get("proposal_mode")
+                        )
                     ),
                     "parameter_request_schema_version": 3,
                     "input_snapshot_sha256": input_snapshot_ref.sha256,
@@ -442,6 +446,11 @@ def recommend_assembly_parameters(state: TopLevelState) -> StateUpdate:
         )
 
     recommended_params = dict(parsed.get("parameters") or {}) if decision.valid else {}
+    track = (
+        {"selected_track": parsed["selected_track"]}
+        if "selected_track" in parsed
+        else {}
+    )
     parameter_decision = (
         "invalid"
         if not decision.valid
@@ -508,6 +517,7 @@ def recommend_assembly_parameters(state: TopLevelState) -> StateUpdate:
                 "response_parsed": bool(decision.valid),
                 "policy": "advisor",
                 "parameter_decision": parameter_decision,
+                **track,
                 "policy_skipped_model": False,
                 "external_cases_in_request": len(
                     request_dto["knowledge_evidence"]["cases"]
@@ -569,6 +579,7 @@ def recommend_assembly_parameters(state: TopLevelState) -> StateUpdate:
                 "task": task,
                 "parameters": recommended_params,
                 "parameter_decision": parameter_decision,
+                **track,
                 "rationale": parsed.get("summary"),
                 "missing_info": parsed.get("missing_info", []),
                 "response_parse_ref": response_parse_ref.model_dump(mode="json"),
@@ -693,9 +704,11 @@ def _baseline_assembly_parameters(
             "model_request.json",
             {
                 "schema_version": 3,
-                "prompt_bundle_id": parameter_prompt_bundle_name(catalog.method_id),
+                "prompt_bundle_id": parameter_prompt_bundle_name(
+                    catalog.method_id, request_dto.get("proposal_mode")
+                ),
                 "prompt_template_sha256": parameter_prompt_bundle_hash(
-                    catalog.method_id
+                    catalog.method_id, request_dto.get("proposal_mode")
                 ),
                 "parameter_request_schema_version": 3,
                 "input_snapshot_sha256": input_snapshot_ref.sha256,

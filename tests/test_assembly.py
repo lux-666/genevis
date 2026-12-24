@@ -188,12 +188,19 @@ class _ParameterModel:
             "nextdenovo": {"read_cutoff": 1000},
             "flye": {"min_overlap": 1000},
         }.get(method, {"purge_level": 1})
-        return _Model(
-            {
-                "parameters": [{"name": k, "value": v} for k, v in parameters.items()],
-                "summary": "Offline fixture.",
-            }
-        ).invoke(_messages)
+        proposal = {
+            "parameters": [{"name": k, "value": v} for k, v in parameters.items()],
+            "summary": "Offline fixture.",
+            "missing_info": [],
+        }
+        if method == "hifiasm":
+            return _Model(
+                {
+                    "recommended": {**proposal, "parameters": []},
+                    "exploratory": proposal,
+                }
+            ).invoke(_messages)
+        return _Model(proposal).invoke(_messages)
 
 
 class _AssemblyMethodModel:

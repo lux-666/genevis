@@ -270,8 +270,12 @@ def test_unreviewed_midpoint_cannot_crowd_out_a_matching_sample(purpose):
     assert result["trace"][1]["genome_size_weight"] == 0.25
     assert result["trace"][1]["material"] == 0.25
     assert result["trace"][1]["score"] < result["trace"][0]["score"]
-    assert len(result["evidence"]["cases"]) == 2
-    assert all(t["decision"] == "weak_size_only_limit" for t in result["trace"][2:])
+    if purpose == "method_choice":
+        assert len(result["evidence"]["cases"]) == 2
+        assert all(t["decision"] == "weak_size_only_limit" for t in result["trace"][2:])
+    else:
+        assert len(result["evidence"]["cases"]) == 5
+        assert all(t["weak_size_only"] for t in result["trace"][1:])
     assert "genome_size_weight" not in json.dumps(
         project_assembly_evidence(result["evidence"])
     )
@@ -571,6 +575,8 @@ def test_task_projections_allowlist_fields_without_mutating_full_evidence():
             }
         ],
         normalization_notes={"coverage": "combined coverage cannot be split"},
+        source_limits=["HTTP 403", "attachment unread"],
+        notes=["v5 extraction audit"],
         evidence=["AUDIT_ONLY_EVIDENCE"],
     )
     case["future_audit_field"] = "AUDIT_ONLY_FUTURE"
@@ -593,19 +599,28 @@ def test_task_projections_allowlist_fields_without_mutating_full_evidence():
         "match",
         "limitations",
     }
-    assert set(parameter) == (set(method) - {"method"}) | {
+    assert set(parameter) == (
+        set(method) - {"method", "operation", "route_role", "limitations"}
+    ) | {
         "source_method",
+        "route_roles",
         "target_method",
         "relation",
     }
     assert method["material"]["sample_traits"] == ["species A", "diploid", "2n=34"]
-    assert method["material"]["observations"][0]["value"] == 420e6
+    assert method["material"]["observations"] == []
+    assert method["match"]["comparisons"][0]["case_value"] == 420e6
+    for key in ("matched_features", "differing_features"):
+        assert key not in method["match"] and key in case["match"]
+    for audit_only in ("HTTP 403", "unread", "v5 extraction", case["evidence_scope"]):
+        assert audit_only not in json.dumps([method, parameter])
     assert method["route_role"] == ["primary", "benchmark"]
     assert method["method"] == {"tool": "NextDenovo", "version": "2.5", "mode": "ont"}
     assert "settings" not in method["method"]
     assert parameter["relation"] == "cross_method"
     assert "Minimum read length cutoff" in json.dumps(parameter)
-    assert parameter["outcomes"] == method["outcomes"]
+    assert parameter["outcomes"] == []  # unknown attribution
+    assert "limitations" not in parameter
     assert method["outcomes"][0]["basis"] == "combined"
     assert method["outcomes"][0]["attribution"] == "unknown"
     assert method["outcomes"][0]["assessment"] == "BUSCO v5, lineage A"
@@ -617,7 +632,7 @@ def test_task_projections_allowlist_fields_without_mutating_full_evidence():
     )
     with pytest.raises(ValueError, match="target tool"):
         project_parameter_case(case, target_method="")
-    parameter["outcomes"][0]["objects"].append("mutated")
+    parameter["material"]["samples"].append("mutated")
     parameter["source_method"]["settings"].append("mutated")
     assert case == original
     case["route_roles"] = []
@@ -1375,3 +1390,170 @@ def test_explicit_ploidy_count_projection_participates_in_retrieval(raw):
     for unsupported in ("diploid", "2n=34", "2x", "2–4", "two"):
         graph["measurements"][-1]["value"] = unsupported
         assert not project_paper("p", graph, selection).cases[0].observations
+
+
+def test_tuning_selects_applicable_settings_and_keeps_audit_out_of_prompt():
+    def source(pid, settings, platforms=("hifi",), *, size=420e6):
+        item = paper(pid, "hifiasm", size, settings=(settings,))
+        case = item.cases[0].model_copy(update={"input_platforms": platforms})
+        case.content.update(
+            samples=[{"name": "Plant", "context": ["field site coordinates"]}],
+            source_limits=["HTTP 403", "attachment unread"],
+            notes=["v5 extraction audit"],
+            reported_measurements=[{"metric": "genome size", "value": "420 Mb"}],
+            outcomes=[
+                {
+                    "metric": "N50",
+                    "value": "11 Mb",
+                    "attribution": "direct_output",
+                    "assessment": "BUSCO command",
+                    "objects": ["draft"],
+                },
+                {"metric": "QV", "value": "50", "attribution": "downstream_context"},
+            ],
+        )
+        return item.model_copy(update={"cases": (case,)})
+
+    corpus = snapshot().model_copy(
+        update={
+            "papers": (
+                source("threads", "-t 40"),
+                source("motif", "–telo-m CCCCTAA -t 40"),
+                source("mixed", "-l2", ("hic", "hifi", "ont")),
+                source("different", "-l0", size=11e9),
+                source("matched", "-l1 -D10", size=410e6),
+            )
+        }
+    )
+    selected = retrieve_assembly_cases(
+        corpus,
+        query(),
+        purpose="parameters",
+        selected_method=TARGET,
+        adjustable_names={"purge_level", "high_freq_kmer_drop"},
+    )
+    decisions = {r["case_id"].split(":")[0]: r["decision"] for r in selected["trace"]}
+    assert decisions == {
+        "threads": "no_applicable_setting",
+        "motif": "no_applicable_setting",
+        "different": "selected",
+        "mixed": "selected",
+        "matched": "selected",
+    }
+    raw = selected["evidence"]
+    projected = project_assembly_evidence(raw)
+    assert set(projected) == {"cases"}
+    case, *other_cases = projected["cases"]
+    assert all("limitations" not in item for item in projected["cases"])
+    assert all(
+        row.get("transfer_limit")
+        for row in selected["trace"]
+        if row["case_id"].split(":")[0] in {"different", "mixed"}
+    )
+    assert raw["cases"][0]["setting_explanations"]["settings"]["-l"]
+    assert "HTTP 403" in json.dumps(raw)
+    assert "setting_explanations" not in case["source_method"]
+    assert case["source_method"]["settings"] == ["-l1 -D10"]
+    assert set(case["match"]) == {"comparisons", "platform_differences"}
+    assert case["match"]["comparisons"][0]["case_value"] == 410e6
+    assert case["material"]["observations"] == []
+    assert case["outcomes"][0]["metrics"] == [{"metric": "N50", "value": "11 Mb"}]
+    for noise in (
+        "HTTP 403",
+        "unread",
+        "v5 extraction",
+        "coordinates",
+        "420 Mb",
+        "BUSCO command",
+        "downstream_context",
+    ):
+        assert noise not in json.dumps(case)
+
+
+def test_parameter_basis_keeps_multiple_qualified_analogies_within_original_budget():
+    volume = Observation(
+        name="total_bases",
+        unit="bp",
+        value=100,
+        object_id="reads",
+        platform="hifi",
+        state="raw",
+        basis="read QC",
+    )
+    sources = []
+    for pid in ("a", "b", "c", "d", "e"):
+        item = paper(pid, "hifiasm", 100, settings=("-l1",))
+        record = item.cases[0].model_copy(
+            update={"input_platforms": ("hifi",), "observations": (volume,)}
+        )
+        record.content["gaps"] = [{"kind": "conflict", "issue": "source detail " * 60}]
+        sources.append(item.model_copy(update={"cases": (record,)}))
+    basis = build_parameter_basis_snapshot(
+        method_id=TARGET,
+        catalog=load_parameter_catalog(TARGET),
+        facts=CanonicalRecommendationFacts(),
+        context=AssemblyRecommendationContext(
+            stage="assembly",
+            assembly_route="hifi",
+            read_type="pacbio_hifi",
+            target_level="draft",
+        ),
+        knowledge=snapshot().model_copy(update={"papers": tuple(sources)}),
+        material_query={"observations": [volume.model_dump()], "platforms": ["hifi"]},
+    )
+    view = project_assembly_evidence(basis["knowledge_evidence"])
+    assert 2000 < json_size(view) < 32000
+    assert len(view["cases"]) == 5
+    assert all("limitations" not in case for case in view["cases"])
+    assert all(
+        "Only total bases" in row["transfer_limit"] for row in basis["retrieval_trace"]
+    )
+    assert all(r["decision"] == "selected" for r in basis["retrieval_trace"])
+
+
+def test_parameter_retrieval_prefers_same_tool_with_shared_platform_over_cross_method():
+    same_mixed = paper("hf_mixed", "hifiasm", 410e6, settings=("-f 0 -l 2",))
+    same_mixed = same_mixed.model_copy(
+        update={
+            "cases": (
+                same_mixed.cases[0].model_copy(
+                    update={"input_platforms": ("hifi", "hic")}
+                ),
+            )
+        }
+    )
+    cross_exact = paper(
+        "nd_hifi", "NextDenovo", 420e6, settings=("read_cutoff = 5000",)
+    )
+    cross_exact = cross_exact.model_copy(
+        update={
+            "cases": (
+                cross_exact.cases[0].model_copy(
+                    update={
+                        "input_platforms": ("ont",),
+                        "content": {
+                            "action": "assemble Fragaria vesca",
+                            "samples": [{"name": "Fragaria vesca"}],
+                        },
+                    }
+                ),
+            )
+        }
+    )
+    corpus = snapshot().model_copy(update={"papers": (cross_exact, same_mixed)})
+    current = {
+        **query(),
+        "text": "Fragaria vesca",
+        "facts": {"species": {"scientific_name": "Fragaria vesca"}},
+    }
+    retrieved = retrieve_assembly_cases(
+        corpus,
+        current,
+        purpose="parameters",
+        selected_method=TARGET,
+        selected_platforms={"hifi"},
+    )
+    assert [c["case_id"] for c in retrieved["evidence"]["cases"]] == [
+        "hf_mixed:assemble",
+        "nd_hifi:assemble",
+    ]

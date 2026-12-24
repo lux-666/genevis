@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.domains.assembly.constants import HIFIASM_METHOD
+from app.domains.assembly.material_query import prior_material_output
+from app.domains.assembly.parameter_scope import adjustable_specs
 from app.knowledge.assembly_cases import AssemblyKnowledge
 from app.knowledge.assembly_retrieval import retrieve_assembly_cases
 from app.knowledge.assembly_runtime import (
@@ -59,11 +62,25 @@ def build_parameter_basis_snapshot(
         purpose="parameters",
         selected_method=method_id,
         selected_platforms=platforms,
+        adjustable_names=set(adjustable_specs(catalog, context)),
     )
     selection = assembly.get("assembly_selection") or {}
+    spectra = {}
+    if method_id == HIFIASM_METHOD and state:
+        survey = prior_material_output(state, "genome_survey") or {}
+        if survey.get("status") == "completed":
+            if short := survey.get("short_read_spectrum"):
+                spectra["short_reads"] = short
+            # Context contains only profiles matched to the exact read members.
+            for profile in (context.long_read_profiles or {}).values():
+                platform = profile["platform"]
+                record = survey.get("long_read_profiles", {}).get(platform, {})
+                if spectrum := record.get("spectrum"):
+                    spectra[platform] = spectrum
     return {
         "schema_version": 3,
         "consumer_version": 5,
+        **({"kmer_spectrum": spectra} if spectra else {}),
         "method_id": method_id,
         "catalog_snapshot": catalog.model_dump(mode="json"),
         "knowledge_evidence": retrieved["evidence"],

@@ -11,6 +11,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.domains.assembly.inputs import AssemblyOutputGoal, AssemblySampleEvidence
 from app.domains.assembly.selection import NormalizedReadType, SelectedAssemblyRoute
 from app.integrity import SHA256_PATTERN
 from app.schemas.artifacts import (
@@ -121,6 +122,16 @@ class CanonicalReadFacts(BaseModel):
     longest_read: QuantityFact | None = None
     q20_fraction: QuantityFact | None = None
     mean_quality: QuantityFact | None = None
+    q30_fraction: QuantityFact | None = None
+    q40_fraction: QuantityFact | None = None
+    length_p25: QuantityFact | None = None
+    length_p50: QuantityFact | None = None
+    length_p75: QuantityFact | None = None
+    reads_lt_1000_fraction: QuantityFact | None = None
+    reads_lt_5000_fraction: QuantityFact | None = None
+    read_mean_phred_p25: QuantityFact | None = None
+    read_mean_phred_p50: QuantityFact | None = None
+    read_mean_phred_p75: QuantityFact | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -329,6 +340,11 @@ class AssemblyRecommendationContext(BaseModel):
     assembly_route: SelectedAssemblyRoute
     read_type: NormalizedReadType
     target_level: Literal["draft", "near_t2t", "strict_t2t"]
+    threads: int | None = Field(default=None, gt=0)
+    memory_gb: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    output_mode: AssemblyOutputGoal | None = None
+    output_goal: AssemblyOutputGoal | None = None
+    sample_evidence: AssemblySampleEvidence | None = None
     material_inputs: AssemblyMaterialContext = Field(
         default_factory=AssemblyMaterialContext
     )
