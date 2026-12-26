@@ -24,6 +24,7 @@ from app.execution.run_readiness import (
 )
 from app.schemas.run_config import RunConfig
 from tests.busco_fixture import ensure_busco_lineage, ensure_test_host_envs
+from tests.conda_fixture import write_fake_conda
 
 
 @pytest.mark.parametrize(
@@ -685,8 +686,11 @@ def test_trio_hifiasm_preflight_requires_yak_only_when_trio_enabled(
 
 @pytest.mark.parametrize("route", [None, "ont_racon"])
 def test_gapcloser_preflight_requires_racon_for_ont(
-    tmp_path: Path, route: str | None
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, route: str | None
 ) -> None:
+    # Preflight resolves the launcher before calling the injected runner.
+    write_fake_conda(tmp_path)
+    monkeypatch.setenv("PATH", str(tmp_path))
     env_config = tmp_path / "envs.yaml"
     env_config.write_text(
         "default: {fallback_env: finishing}\n"
