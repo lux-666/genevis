@@ -140,7 +140,9 @@ flowchart TD
 
 ### 主机默认来源与单次覆盖
 
-`plan` 和 `run` 共用 `resolve_cases()`。主机可通过 `bootstrap --update` 或环境变量 `GENE_AGENT_CASE_DIRECTORY` 设置默认案例目录，要求绝对路径。新运行中，显式关闭优先于主机默认，显式路径覆盖主机默认，两种显式指令冲突时要求修正。省略时继承主机配置，二者均缺省仍使用内置软件知识。`assembly.disable_cases=true` 经配置规范化和序列化保留。对已冻结运行继续使用原记录，恢复时不引入后来设置的机器默认值。
+`plan` 和 `run` 共用 `resolve_cases()`。主机可通过 `bootstrap --update` 或环境变量 `GENE_AGENT_CASE_DIRECTORY` 设置默认案例目录，要求绝对路径。新运行中，显式关闭优先于主机默认，显式路径覆盖主机默认，两种显式指令冲突时要求修正。即使建议阶段顺序与草稿不同，`plan` 也保留草稿中的案例设置。
+
+未指定案例目录时，只有至少一个 Assembly 顾问启用且未显式关闭案例，才会继承主机目录。方法和参数都使用 `deterministic_baseline` 时，计划显示 `case_source=disabled`、`case_directory=null`，不检查主机案例库。`assembly.disable_cases=true` 经配置规范化和序列化保留。已冻结运行继续使用原记录，恢复时不引入后来设置的机器默认值。
 
 选定外置案例的 Assembly 顾问运行须在启动前核实目录可读、格式有效且包含案例，异常时报告阻塞，禁止静默降级。公开接口给出有效路径、来源层级、案例总数和参数推荐资格数。若用户明确要求使用外置案例，同时没有可用目录，Coding Agent 应在启动前提出缺项。直接从已有组装进入 Dedup 或禁用全部 Assembly 顾问时无需案例库。
 

@@ -104,7 +104,7 @@ def cli(tmp_path, monkeypatch, capsys):
 def test_probe_timeout_is_not_a_missing_tool(cli):
     with patch(
         "app.execution.env_resolver.subprocess.run",
-        side_effect=subprocess.TimeoutExpired(["probe"], 30),
+        side_effect=subprocess.TimeoutExpired(["probe"], 120),
     ):
         result = cli(through="read_qc")
     assert result["status"] == "blocked"
@@ -236,6 +236,37 @@ def test_probe_only_compatible_candidates_and_block_only_exhausted_routes(cli):
     assert cli(through="read_qc")["blockers"][0]["code"] == "missing_tool"
 
 
+@pytest.mark.parametrize(
+    "source,parameters",
+    [("environment", "deterministic_baseline"), ("dotenv", "advisor")],
+)
+def test_plan_keeps_cases_disabled_when_sequence_differs(
+    cli, monkeypatch, source, parameters
+):
+    if source == "environment":
+        monkeypatch.setenv("GENE_AGENT_CASE_DIRECTORY", "/missing/astra")
+    else:
+        Path(".env").write_text("GENE_AGENT_CASE_DIRECTORY=/missing/astra\n")
+    draft = {
+        "requested_stages": [{"stage": "assembly", "allow_local_execution": True}],
+        "assembly": {
+            "method_route_advisor": "deterministic_baseline",
+            "parameter_advisor": parameters,
+            "disable_cases": True,
+        },
+        "review_policy": {"max_blocked_seconds": 0},
+    }
+    result = cli(through="assembly", size=100, config=draft)
+    assert result["configuration"]["case_source"] == "disabled"
+    assert result["configuration"]["case_directory"] is None
+    assert not result["blockers"]
+    assert any(q["code"] == "sequence_differs" for q in result["decisions_required"])
+    # A subsequent advisor plan must still see the original host configuration.
+    assert cli(through="assembly", size=100)["blockers"][0]["code"] == (
+        "case_source_unavailable"
+    )
+
+
 def test_plan_reports_model_and_case_choices_without_polluting_host(cli, monkeypatch):
     import os
 
@@ -363,7 +394,7 @@ def test_plan_checks_package_metadata_once_per_environment(cli, version, expecte
     calls = []
 
     def probe(command, **kwargs):
-        assert kwargs["timeout"] == 30
+        assert kwargs["timeout"] == 120
         records = []
         if command[1] == "list":
             calls.append(command)

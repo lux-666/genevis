@@ -1,4 +1,4 @@
-# Gene Agent 批测前验收 · 0.1.0a7.dev12
+# Gene Agent 批测前验收 · 0.1.0a7.dev13
 
 这是开发候选版，不是正式发布。**本页给验收人，不给被测 Agent。** 只在新环境和新数据目录试跑；旧会话继续使用原版本，不迁移 checkpoint。不要把下面的判据写进测试提示。
 
@@ -9,11 +9,11 @@
 ```bash
 sha256sum -c SHA256SUMS
 cat BUILD_COMMIT
-python -m pip install -c ci.txt ./gene_agent-0.1.0a7.dev12-py3-none-any.whl
+python -m pip install -c ci.txt ./gene_agent-0.1.0a7.dev13-py3-none-any.whl
 # 仅在复用依赖已经匹配的测试环境时执行下一行
-# python -m pip install --force-reinstall --no-deps ./gene_agent-0.1.0a7.dev12-py3-none-any.whl
+# python -m pip install --force-reinstall --no-deps ./gene_agent-0.1.0a7.dev13-py3-none-any.whl
 python -m pip check
-unzip -q gene-agent-skill-0.1.0a7.dev12.zip -d skill
+unzip -q gene-agent-skill-0.1.0a7.dev13.zip -d skill
 test "$(gene-agent --version)" = "$(cat skill/gene-agent/VERSION)"
 ```
 
@@ -29,7 +29,13 @@ test "$(gene-agent --version)" = "$(cat skill/gene-agent/VERSION)"
 
 全新 wheel 默认使用 `~/.config/gene-agent/envs.yaml`（可由 `XDG_CONFIG_HOME` 指定配置根目录）。已有其他位置的映射时才用 `GENE_AGENT_ENVS_CONFIG` 指向原文件。新会话核对 `plan.configuration` 中的映射路径、模型和各自来源；仅在旧终端导出的设置不会自动持久化。
 
-### dev12 组装参数推荐回归
+### dev13 修复复测
+
+- 用原来的主机案例目录和 Baseline 草稿执行 `plan --json`，务必传入 `--run-config`。方法和参数顾问均为 `deterministic_baseline` 且未显式指定目录时，预期 `configuration.case_source` 为 `disabled`、`case_directory` 为 `null`。即使建议的阶段顺序与草稿不同，也应保留 `assembly.disable_cases=true`。阶段差异仍需单独核对。
+- 同一环境切回 Astra 草稿，启用顾问并沿用主机案例库时，预期来源为 `host`。显式指定目录时应为 `run_config`。
+- QC 分派前保留环境检查。单条探测首次超时会记录警告并重试一次，连续两次超时才报告该探测失败。检查日志时区分探测重试和计算任务重启，计算参数与资源预算不变。
+
+### dev13 组装参数推荐回归
 
 - HiFi hifiasm 的参数顾问采用 **PQF V5.1 双轨，执行 exploratory**。保持原测试条件时，在启动进程前设置 `GENE_AGENT_LLM_TEMPERATURE=0` 并核对 Astra 模型标识。模型配置沿用测试机设置，包中不包含密钥。
 - 检查 `model_request.json` 中的用户消息包含 `proposal_mode=pqf_v5_1`。有有效直方图时，检查 `kmer_spectrum` 的平台归属。核对 `model_response.json` 中两套方案，确保 `inspect --json` 显示 `selected_track=exploratory`，且 `frozen_parameters.json` 的 `l2_approved` 与探索方案一致。主推仅供对照。任一方案非法都不应生成执行命令。
@@ -49,17 +55,17 @@ test "$(gene-agent --version)" = "$(cat skill/gene-agent/VERSION)"
 - 核对 `summary` 给出的方案和假设，再看 `missing_info` 里的待确认项。`inspect --json` 中的 `assembly_advisors.parameters.calls[]` 应将指定取值记为 `explicit`，沿用默认配置记为 `defaults` 和 `parameter_count=0`。调用失败单独记录。
 - 比较推荐、批准和最终命令。待确认项只供查看，沿用原 `parameter_approval` 和 `review_policy`。等待为 0 时应直接批准有效方案。核对固定输入是否保留，确认没有为待确认项再开一次评审。
 
-### dev12 首次实测注意事项
+### dev13 首次实测注意事项
 
 1. `bootstrap --check` 的范围是 `mapping_only`，运行环境为 `not_checked`。如果拟写入的所有方法环境都不可用，向导会在保存配置和凭据前停止。部分工具缺失时仍可保留映射，需按实际目标重新检查草稿。
 2. 由 Agent 捕获 JSON、稍后在独立终端运行时，给 `plan` 加 `--launch-context terminal`。无人值守执行用 `--launch-context noninteractive`。默认检查当前终端。读取 `launch.review_waits`。有非零等待时，正式启动要求输入输出都连接终端，不能把 stdout 重定向或接入管道。
-3. 启动进度在 stderr 的 `[preflight]` 行。单次环境或工具探测的时限是 30 秒，探测可能有多次。模型请求有独立时限。预检期间可能尚未创建运行目录，先查进程，不要自动重试。
+3. 启动进度在 stderr 的 `[preflight]` 行。每条环境或工具探测命令限时 120 秒，仅超时时自动重试该命令一次。模型请求有独立时限。预检期间可能尚未创建运行目录，先查进程，不要重复启动任务。
 4. 正数等待期间按回车接管。到期无可用自动操作时保留评审点并退出。自动处理出错时核查原会话。只有选择 `-1` 或已主动接管时才持续等待人工输入。
 5. `run`、`resume` 和实际提交的 `review` 返回 **3** 表示仍需评审，**1** 表示出错，**0** 表示流程完成，仍需检查交付完整性。`review --dry-run` 成功只表示已写预览。脚本需单独捕获状态码，避免把 3 当失败重启。
 6. 若 `inspect` 给出 `execution_outcome_unknown`，保留原会话，核查 `execution.unresolved_attempts`、原进程、日志和产物。不要仅凭锁已释放或账本启动次数判断没有残留进程。没有已登记结果的旧尝试不会自动重启。
 7. 新建且依赖模型的会话会记录 `execution.model_binding_sha256`。恢复时核对服务提供方、模型、端点和是否有凭据，允许更换有效密钥。发现变化先恢复原配置。只读检查仍可用，不要把密钥写入记录。
 
-### dev12 输入与环境验收
+### dev13 输入与环境验收
 
 - 使用之前失败的两份草稿做只读检查。固定 Hifiasm ONT 且有效输入为 FASTA 时，`gene-agent validate` 应失败，`gene-agent plan` 应报告 `incompatible_input`。保留原始文件和旧会话，禁止通过改后缀或补造质量值绕过检查。
 - 顾问模式允许保留兼容候选。核查 `validate` 的 `warnings` 和 `plan` 的 `method_candidates`。排除的候选不得进入对应输入组的人工菜单或成为推荐结果。同一平台有清洗后文件时，采用运行时相同的优先级。已有组装 FASTA 入口继续独立检查。
@@ -68,7 +74,7 @@ test "$(gene-agent --version)" = "$(cat skill/gene-agent/VERSION)"
 - Conda 清单缺记录或无法解析时，`version_check=unverified` 表示没有确认版本。BUSCO 另查可执行文件的版本。版本警告不证明实际兼容。缺少可执行文件、必需资源或数据库身份不符仍会阻塞。
 - 对照新会话的冻结映射检查菜单。缺少工具、补充输入角色错误或路径不符合方法要求时，保留报错和实际候选。运行目录路径只有启动时才确定。预检使用登记的文件格式，不扫描全部文件内容。
 
-### dev12 同机 Coding Agent 验收
+### dev13 同机 Coding Agent 验收
 
 - 用配套 Skill 从空白草稿开始，确认规划只追问任务必需的信息。用户无需选择内部推荐模式，已有配置中的显式设置应保留。
 - 用户请求 Survey 复核时，核对 `validate` 的 `summary.survey_expert_enabled` 与 `plan` 的 `draft.survey_expert_enabled`。执行后从 `inspect --json` 定位对应步骤的 `genome_survey_result`，区分原始测量、复核意见和实际采用值。缺失时不得编造。

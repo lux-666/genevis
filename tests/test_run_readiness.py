@@ -607,7 +607,7 @@ def test_preflight_probes_selected_methods_then_mandatory_llm(tmp_path: Path) ->
         command: list[str], **_kwargs: object
     ) -> subprocess.CompletedProcess[str]:
         probed_commands.append(command)
-        assert _kwargs["timeout"] == 30
+        assert _kwargs["timeout"] == 120
         stdout = "BUSCO 6.1.0\n" if command[-2:] == ["busco", "--version"] else ""
         return subprocess.CompletedProcess(command, 0, stdout, "")
 

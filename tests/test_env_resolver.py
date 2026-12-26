@@ -387,23 +387,41 @@ class EnvResolverPrecedenceTests(unittest.TestCase):
 
 
 class EnvPreflightTests(unittest.TestCase):
-    def test_both_probes_have_a_deadline_and_do_not_consume_input(self):
-        for first in (True, False):
+    def test_retries_only_the_timed_out_probe_once(self):
+        for target in ("true", "flye"):
             calls = []
 
             def hang(argv, **kwargs):
-                calls.append(argv)
-                self.assertEqual(kwargs["timeout"], 30)
+                calls.append(argv[-1])
+                self.assertEqual(kwargs["timeout"], 120)
                 self.assertEqual(kwargs["stdin"], subprocess.DEVNULL)
-                if first or len(calls) == 2:
+                if argv[-1] == target:
                     raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
                 return subprocess.CompletedProcess(argv, 0, "", "")
 
             with patch.object(env_resolver, "check_conda_available", return_value=True):
                 result = preflight(self._spec(), runner=hang)
+            expected = (
+                ["true", "true"] if target == "true" else ["true", "flye", "flye"]
+            )
+            self.assertEqual(calls, expected)
             self.assertEqual(result.status, "blocked_env")
             self.assertTrue(result.timed_out)
-            self.assertIn("30s", result.detail)
+            self.assertIn("120s", result.detail)
+
+    def test_transient_timeouts_recover_independently(self):
+        calls = []
+
+        def slow_once(argv, **kwargs):
+            calls.append(argv[-1])
+            if calls.count(argv[-1]) == 1:
+                raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+            return subprocess.CompletedProcess(argv, 0, "", "")
+
+        with patch.object(env_resolver, "check_conda_available", return_value=True):
+            result = preflight(self._spec(), runner=slow_once)
+        self.assertEqual(result.status, "ok")
+        self.assertEqual(calls, ["true", "true", "flye", "flye"])
 
     def _spec(self) -> EnvSpec:
         return EnvSpec(
@@ -469,7 +487,7 @@ class EnvPreflightTests(unittest.TestCase):
                 self.assertEqual(result.status, "missing_tool")
                 self.assertEqual(result.missing_tools, ["flye"])
                 tool_probes = [c for c in calls if "sh" in c and "-c" in c]
-                self.assertTrue(tool_probes, "preflight should issue a tool probe")
+                self.assertEqual(len(tool_probes), 1)
                 probe = tool_probes[0]
                 # Shell-safe form: tool name is a positional arg, not interpolated
                 # into the script body.

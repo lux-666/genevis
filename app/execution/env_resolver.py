@@ -14,11 +14,13 @@ top-level ``packages:`` section and are validated by filesystem checks via
 from __future__ import annotations
 
 import json
+import logging
 import os
 import shutil
 import subprocess
 from collections.abc import Callable, Mapping, Sequence
 from copy import deepcopy
+from functools import partial
 from hashlib import sha256
 from pathlib import Path
 from typing import Any, Literal, Protocol, cast
@@ -35,7 +37,7 @@ from pydantic import (
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_CONFIG_PATH = PROJECT_ROOT / "config" / "envs.yaml"
-PROBE_TIMEOUT_SECONDS = 30
+PROBE_TIMEOUT_SECONDS = 120
 
 
 def active_config() -> tuple[Path, str]:
@@ -573,9 +575,10 @@ def check_conda_available(conda_bin: str = "conda") -> bool:
 def run_probe(
     argv: list[str], runner: Callable[..., Any] | None = None
 ) -> subprocess.CompletedProcess[str]:
-    """Bound readiness probes only. Never consume an operator's input."""
+    """Retry a timed-out readiness probe once, without consuming operator input."""
     run = runner if runner is not None else subprocess.run
-    result: subprocess.CompletedProcess[str] = run(
+    probe: Callable[[], subprocess.CompletedProcess[str]] = partial(
+        run,
         argv,
         capture_output=True,
         text=True,
@@ -583,7 +586,13 @@ def run_probe(
         timeout=PROBE_TIMEOUT_SECONDS,
         stdin=subprocess.DEVNULL,
     )
-    return result
+    try:
+        return probe()
+    except subprocess.TimeoutExpired as exc:
+        logging.getLogger(__name__).warning(
+            "Environment probe timed out after %ss, retrying once", exc.timeout
+        )
+        return probe()
 
 
 def conda_versions(
@@ -627,7 +636,7 @@ def preflight(
             status="blocked_env",
             env_target=spec.display_target(),
             timed_out=True,
-            detail=f"Environment probe timed out after {exc.timeout}s "
+            detail=f"Environment probe timed out twice ({exc.timeout}s per attempt) "
             f"in {spec.display_target()}",
         )
     except OSError as exc:

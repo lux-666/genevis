@@ -7,6 +7,42 @@ from app.entrypoints.case_source import resolve_cases
 from app.schemas.run_config import RunConfig
 
 
+@pytest.mark.parametrize(
+    "route,parameters,expected",
+    [
+        ("deterministic_baseline", "deterministic_baseline", "disabled"),
+        ("deterministic_baseline", "advisor", "host"),
+        ("advisor", "deterministic_baseline", "host"),
+    ],
+)
+def test_only_active_advisors_inherit_host_cases(tmp_path, route, parameters, expected):
+    draft = RunConfig.model_validate(
+        {
+            "requested_stages": [{"stage": "assembly", "allow_local_execution": True}],
+            "assembly": {
+                "method_route_advisor": route,
+                "parameter_advisor": parameters,
+            },
+        }
+    )
+    with patch(
+        "app.knowledge.assembly_cases.load_case_papers",
+        return_value=[
+            SimpleNamespace(cases=[SimpleNamespace(parameter_eligible=True)])
+        ],
+    ) as load:
+        effective, info = resolve_cases(
+            draft, {"GENE_AGENT_CASE_DIRECTORY": str(tmp_path)}
+        )
+    assert info["case_source"] == expected
+    assert effective.assembly.case_source == info["case_directory"]
+    if expected == "disabled":
+        assert effective is draft and info["case_directory"] is None
+        load.assert_not_called()
+    else:
+        load.assert_called_once_with(str(tmp_path))
+
+
 def test_cases_resolve_without_mutating_drafts(tmp_path, monkeypatch):
     monkeypatch.setenv("GENE_AGENT_CASE_DIRECTORY", str(tmp_path))
     steps = [{"stage": "assembly", "allow_local_execution": True}]

@@ -14,6 +14,10 @@ def resolve_cases(
     if env is None:
         env = os.environ
     assembly = config.assembly or AssemblyRunConfig()
+    uses_advisor = "advisor" in (
+        assembly.method_route_advisor,
+        assembly.parameter_advisor,
+    )
     source = "unset"
     directory = None
     if "assembly" in config.requested_stage_names():
@@ -22,6 +26,8 @@ def resolve_cases(
         elif assembly.case_source:
             directory = assembly.case_source
             source = "run_config"
+        elif not uses_advisor:
+            source = "disabled"
         elif host := env.get("GENE_AGENT_CASE_DIRECTORY"):
             if not Path(host).is_absolute():
                 raise ValueError("GENE_AGENT_CASE_DIRECTORY must be an absolute path")
@@ -38,10 +44,7 @@ def resolve_cases(
         "case_count": None,
         "parameter_eligible_count": None,
     }
-    if directory and "advisor" in (
-        assembly.method_route_advisor,
-        assembly.parameter_advisor,
-    ):
+    if directory and uses_advisor:
         from app.knowledge.assembly_cases import load_case_papers
 
         try:

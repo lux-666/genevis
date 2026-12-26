@@ -324,8 +324,12 @@ def plan(args: argparse.Namespace, *, tty: bool) -> dict[str, Any]:
                     field="GENE_AGENT_LLM_MODEL",
                 )
             )
+    # A proposed sequence can differ from the draft without changing its case policy.
+    case_scope = (
+        scope.model_copy(update={"assembly": draft.assembly}) if draft else scope
+    )
     try:
-        _, cases = resolve_cases(draft if draft and in_scope else scope, env)
+        _, cases = resolve_cases(case_scope, env)
         configuration.update(cases)
     except (ValueError, OSError) as exc:
         configuration.update(case_source="unknown", case_directory=None)
@@ -336,20 +340,15 @@ def plan(args: argparse.Namespace, *, tty: bool) -> dict[str, Any]:
                 "Repair the selected case directory; do not silently disable it.",
             )
         )
-    if "assembly" in stages:
-        assembly = draft.assembly if draft else None
-        if configuration["case_source"] == "unset" and (
-            not assembly
-            or "advisor" in (assembly.method_route_advisor, assembly.parameter_advisor)
-        ):
-            questions.append(
-                issue(
-                    "case_source_choice",
-                    "Use external cases or built-in guidance alone?",
-                    "Set assembly.case_source or set assembly.disable_cases to true.",
-                    field="assembly.case_source",
-                )
+    if "assembly" in stages and configuration["case_source"] == "unset":
+        questions.append(
+            issue(
+                "case_source_choice",
+                "Use external cases or built-in guidance alone?",
+                "Set assembly.case_source or set assembly.disable_cases to true.",
+                field="assembly.case_source",
             )
+        )
     methods, failures = plan_methods(
         draft if draft and in_scope else scope,
         read_type,
